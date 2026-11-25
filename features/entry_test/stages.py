@@ -30,7 +30,7 @@ from core.ledger import expand_group_decisions, read_journal
 from jobflow.stage import Ctx, StageResult
 
 from . import activity, benford, cash, chains, detail, engine, fingerprint, integrity
-from . import leads, matrix, profile, report, whitewash
+from . import leads, matrix, profile, report, tree, whitewash
 
 REQUIRES = engine.REQUIRES
 
@@ -168,6 +168,9 @@ def run_detect(ctx: Ctx) -> StageResult:
     else:
         runners.insert(3, ("科目对", lambda: matrix.detect(
             edges, rows, ctx.journal.schema.legacy())))
+        # 连接图谱不是异常层：它只出画像，leads 为空（逆向那几条将来才进清单）
+        runners.append(("连接图谱", lambda: tree.detect(
+            rows, ctx.journal.schema.legacy())))
 
     found = []
     stats: Dict[str, Dict] = {}

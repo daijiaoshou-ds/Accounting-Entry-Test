@@ -183,15 +183,28 @@ integrity_rich["months"] = [
 small_grid = {"subjects": ["原材料", "应付账款"],
               "cells": [[0, 0, 50.0], [0, 1, 30.0], [1, 0, 20.0], [1, 1, 100.0]],
               "col_sum": [70.0, 130.0], "row_sum": [80.0, 120.0]}
+# 2.5 连接图谱：一棵两层的树就够验证「画出来了、有切换、没把金额写进节点」
+small_tree = {"trees": [{"root": "银行存款", "mode": "earn", "title": "钱从哪来",
+                         "width": 420.0, "height": 120.0,
+                         "nodes": [
+                             {"name": "银行存款", "depth": 0, "share": 1.0,
+                              "flag": "root", "parent": -1, "x": 12.0, "y": 40.0, "w": 90.0},
+                             {"name": "应收账款", "depth": 1, "share": 0.61,
+                              "flag": "open", "parent": 0, "x": 162.0, "y": 40.0, "w": 90.0},
+                             {"name": "主营业务收入", "depth": 2, "share": 0.81,
+                              "flag": "stop", "parent": 1, "x": 312.0, "y": 40.0, "w": 110.0},
+                         ]}],
+              "labels": {"in": ["应收账款"], "out": [], "both": []}}
 rich_model = report_mod.build(
     {"feature_name": "会计分录测试", "input": {"filename": "小账.xlsx"}},
     integrity_rich, doc,
     {"leads": [one_lead], "stats": {"本福特": benford_stats,
-                                    "科目对": {"grid": small_grid}},
+                                    "科目对": {"grid": small_grid},
+                                    "连接图谱": small_tree},
      "counts": {"个体层": 1}})
 rich_html = report_mod.to_html(rich_model)
-# 三张图：月度节律 + 借/贷各一张首位分布
-check(rich_html.count("<svg") == 3, f"应有三张 SVG 图：{rich_html.count('<svg')}")
+# 四张图：月度节律 + 借/贷各一张首位分布 + 2.5 的连接图谱
+check(rich_html.count("<svg") == 4, f"应有四张 SVG 图：{rich_html.count('<svg')}")
 check("月度发生额" in rich_html, "缺月度发生额图")
 check("凭证张数（右轴）" in rich_html, "月度图缺凭证数这条线")
 check("<rect" in rich_html, "图里没有柱子")
@@ -206,6 +219,11 @@ check("命中的线索" not in rich_html, "凭证明细不该进报告（它归 
 check("2.4 科目之间的钱怎么流动" in rich_html, "画像里缺 2.4 矩阵")
 check(rich_html.count("data-c=") == 4, f"矩阵格子数不对：{rich_html.count('data-c=')}")
 check("构成之和" in rich_html, "矩阵底行缺「构成之和」")
+# 2.5 连接图谱
+check("2.5 科目之间的连接" in rich_html, "画像里缺 2.5 连接图谱")
+check("tr-tab" in rich_html and rich_html.count("tr-pane") >= 2, "树上没有切换标签")
+check("钱从哪来" in rich_html, "树的标题没渲染")
+check("61%" in rich_html, "节点上的占比没渲染")
 check(">100<" in rich_html, "底行该写 100（该列各格占比相加）")
 check(all(f"3.{n}" in rich_html for n in (1, 2, 3, 4)), "四块线索没有各自的编号")
 check("secno" in rich_html, "分节编号没有渲染")

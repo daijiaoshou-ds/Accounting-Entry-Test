@@ -113,7 +113,8 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
         "sections": [
             _integrity_section(integrity, leads_doc),
             _profile_section(profile, activities,
-                              (leads_doc.get("stats") or {}).get("科目对", {}).get("grid") or {}),
+                              (leads_doc.get("stats") or {}).get("科目对", {}).get("grid") or {},
+                              (leads_doc.get("stats") or {}).get("连接图谱") or {}),
             _leads_intro(items, errors, leads_doc.get("whitewash") or {}),
             _amount_section(leads_doc),
             _activity_section(leads_doc),
@@ -193,7 +194,8 @@ def _integrity_section(integrity: Dict[str, Any],
 
 def _profile_section(profile: Dict[str, Any],
                      activities: List[Dict[str, Any]],
-                     grid: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                     grid: Optional[Dict[str, Any]] = None,
+                     tree: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     stats = profile.get("stats") or {}
     overview: List[List[str]] = []
     concentrate: List[List[str]] = []
@@ -268,6 +270,15 @@ def _profile_section(profile: Dict[str, Any],
                         "「这一列里有 24% 来自这一行」，不是全账占比。底行可以核对每列都是 100。"
                         "同一个科目对同一个科目（银行存款 ↔ 银行存款这类内部划转）落在对角线上。",
                 "matrix": grid or {},
+            },
+            {
+                "heading": "2.5 科目之间的连接",
+                "note": "从几个根科目出发各长一棵树：**只沿不清晰的往来科目往下走**，"
+                        "遇到清晰科目或损益就停。节点右边是**这一站在上一层构成里占多少**，"
+                        "不是全账占比。不标金额——折算金额是估计不是归属，而且同一科目会在"
+                        "多条路径上出现，加起来会翻倍。",
+                "trees": (tree or {}).get("trees") or [],
+                "labels": (tree or {}).get("labels") or {},
             },
         ],
     }
@@ -1012,6 +1023,29 @@ table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:#efeade;
   border-top:1px solid var(--line2);border-right:1px solid var(--line2);
   text-align:right;padding:0 8px;font-size:10px;color:var(--muted);
   font-weight:500;white-space:nowrap}
+
+/* ── 2.5 科目连接图谱 ─────────────────────────────────────────── */
+.tr-tabs{display:flex;gap:7px;flex-wrap:wrap;margin:2px 0 12px}
+.tr-tab{border:1px solid var(--line2);background:var(--card);border-radius:9px;
+  padding:7px 12px;text-align:left;cursor:pointer;font:inherit;color:var(--ink2);
+  transition:.15s}
+.tr-tab b{display:block;font-size:12.5px;font-weight:600}
+.tr-tab span{display:block;font-size:10.5px;color:var(--faint);margin-top:1px}
+.tr-tab:hover{border-color:var(--gold2)}
+.tr-tab.on{border-color:var(--green);background:#f2f8f5}
+.tr-tab.on b{color:var(--green)}
+.tr-panes{border:1px solid var(--line);border-radius:var(--r-sm);padding:14px 12px;
+  overflow-x:auto;background:var(--card)}
+.tr-pane{display:none}
+.tr-pane.on{display:block}
+.tr-name{font-size:11.5px;fill:#26241f;dominant-baseline:middle}
+.tr-pct{font-size:9.5px;fill:#8a8577;dominant-baseline:middle}
+.tr-legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:12px;font-size:11.5px;
+  color:var(--muted)}
+.tr-legend i{display:inline-block;width:9px;height:9px;border-radius:2px;
+  margin-right:5px;vertical-align:-1px}
+.lg-open{background:#0b6b4f}.lg-stop{background:#b9b3a5}
+.lg-cycle{background:#c9a227}.lg-rev{background:#b23b2c}.lg-sum{background:#d8d2c4}
 @media print{
   body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .sheet{box-shadow:none;max-width:none;background:#fffdf8}
@@ -1479,6 +1513,8 @@ def _html_block(block: Dict[str, Any]) -> str:
         out.append(_html_charts(block["charts"]))
     if block.get("matrix") is not None:
         out.append(_html_matrix(block["matrix"]))
+    if block.get("trees") is not None:
+        out.append(_html_tree(block["trees"], block.get("labels") or {}))
     if block.get("placeholder"):
         out.append(f"<div class='empty'>{_rich(block['placeholder'])}</div>")
     return "".join(out)
@@ -1542,6 +1578,91 @@ def _html_matrix(grid: Dict[str, Any]) -> str:
         f"<th class='corner'>产出 ↓ ／ 投入 →</th>{head}</tr></thead>"
         f"<tbody>{''.join(body)}</tbody>"
         f"<tfoot><tr><th class='r'>构成之和</th>{foot}</tr></tfoot></table></div>")
+
+
+TREE_STYLE = {
+    "root":  ("#0b6b4f", "#eef6f2"),
+    "open":  ("#0b6b4f", "#ffffff"),
+    "stop":  ("#b9b3a5", "#ffffff"),
+    "rev":   ("#b23b2c", "#fdf2f0"),
+    "cycle": ("#c9a227", "#fdf8e8"),
+    "again": ("#b9b3a5", "#faf8f3"),
+    "sum":   ("#d8d2c4", "#ffffff"),
+}
+
+
+def _svg_tree(tree: Dict[str, Any]) -> str:
+    """一棵树画成 SVG：节点是矩形，连线是三次贝塞尔。"""
+    nodes = tree["nodes"]
+    width = float(tree.get("width") or 600)
+    height = float(tree.get("height") or 300)
+    parts = [
+        f"<svg viewBox='0 0 {width:.0f} {height:.0f}' width='100%' "
+        f"style='max-width:{width:.0f}px;height:auto;display:block'>",
+        "<g class='tr-lines'>",
+    ]
+    for index, node in enumerate(nodes):
+        parent = node.get("parent", -1)
+        if parent < 0:
+            continue
+        above = nodes[parent]
+        stroke = TREE_STYLE.get(node["flag"], TREE_STYLE["stop"])[0]
+        x1 = above["x"] + above["w"]
+        y1 = above["y"]
+        x2 = node["x"]
+        y2 = node["y"]
+        mid = (x1 + x2) / 2
+        dash = " stroke-dasharray='3 3'" if node["flag"] in ("again", "sum") else ""
+        parts.append(
+            f"<path d='M{x1:.1f} {y1:.1f} C{mid:.1f} {y1:.1f} {mid:.1f} {y2:.1f} "
+            f"{x2:.1f} {y2:.1f}' fill='none' stroke='{stroke}' stroke-width='1.1' "
+            f"opacity='.5'{dash}/>")
+    parts.append("</g><g class='tr-nodes'>")
+    for node in nodes:
+        color, fill = TREE_STYLE.get(node["flag"], TREE_STYLE["stop"])
+        box_w, box_h = float(node["w"]), 24.0
+        x = float(node["x"])
+        y = float(node["y"]) - box_h / 2
+        dash = " stroke-dasharray='3 3'" if node["flag"] in ("again", "sum") else ""
+        weight = "600" if node["flag"] == "root" else "400"
+        parts.append(
+            f"<rect x='{x:.1f}' y='{y:.1f}' width='{box_w:.1f}' height='{box_h}' rx='5' "
+            f"fill='{fill}' stroke='{color}' stroke-width='1.2'{dash}/>")
+        parts.append(
+            f"<text x='{x + 9:.1f}' y='{float(node['y']):.1f}' class='tr-name' "
+            f"font-weight='{weight}'>{html.escape(str(node['name']))}</text>")
+        if node["flag"] != "root":
+            share = float(node["share"])
+            text = f"{round(share * 100)}%" if share >= 0.005 else "<1%"
+            parts.append(
+                f"<text x='{x + box_w - 8:.1f}' y='{float(node['y']):.1f}' "
+                f"class='tr-pct' text-anchor='end'>{text}</text>")
+    parts.append("</g></svg>")
+    return "".join(parts)
+
+
+def _html_tree(trees: List[Dict[str, Any]], labels: Dict[str, Any]) -> str:
+    if not trees:
+        return ("<div class='empty'>这一层没有跑成（缺上游「对方科目分析」的行表），"
+                "连接图谱画不出来。</div>")
+    tabs, panes = [], []
+    for index, tree in enumerate(trees):
+        on = " on" if index == 0 else ""
+        tabs.append(
+            f"<button type='button' class='tr-tab{on}' data-tr='{index}'>"
+            f"<b>{html.escape(str(tree['title']))}</b>"
+            f"<span>{html.escape(str(tree['root']))} · {len(tree['nodes']) - 1} 个连接</span></button>")
+        panes.append(
+            f"<div class='tr-pane{on}' data-tr='{index}'>{_svg_tree(tree)}</div>")
+    return (
+        "<div class='tr-tabs'>" + "".join(tabs) + "</div>"
+        + "<div class='tr-panes'>" + "".join(panes) + "</div>"
+        + "<div class='tr-legend'>"
+        + "<span><i class='lg-open'></i>继续展开</span>"
+        + "<span><i class='lg-stop'></i>止（清晰科目 / 损益）</span>"
+        + "<span><i class='lg-cycle'></i>环（回到路径上方）</span>"
+        + "<span><i class='lg-rev'></i>逆向往来</span>"
+        + "<span><i class='lg-sum'></i>其余科目合并</span></div>")
 
 
 def _section_html(section: Dict[str, Any]) -> str:
@@ -1628,6 +1749,19 @@ _SCRIPT = """
     });
   });
   mxPaint();
+
+  // ── 2.5 连接图谱：切换根科目
+  [].forEach.call(document.querySelectorAll('.tr-tab'), function(btn){
+    btn.addEventListener('click', function(){
+      var i = btn.dataset.tr;
+      [].forEach.call(document.querySelectorAll('.tr-tab'), function(b){
+        b.classList.toggle('on', b === btn);
+      });
+      [].forEach.call(document.querySelectorAll('.tr-pane'), function(p){
+        p.classList.toggle('on', p.dataset.tr === i);
+      });
+    });
+  });
 })();
 
 """
