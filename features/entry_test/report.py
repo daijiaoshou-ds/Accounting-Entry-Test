@@ -421,6 +421,18 @@ def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
 
     blocks: List[Dict[str, Any]] = []
     if features or flagged:
+        def shape(group: str) -> str:
+            """这个群的画像那一格。样本太少的群别硬说「没有专有科目」——
+            2 张凭证的筹资群谈不上画像，说成「没有」会让人以为查过了。"""
+            items = features.get(group) or []
+            if items:
+                return "　".join(f"{name} {share}" for name, share in items)
+            size = int(sizes.get(group, 0))
+            if not size:
+                return "本账没有这类业务"
+            return (f"只有 {size:,} 张凭证，谈不上画像" if size < 10
+                    else "没有占比够高的专有科目")
+
         blocks.append({
             "heading": "每个群靠什么科目认出来",
             "note": "**这张表是画像，不落 Excel。**左边说的是「这个群平常长什么样」，"
@@ -434,11 +446,7 @@ def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
                             "本群进了 Excel 的科目"],
                 # 按 sizes 遍历（不是 features）：本账没有的群也要占一行，
                 # 否则读者看到的是一张少了一行的表，以为漏了。
-                "rows": [[group, f"{int(sizes.get(group, 0)):,}",
-                          "　".join(f"{name} {share}" for name, share in
-                                    (features.get(group) or []))
-                          or ("本账没有这类业务" if not sizes.get(group)
-                              else "没有占比够高的专有科目"),
+                "rows": [[group, f"{int(sizes.get(group, 0)):,}", shape(group),
                           ("、".join(flagged.get(group) or []) or "无")
                           if sizes.get(group) else "—"]
                          for group in (sizes or features)],
