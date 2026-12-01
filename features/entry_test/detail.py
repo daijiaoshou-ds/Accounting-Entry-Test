@@ -11,7 +11,7 @@
     业务群      供应链 / 销售 / 费用 / 筹资，不属于任何群为空
     是否异常    是 / 空
     异常原因    命中的线索，「类型（主体）」多条用「；」连
-                （业务活动里的科目（供应链·发出商品）；孤儿冲销）
+                （科目与业务活动不匹配（供应链·发出商品）；跨期冲销）
     最高优先级  高 / 中 / 低
     白名单放行  被白名单放过的，写原因（资金内部往来）；正常行为空
 
@@ -51,9 +51,9 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any]) -> Dict[str, pd.Series
         for vid in item["凭证"]:
             key, owner = str(vid).strip(), str(item.get("主体") or "").strip()
             slot = book.setdefault(key, {"kinds": [], "priority": "低"})
-            # 写「类型（主体）」：只写类型的话，报告里说「业务活动里的科目 6 条」，
+            # 写「类型（主体）」：只写类型的话，报告里说「科目与业务活动不匹配 6 条」，
             # Excel 里 106 行都叫同一个名字，读者没法知道哪一行属于哪一条。
-            # 主体本身就是凭证号时（现金收付、孤儿冲销）没有额外信息，不重复抄。
+            # 主体本身就是凭证号时（现金收付、跨期冲销）没有额外信息，不重复抄。
             label = kind if owner == key or not owner else f"{kind}（{owner}）"
             if label not in slot["kinds"]:
                 slot["kinds"].append(label)

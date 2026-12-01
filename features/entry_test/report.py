@@ -299,7 +299,7 @@ def _leads_intro(items: List[Dict[str, Any]], errors: Dict[str, str],
     # 不放数字卡：条目数在封面 KPI 里，分布在导览卡里。这里再摆一遍
     # 只是让人把同一批数字读第三次。
     stats: List[Dict[str, Any]] = []
-    note = ("每块各管一段，**不能互相比较**：一条金额孤立和一条孤儿冲销不是同一种"
+    note = ("每块各管一段，**不能互相比较**：一条金额孤立和一条跨期冲销不是同一种"
             "东西，排成一个序会给出「第 3 名比第 7 名更该查」的错觉。这一节只给每层的"
             "总览。具体是哪几行，在随报告导出的 Excel 里——那就是原账加了「业务活动 /"
             "业务群 / 是否异常 / 异常原因」等六列，筛「是」就是全部问题行；要按群对，"
@@ -347,16 +347,16 @@ def _layer_cards(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         {"href": "#layer_amount", "no": "3.1", "name": "金额特征孤立",
          "note": "某一张跳出同类",
          "count": count(lambda i: i["类型"] == lead_mod.KIND_AMOUNT)},
-        {"href": "#layer_activity", "no": "3.2", "name": "业务活动里的科目",
+        {"href": "#layer_activity", "no": "3.2", "name": "科目与业务活动不匹配",
          "note": "这个群不该用它",
          "count": count(lambda i: i["类型"] == lead_mod.KIND_ACTIVITY)},
-        {"href": "#layer_pair", "no": "3.3", "name": "科目对孤立",
+        {"href": "#layer_pair", "no": "3.3", "name": "罕见的科目组合",
          "note": "哪条通道不该走",
          "count": count(lambda i: i["类型"] == lead_mod.KIND_PAIR)},
-        {"href": "#layer_cash", "no": "3.4", "name": "现金收付",
+        {"href": "#layer_cash", "no": "3.4", "name": "大额库存现金收付",
          "note": "抽屉里进出的钱",
-         "count": count(lambda i: i["类型"].startswith("现金收付"))},
-        {"href": "#layer_abnormal", "no": "3.5", "name": "孤儿冲销",
+         "count": count(lambda i: i["类型"] in (lead_mod.KIND_CASH_PAY, lead_mod.KIND_CASH_RECV))},
+        {"href": "#layer_abnormal", "no": "3.5", "name": "跨期冲销",
          "note": "冲了却找不到被冲的",
          "count": count(lambda i: i["类型"] == lead_mod.KIND_ORPHAN)},
     ]
@@ -406,7 +406,7 @@ def _amount_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
         f"只出现一次的指纹 {info.get('singletons', 0):,} 类——它们没有同类可比，"
         "这一层对它们失明（偶发业务本来就该偶发）。",
         "指纹 = 摘要去掉数字 + 科目组合（带方向）。「新增指纹」与「月度断档」不报："
-        "新组合由「业务活动里的科目」那一层负责；断档要先知道哪些事是月度必发的，只能靠"
+        "新组合由「科目与业务活动不匹配」那一层负责；断档要先知道哪些事是月度必发的，只能靠"
         "关键词猜，误报一次就要人去翻凭证。",
     ]
     footnotes.extend(info.get("skipped") or [])
@@ -495,7 +495,7 @@ def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     if rows:
         blocks.append(_lead_block(rows, "主体写成「群 · 科目」。在 Excel 里筛「业务群 = 前半段、"
                                        "科目名称 = 后半段、是否异常 = 是」，就是这一条的全部行；"
-                                       "「异常原因」列写的是「业务活动里的科目（群 · 科目）」。"
+                                       "「异常原因」列写的是「科目与业务活动不匹配（群 · 科目）」。"
                                        "也有「涉及凭证」可以直接搜——这一条落在哪几张，"
                                        "Excel 里那几张的「异常原因」就写着它。"))
 
@@ -528,7 +528,7 @@ def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": "layer_activity",
         "no": "3.2",
-        "title": "业务活动里的科目",
+        "title": "科目与业务活动不匹配",
         "kicker": "个体层 · 这个群该不该用这个科目",
         "note": "一个业务群有它本来长什么样：供应链就是原材料、周转材料，销售就是应收账款、"
                 "主营业务收入。某类科目在这个群里只出现一两次、金额却很大，就是这个群的账里"
@@ -593,7 +593,7 @@ def _pair_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": "layer_pair",
         "no": "3.3",
-        "title": "科目对孤立",
+        "title": "罕见的科目组合",
         "kicker": "个体层 · 哪条通道不该走",
         "note": "逐笔看凭证看不出「这一对科目不该一起出现」，整本账的边才看得出来："
                 "原材料一年动两千次从不走预计负债，而预计负债一年只登台三次、两次是"
@@ -611,7 +611,7 @@ def _cash_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     pay = info.get("pay") or {}
     recv = info.get("recv") or {}
     rows = [item for item in (leads_doc.get("leads") or [])
-            if str(item["类型"]).startswith("现金收付")]
+            if item["类型"] in (lead_mod.KIND_CASH_PAY, lead_mod.KIND_CASH_RECV)]
 
     chips = [
         {"label": "付现", "value": f"{pay.get('count', 0)} 张 / {_wan(pay.get('amount', 0))}"},
@@ -635,7 +635,7 @@ def _cash_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     if rows:
         blocks.append(_lead_block(rows, "一张凭证一条。主体就是凭证号，复制到 Excel 的"
                                        "「凭证字号」列里筛即可；「异常原因」列写的是"
-                                       "「现金收付·支付」或「现金收付·收款」。"))
+                                       "「大额库存现金支付」或「大额库存现金收款」。"))
 
     footnotes = [
         "识别只看一个动作：凭证里「库存现金」有没有动。**贷方 = 现金支付**（钱从抽屉出去），"
@@ -651,7 +651,7 @@ def _cash_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": "layer_cash",
         "no": "3.4",
-        "title": "现金收付",
+        "title": "大额库存现金收付",
         "kicker": "行为层 · 抽屉里进出的钱",
         "note": "银行付出去的钱有流水、有回单；现金付出去的钱只有一个签名。这一层不看科目配得对不对，"
                 "只看有没有直接从抽屉里拿钱——尤其是拿给谁、拿了多少。",
@@ -671,7 +671,7 @@ def _abnormal_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     chips = [
         {"label": "冲销凭证", "value": f"{info.get('reversals', 0)} 张"},
         {"label": "闭环（本年有母体）", "value": f"{info.get('closed', 0)} 张"},
-        {"label": "孤儿冲销", "value": f"{info.get('orphan', 0)} 张"},
+        {"label": "跨期冲销", "value": f"{info.get('orphan', 0)} 张"},
     ]
     if rows:
         top = max(rows, key=lambda x: x["金额"])
@@ -679,20 +679,20 @@ def _abnormal_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
                 f"找到了等额母体、放过；{len(rows)} 张没有。最大的一张冲销"
                 f" {_money(top['金额'])}。")
     else:
-        head = "本年所有冲销都找到了等额母体，没有孤儿。"
+        head = "本年所有冲销都找到了等额母体，没有跨期冲销。"
 
     blocks: List[Dict[str, Any]] = []
     if not rows:
         blocks.append({"placeholder": "这一层没有出线索。"})
     else:
         blocks.append(_lead_block(rows, "一张凭证一条。主体就是凭证号，「异常原因」列写"
-                                        "「孤儿冲销」。"))
+                                        "「跨期冲销」。"))
 
     footnotes = [
-        "冲销只有两种：**闭环**（本年暂估 → 本年冲销，对本年没有影响，放过）与"
-        "**孤儿**（本年只有冲销，整年找不到等额的那笔原始分录）。孤儿的含义是"
-        "「冲掉的东西不在这本账上」——多半是冲往年。结转是否另有实提、支付，不进判据："
-        "本年暂估 + 冲销已经说明它对本年没有影响。",
+        "冲销只有两种：**闭环**（本期暂估 → 本期冲销，对本年没有影响，放过）与"
+        "**跨期**（本期只有冲销，整年找不到等额的那笔原始分录）。跨期的含义是"
+        "「被冲的那笔不在本期账上」——多半在往年。结转是否另有实提、支付，不进判据："
+        "本期暂估 + 冲销已经说明它对本期没有影响。",
         f"另有 {info.get('negative_without_keyword', 0)} 张凭证有负数金额、但摘要里没有"
         "冲销字样——本层靠关键词识别冲销，看不到它们。",
     ]
@@ -700,10 +700,10 @@ def _abnormal_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "id": "layer_abnormal",
         "no": "3.5",
-        "title": "孤儿冲销",
-        "kicker": "核算异常 · 冲了却找不到被冲的",
+        "title": "跨期冲销",
+        "kicker": "核算异常 · 冲的那笔不在这个期间",
         "note": "冲销一笔暂估是常规操作，前提是被冲的那笔真的存在。这一层找的是"
-                "「只有冲销、没有母体」的那种——冲掉的东西不在这本账上。",
+                "「只有冲销、没有母体」的那种——被冲的那笔不在这个期间的账上。",
         "headline": head,
         "stats": chips,
         "blocks": blocks,

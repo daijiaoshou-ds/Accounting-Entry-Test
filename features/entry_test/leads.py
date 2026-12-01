@@ -10,7 +10,7 @@
 写死的"建议"会变成两种坏东西——套话（每张凭证都建议"查合同"），或者越界
 （替审计员下结论）。
 
-优先级只有三档（高/中/低），按各层自己的口径定，**不做跨层可比**：一条孤儿冲销
+优先级只有三档（高/中/低），按各层自己的口径定，**不做跨层可比**：一条跨期冲销
 和一条本福特超标不是同一种东西，硬排成一个序会给出"第 3 名比第 7 名更该查"的错觉。
 """
 
@@ -22,14 +22,17 @@ from typing import Any, Dict, Iterable, List, Optional
 LAYERS = ("总体层", "个体层", "行为层")
 
 # 线索类型名。**报告节标题、导览卡、Excel「异常原因」三处共用这一份。**
-# 三处各叫一个名字时，读者要自己猜「业务活动里的科目」和「科目组合孤立」是不是
+# 三处各叫一个名字时，读者要自己猜「科目与业务活动不匹配」和「科目组合孤立」是不是
 # 同一件事——报告里说 6 条，Excel 里筛出来却是另一个词，中间只能靠猜。
+#
+# 名字本身要能读懂：读者不看方法论文档，只看这一列。「罕见通道 + 主要来源」是判据，
+# 「罕见的科目组合」才是现象；「孤儿冲销」是行话，「跨期冲销」说得清它冲的是往期。
 KIND_AMOUNT = "金额特征孤立"
-KIND_ACTIVITY = "业务活动里的科目"
-KIND_PAIR = "科目对孤立"
-KIND_CASH_PAY = "现金收付·支付"
-KIND_CASH_RECV = "现金收付·收款"
-KIND_ORPHAN = "孤儿冲销"
+KIND_ACTIVITY = "科目与业务活动不匹配"
+KIND_PAIR = "罕见的科目组合"
+KIND_CASH_PAY = "大额库存现金支付"
+KIND_CASH_RECV = "大额库存现金收款"
+KIND_ORPHAN = "跨期冲销"
 
 # 交付用的凭证清单最多带这么多个号（线索表里只列前几个，其余在凭证表里）
 PREVIEW_VOUCHERS = 3
@@ -124,7 +127,7 @@ def voucher_rows(leads: List[Dict[str, Any]]) -> List[List[str]]:
     for item in leads:
         for vid in item["凭证"]:
             slot = book.setdefault(vid, {"lines": [], "priority": "低", "amount": 0.0})
-            # 主体本身就是凭证号时（孤儿冲销）别在括号里再抄一遍
+            # 主体本身就是凭证号时（跨期冲销）别在括号里再抄一遍
             label = item["类型"] if item["主体"] == vid else f"{item['类型']}（{item['主体']}）"
             slot["lines"].append(label)
             if _weight(item["优先级"]) < _weight(slot["priority"]):
