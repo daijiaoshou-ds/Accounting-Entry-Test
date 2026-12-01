@@ -247,6 +247,43 @@ check(list(mk["异常原因"]) == ["金额孤立；孤儿冲销", "科目组合�
 check(list(mk["最高优先级"]) == ["高", "低", ""], f"优先级该取最高：{list(mk['最高优先级'])}")
 check(list(mk["白名单放行"]) == ["", "", "汇兑损益"], "白名单没标到行上")
 
+# ⑥ 科目对：两端都要有最低样本量，否则「100% 主要来源」恒真
+def _edges(pairs):
+    return pd.DataFrame([{"借": borrow, "贷": lend, "金额": amount, "凭证号": vid}
+                         for borrow, lend, amount, vid in pairs])
+
+
+# 假阳性：贷方端（在建工程）全年只作过 2 次贷方，两次都来自应付职工薪酬 → 100%
+fake = pd.concat([
+    _edges([("应付职工薪酬", "在建工程", 400_000.0, f"冲销-{i}") for i in range(2)]),
+    _edges([("应付职工薪酬", "管理费用", 200_000.0, f"常规-{i}") for i in range(118)]),
+], ignore_index=True)
+pair_doc = matrix.detect(fake)
+check(pair_doc["leads"] == [],
+      f"贷方全年只有 2 笔时不该报：{[x['主体'] for x in pair_doc['leads']]}")
+
+# 真阳性：借方 200 笔里 4 笔（σ_row 2%）、贷方 12 笔里 4 笔（σ_col 33%）
+real = pd.concat([
+    _edges([("其他应付款", "长期应收款", 400_000.0, f"边-{i}") for i in range(4)]),
+    _edges([("其他应付款", "银行存款", 100_000.0, f"常-{i}") for i in range(196)]),
+    _edges([("应收账款", "长期应收款", 300_000.0, f"他-{i}") for i in range(8)]),
+], ignore_index=True)
+pair_doc = matrix.detect(real)
+check(len(pair_doc["leads"]) == 1, f"该只报 1 条：{[x['主体'] for x in pair_doc['leads']]}")
+check(pair_doc["leads"][0]["主体"] == "其他应付款 → 长期应收款",
+      f"主体不对：{pair_doc['leads'][0]['主体']}")
+
+# 边界：贷方全年 4 笔、2 笔来自同一借方（σ_col 50%）——4 是下限，该报。
+# 这正是全年那份账里「财务费用 → 资本公积」（股东借款利息，四个季度各一次）的形状。
+edge4 = pd.concat([
+    _edges([("财务费用", "资本公积", 300_000.0, f"息-{i}") for i in range(2)]),
+    _edges([("财务费用", "应付利息", 100_000.0, f"常-{i}") for i in range(198)]),
+    _edges([("银行存款", "资本公积", 200_000.0, f"资-{i}") for i in range(2)]),
+], ignore_index=True)
+pair_doc = matrix.detect(edge4)
+check(len(pair_doc["leads"]) == 1 and pair_doc["leads"][0]["主体"] == "财务费用 → 资本公积",
+      f"贷方 4 笔该留住：{[x['主体'] for x in pair_doc['leads']]}")
+
 # ⑦ 群 × 科目：同群的稀疏不报，跨对抗群才报
 act_rows = []
 for index in range(1, 1001):          # 供应链：采购 1000 张原料
