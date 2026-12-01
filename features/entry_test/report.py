@@ -1009,25 +1009,30 @@ body.compact .note,body.compact ul.notes{display:none}
 .mx-wrap{overflow-x:auto;border:1px solid var(--line);
   border-radius:14px;background:var(--card);padding:10px 12px 12px}
 /* 30px 一格：45 个科目时一格 17px、列头竖排 10px，只能看到一片点阵 */
+/* 100% 宽 + 固定列宽：格子由"剩下的宽度 / 18"自己算，屏幕上撑满卡片，
+   打印时自动收窄到纸内。写死 px 的话，宽屏两侧空一大条、纸上又顶破边。 */
 table.mx{border-collapse:separate;border-spacing:0;min-width:0;
-  table-layout:fixed;width:max-content;margin:0 auto}
-table.mx th.c{width:27px;min-width:27px;max-width:27px;
-  position:sticky;top:0;z-index:3;background:transparent;
-  border-bottom:1px solid var(--line2);writing-mode:vertical-rl;
-  transform:rotate(180deg);padding:9px 0;height:132px;font-weight:500;
-  font-size:12px;color:#4c5952;white-space:nowrap;letter-spacing:.02em}
+  table-layout:fixed;width:100%;margin:0}
+/* 中文竖排只写 writing-mode，不要再 rotate(180deg)：那个变换是给西文用的，
+   中文会变成字头朝下的"颠倒字" */
+table.mx th.c{position:sticky;top:0;z-index:3;background:transparent;
+  border-bottom:1px solid var(--line2);height:124px;vertical-align:bottom;padding:0}
+/* 中文竖排用 writing-mode 就够（正立、从上往下读），不要再 rotate(180deg)。
+   竖排的文本行默认贴单元格右缘，看着像串到隔壁列；用绝对定位 + 平移把它钉在列中 */
+table.mx th.c span{position:absolute;bottom:7px;left:50%;transform:translateX(-50%);
+  writing-mode:vertical-rl;font-weight:500;font-size:12.5px;color:#43514a;
+  white-space:nowrap;letter-spacing:.04em}
 table.mx th.r{position:sticky;left:0;z-index:2;background:var(--card);
-  text-align:right;padding:0 11px 0 4px;height:27px;font-weight:400;
+  text-align:right;padding:0 11px 0 4px;height:36px;font-weight:400;
   font-size:11.5px;color:var(--ink2);white-space:nowrap;
-  min-width:126px;max-width:126px;overflow:hidden}
+  overflow:hidden}
 table.mx th.corner{position:sticky;left:0;top:0;z-index:5;background:var(--card);
   font-size:10.5px;color:var(--faint);padding:0 12px 8px 4px;text-align:left;
-  vertical-align:bottom;white-space:nowrap;min-width:126px;max-width:126px;
-  overflow:hidden}
-table.mx td{width:27px;min-width:27px;max-width:27px;height:27px;
+  vertical-align:bottom;white-space:nowrap;overflow:hidden}
+table.mx td{height:36px;
   border-right:1px solid rgba(233,228,216,.42);
   border-bottom:1px solid rgba(233,228,216,.42);text-align:center;
-  color:var(--ink2);font-size:10.5px;line-height:27px;padding:0;cursor:default;
+  color:var(--ink2);font-size:11.5px;line-height:36px;padding:0;cursor:default;
   transition:outline-color .12s}
 table.mx td.zero{background:transparent;border-color:rgba(233,228,216,.28)}
 table.mx td.in{color:#fffefa;font-weight:600}
@@ -1599,7 +1604,8 @@ def _html_matrix(grid: Dict[str, Any]) -> str:
         share_row = amount / row_all[i] if row_all[i] else 0.0
         cells[(index_of[i], index_of[j])] = (amount, share_col, share_row)
 
-    head = "".join(f"<th class='c'>{html.escape(name)}</th>" for name in subjects)
+    head = "".join(f"<th class='c'><span>{html.escape(name)}</span></th>"
+                   for name in subjects)
     body: List[str] = []
     for i, name in enumerate(subjects):
         tds: List[str] = []
@@ -1638,7 +1644,10 @@ def _html_matrix(grid: Dict[str, Any]) -> str:
         "<span class='mxseg'>"
         "<button type='button' class='on' data-mx='col'>列构成</button>"
         "<button type='button' data-mx='row'>行构成</button></span></div>"
-        f"<div class='mx-wrap'><table class='mx'><thead><tr>"
+        # 固定列宽：第一列（行标题）132px，其余 18 列均分剩下的宽度
+        f"<div class='mx-wrap'><table class='mx'>"
+        f"<colgroup><col style='width:132px'>"
+        f"{'<col>' * total}</colgroup><thead><tr>"
         f"<th class='corner'>产出 ↓ ／ 投入 →</th>{head}</tr></thead>"
         f"<tbody>{''.join(body)}</tbody>"
         f"<tfoot><tr><th class='r'>构成之和</th>{foot}</tr></tfoot></table></div>")
