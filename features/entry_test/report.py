@@ -1084,21 +1084,40 @@ table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:var(--car
   font-size:10.5px;color:var(--muted);font-weight:500;white-space:nowrap}
 
 /* ── 2.5 科目连接图谱 ─────────────────────────────────────────── */
-.tr-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
-  gap:8px;margin:2px 0 14px}
-.tr-tab{border:1px solid var(--line2);background:var(--card);border-radius:11px;
+/* 四个根科目等宽：flex:1 1 0 让它们按容器均分，与文字长短无关；
+   名字过长时省略号 + title 兜住，不会把卡片撑成宽窄不一 */
+.tr-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 14px}
+.tr-tab{flex:1 1 160px;min-width:0;
+  border:1px solid var(--line2);background:var(--card);border-radius:11px;
   padding:9px 13px;text-align:left;cursor:pointer;font:inherit;color:var(--ink2);
   transition:.15s;box-shadow:0 1px 2px rgba(38,49,43,.03)}
-.tr-tab b{display:block;font-size:13px;font-weight:600;letter-spacing:-.01em}
-.tr-tab span{display:block;font-size:10.5px;color:var(--faint);margin-top:2px}
+.tr-tab b{display:block;font-size:13px;font-weight:600;letter-spacing:-.01em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tr-tab span{display:block;font-size:10.5px;color:var(--faint);margin-top:2px;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tr-tab:hover{border-color:var(--green2);background:var(--green-l)}
 .tr-tab.on{border-color:var(--green);background:#f2f7f3;
   box-shadow:inset 0 0 0 1px var(--green)}
 .tr-tab.on b{color:var(--green)}
-.tr-panes{border:1px solid var(--line);border-radius:14px;padding:18px 16px;
-  overflow-x:auto;background:linear-gradient(180deg,#fffefa,#fdfcf7)}
+/* 树会随账套"发散"：往来科目多的账能长到一米高。把框定高、内部滚动，
+   页面节奏就不会被一棵树顶乱 */
+.tr-panes{position:relative;border:1px solid var(--line);border-radius:14px;
+  padding:18px 16px;overflow:auto;max-height:560px;
+  background:linear-gradient(180deg,#fffefa,#fdfcf7);
+  scrollbar-width:thin;scrollbar-color:#cfd8cd transparent}
+.tr-panes::-webkit-scrollbar{width:9px;height:9px}
+.tr-panes::-webkit-scrollbar-thumb{background:#cfd8cd;border-radius:9px;
+  border:2px solid #fffefa}
+.tr-panes::-webkit-scrollbar-thumb:hover{background:#b6c6b9}
+.tr-panes::-webkit-scrollbar-track{background:transparent}
+/* 内容超过框高时，在框下补一句"框内可滚动"：不写这句，人以为图就到这儿了。
+   放在框外而不是框里——浮在框内的标会被滚动条与圆角切掉，也压住节点 */
+.tr-more{display:none;margin-top:8px;font-size:11.5px;color:var(--muted)}
+.tr-wrap.scrollable .tr-more{display:block}
 .tr-pane{display:none}
 .tr-pane.on{display:block}
+/* 小标题只在打印时出现：屏幕上有上方标签，不必重复 */
+.tr-cap{display:none}
 .tr-pane svg{margin:0 auto}
 .tr-name{font-size:12.5px;fill:#2c3a33;dominant-baseline:middle}
 .tr-root-name{font-size:12.5px;fill:#fffefa;font-weight:650;dominant-baseline:middle}
@@ -1129,7 +1148,11 @@ table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:var(--car
     line-height:26px;font-size:10px}
   table.mx th.r,table.mx th.corner{min-width:118px;max-width:118px;font-size:10.5px}
   table.mx th.c{height:114px}
-  .tr-panes{overflow:visible}
+  .tr-panes{overflow:visible;max-height:none}
+  .tr-pane{display:block!important}
+  .tr-pane+.tr-pane{margin-top:16px;padding-top:14px;border-top:1px dashed var(--line)}
+  .tr-cap{display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+  .tr-more{display:none!important}
   @page{margin:14mm 12mm}
 }
 @media (prefers-reduced-motion:reduce){
@@ -1765,15 +1788,22 @@ def _html_tree(trees: List[Dict[str, Any]], labels: Dict[str, Any]) -> str:
     tabs, panes = [], []
     for index, tree in enumerate(trees):
         on = " on" if index == 0 else ""
+        title = str(tree["title"])
+        meta = f"{tree['root']} · {len(tree['nodes']) - 1} 个连接"
         tabs.append(
-            f"<button type='button' class='tr-tab{on}' data-tr='{index}'>"
-            f"<b>{html.escape(str(tree['title']))}</b>"
-            f"<span>{html.escape(str(tree['root']))} · {len(tree['nodes']) - 1} 个连接</span></button>")
+            f"<button type='button' class='tr-tab{on}' data-tr='{index}' "
+            f"title='{html.escape(title)}｜{html.escape(meta)}'>"
+            f"<b>{html.escape(title)}</b>"
+            f"<span>{html.escape(meta)}</span></button>")
         panes.append(
-            f"<div class='tr-pane{on}' data-tr='{index}'>{_svg_tree(tree)}</div>")
+            f"<div class='tr-pane{on}' data-tr='{index}'>"
+            f"<div class='tr-cap'>{html.escape(str(tree['title']))} · "
+            f"{html.escape(str(tree['root']))}</div>"
+            f"{_svg_tree(tree)}</div>")
     return (
         "<div class='tr-tabs'>" + "".join(tabs) + "</div>"
-        + "<div class='tr-panes'>" + "".join(panes) + "</div>"
+        + "<div class='tr-wrap'><div class='tr-panes'>" + "".join(panes) + "</div>"
+        + "<div class='tr-more'>↕ 这一棵分支较多，框内可上下滚动</div></div>"
         + "<div class='tr-legend'>"
         + "<span><i class='lg-open'></i>继续展开</span>"
         + "<span><i class='lg-stop'></i>止（清晰科目 / 损益）</span>"
@@ -1932,6 +1962,27 @@ _SCRIPT = """
   }
 
   // ── 2.5 连接图谱：切换根科目
+  function trSync(){
+    var box=document.querySelector('.tr-panes');
+    var wrap=document.querySelector('.tr-wrap');
+    if(!box||!wrap){return;}
+    // 只按当前可见的那一棵树判断：别的树是 display:none，撑不高容器
+    var over = box.scrollHeight - box.clientHeight > 8;
+    wrap.classList.toggle('scrollable', over);
+    if(!over){box.scrollTop=0;return;}
+    // 根节点在树的正中，长树滚到 0 会先看到一片叶子。按 SVG 的比例把根节点
+    // 摆到框的中间，一进来就能看见"从哪个科目出发"
+    var pane=box.querySelector('.tr-pane.on');
+    var svg=pane&&pane.querySelector('svg');
+    var root=pane&&pane.querySelector('.tr-root-name');
+    if(!svg||!root){return;}
+    var vb=svg.viewBox&&svg.viewBox.baseVal;
+    var boxW=svg.getBoundingClientRect().width;
+    if(!vb||!vb.width||!boxW){return;}
+    var scale=boxW/vb.width;
+    var y=parseFloat(root.getAttribute('y'))*scale;
+    if(isFinite(y)){box.scrollTop=Math.max(0,y-box.clientHeight/2);}
+  }
   [].forEach.call(document.querySelectorAll('.tr-tab'), function(btn){
     btn.addEventListener('click', function(){
       var i = btn.dataset.tr;
@@ -1941,8 +1992,12 @@ _SCRIPT = """
       [].forEach.call(document.querySelectorAll('.tr-pane'), function(p){
         p.classList.toggle('on', p.dataset.tr === i);
       });
+      trSync();
     });
   });
+  window.addEventListener('resize',trSync);
+  window.addEventListener('load',trSync);   // 脚本在 body 末尾执行时还没排版，量出来是 0
+  trSync();
 })();
 
 """
