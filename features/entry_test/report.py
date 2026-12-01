@@ -215,10 +215,18 @@ def _profile_section(profile: Dict[str, Any],
             str(item.get("主要对手方", "")), str(item.get("判读", "")),
         ])
 
+    # 2.4 / 2.5 是这一节里最"要动手看"的两块，单独给目录入口，省得在长表里翻
+    subnav: List[Dict[str, str]] = []
+    if grid:
+        subnav.append({"href": "#mx", "label": "2.4 矩阵"})
+    if (tree or {}).get("trees"):
+        subnav.append({"href": "#tr", "label": "2.5 连接"})
+
     return {
         "id": "profile",
         "no": "02",
         "title": "画像",
+        "subnav": subnav,
         "note": "回答三个问题：这份账都做了哪些经济活动、这些活动的钱怎么分布、"
                 "记录是谁做的。业务活动来自上游「序时账清洗」的业务分类——同一份账"
                 "只有一套分类。",
@@ -247,7 +255,7 @@ def _profile_section(profile: Dict[str, Any],
                                             for i in activities]
                                            + [(_pct(str(i.get("金额占比", ""))) or 0.0)
                                               for i in activities] or [100.0]) or 100.0,
-                          "widths": ["16%", "7%", "6%", "10%", "15%", "15%", "14%", "9%"]},
+                          "widths": ["16%", "9%", "6%", "11%", "18%", "14%", "16%", "9%"]},
             },
             {
                 "heading": "2.3 集中度",
@@ -265,6 +273,7 @@ def _profile_section(profile: Dict[str, Any],
             },
             {
                 "heading": "2.4 科目之间的钱怎么流动",
+                "anchor": "mx",
                 "note": "行是产出（这笔钱从哪个科目来），列是投入（到哪个科目去）。"
                         "**只在自己的构成里比**：一列加起来是 100%，所以格子里的「24」说的是"
                         "「这一列里有 24% 来自这一行」，不是全账占比。底行可以核对每列都是 100。"
@@ -273,6 +282,7 @@ def _profile_section(profile: Dict[str, Any],
             },
             {
                 "heading": "2.5 科目之间的连接",
+                "anchor": "tr",
                 "note": "从几个根科目出发各长一棵树：**只沿不清晰的往来科目往下走**，"
                         "遇到清晰科目或损益就停。节点右边是**这一站在上一层构成里占多少**，"
                         "不是全账占比。不标金额——折算金额是估计不是归属，而且同一科目会在"
@@ -631,11 +641,11 @@ def _abnormal_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
 # HTML
 # ============================================================================
 #
-# 版式是"审计卷宗"的样子：深墨蓝封面 + 暖纸内页 + 铜色标尺。三条规矩：
+# 版式是"审计卷宗"的样子：浅茶纸封面 + 暖纸内页 + 浅金标尺。三条规矩：
 #
 # 1. **字号按"在投影上读"给**。原账里的人名、金额是要对着屏幕念的，正文 16px 起，
 #    表格 14px，注释 15px；小字只出现在标签上（11–12.5px），且不承载结论。
-# 2. **颜色只承担语义**。铜色 = 路标（节号、当前项），墨蓝 = 数据，红绿黄只给
+# 2. **颜色只承担语义**。浅金 = 路标（节号、当前项），茶绿 = 数据，红绿黄只给
 #    通过/警告/问题。业务域用五个固定色，全篇一致，读者记住一次就够。
 # 3. **一屏一件���**。封面给结论与四个数，每节先给一句人话，再给图表，最后给表。
 #
@@ -644,20 +654,20 @@ def _abnormal_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
 
 _CSS = """
 :root{
-  /* 墨、纸、线 —— 与"毛利率归因工作台"同一族色 */
-  --ink:#16211c;--ink2:#48544c;--muted:#7c7466;--faint:#9a9181;
-  --paper:#f4f1ea;--card:#fffdf8;--line:#e6dfd1;--line2:#d8cfbc;
-  /* 墨绿（主）+ 浅金（标尺）+ 蓝（对照） */
-  --green:#0b6b4f;--green2:#2f7d64;--green-l:#eaf5ee;
-  --gold:#a67c3d;--gold2:#c9a86d;--gold-l:#f5ecda;--blue:#315c72;
+  /* 换成淡雅一档的茶绿：墨不纯黑、绿不压深，纸更浅 */
+  --ink:#26312b;--ink2:#5c665f;--muted:#877f72;--faint:#a9a297;
+  --paper:#f7f5ef;--card:#fffefa;--line:#e9e4d8;--line2:#dcd6c8;
+  /* 茶绿（主）+ 浅金（标尺）+ 灰蓝（对照） */
+  --green:#3f7a61;--green2:#5b9377;--green-l:#eef5f0;
+  --gold:#ab8c5b;--gold2:#c9b183;--gold-l:#f7f1e3;--blue:#6b8a9c;
   /* 语义 */
-  --ok:#0b6b4f;--ok-bg:#eaf5ee;--ok-line:#c6e0d2;
-  --warn:#8f6118;--warn-bg:#faf0d9;--warn-line:#e4cb98;
-  --bad:#b23b2c;--bad-bg:#fbece8;--bad-line:#efc8bf;
+  --ok:#3f7a61;--ok-bg:#eef5f0;--ok-line:#cfe0d5;
+  --warn:#96702a;--warn-bg:#faf3e2;--warn-line:#e6d6ad;
+  --bad:#a8564a;--bad-bg:#fbeeea;--bad-line:#eed2c9;
   /* 业务域：都在低饱和的暖冷之间，不抢数据 */
-  --d1:#1d6550;--d2:#6f827b;--d3:#b8894b;--d4:#315c72;--d5:#b3a894;
+  --d1:#4a8268;--d2:#83968c;--d3:#c2a06a;--d4:#6b8a9c;--d5:#b9af9e;
   --r:18px;--r-sm:13px;
-  --shadow:0 2px 6px rgba(20,32,27,.035),0 22px 54px -34px rgba(20,32,27,.35);
+  --shadow:0 2px 6px rgba(38,49,43,.03),0 22px 54px -34px rgba(38,49,43,.3);
   --sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",-apple-system,
     BlinkMacSystemFont,"Segoe UI",sans-serif;
   --mono:"SF Mono","JetBrains Mono",Consolas,"Courier New",monospace;
@@ -669,87 +679,87 @@ body{margin:0;color:var(--ink);
   font-feature-settings:"kern" 1;text-rendering:optimizeLegibility;
   /* 纸底上两团极淡的光：一冷一暖，页面不再是一块平色 */
   background:
-    radial-gradient(1100px 560px at 8% -8%,rgba(20,83,66,.06),transparent 60%),
-    radial-gradient(900px 480px at 98% 2%,rgba(184,137,75,.07),transparent 56%),
-    linear-gradient(180deg,#f8f6f0 0%,#f2efe8 100%);
+    radial-gradient(1100px 560px at 8% -8%,rgba(63,122,97,.05),transparent 60%),
+    radial-gradient(900px 480px at 98% 2%,rgba(196,166,116,.06),transparent 56%),
+    linear-gradient(180deg,#faf9f4 0%,#f4f2ea 100%);
   background-attachment:fixed}
 .sheet{max-width:1180px;margin:0 auto;
-  background:linear-gradient(180deg,#fffdf8 0%,#fdfbf6 100%);
+  background:linear-gradient(180deg,#fffefa 0%,#fdfcf7 100%);
   box-shadow:var(--shadow);overflow:hidden}
 b,strong{font-weight:650}
 a{color:var(--green)}
 ::selection{background:var(--green-l);color:var(--green)}
 
 /* ── 封面 ───────────────────────────────────────────────────────── */
-.cover{position:relative;overflow:hidden;color:#f7f2e6;
-  padding:52px 64px 0;
+.cover{position:relative;overflow:hidden;color:var(--ink);
+  padding:54px 64px 0;border-top:4px solid var(--green);
   background:
-    radial-gradient(780px 460px at 86% -14%,rgba(201,168,109,.24),transparent 62%),
-    radial-gradient(560px 340px at 2% 110%,rgba(64,150,120,.22),transparent 66%),
-    linear-gradient(138deg,#12352a 0%,#164033 52%,#0d2921 100%)}
+    radial-gradient(760px 440px at 90% -18%,rgba(201,177,131,.18),transparent 62%),
+    radial-gradient(620px 380px at 2% 112%,rgba(63,122,97,.12),transparent 64%),
+    linear-gradient(180deg,#fdfcf8 0%,#f7f6ef 100%)}
 .cover::before{content:"";position:absolute;inset:0;pointer-events:none;
-  background:radial-gradient(460px 460px at 97% -6%,rgba(201,168,109,.13),transparent 64%)}
+  background:radial-gradient(520px 520px at 97% -12%,rgba(201,177,131,.12),transparent 66%)}
 .cover-inner{position:relative;z-index:1}
 .eyebrow{display:flex;align-items:center;gap:10px;font-size:11.5px;font-weight:650;
-  letter-spacing:.2em;color:var(--gold2)}
-.eyebrow .dot{width:5px;height:5px;border-radius:50%;background:var(--gold2);
-  box-shadow:0 0 0 3px rgba(201,168,109,.18)}
+  letter-spacing:.2em;color:#8a9a8f}
+.eyebrow .dot{width:5px;height:5px;border-radius:50%;background:var(--green2);
+  box-shadow:0 0 0 3px rgba(91,147,119,.14)}
 .cover h1{margin:20px 0 0;font-size:44px;line-height:1.16;font-weight:650;
-  letter-spacing:-.035em;color:#fffdf7}
-.cover .lede{margin:15px 0 0;font-size:17px;color:rgba(247,242,230,.78);
+  letter-spacing:-.035em;color:#1f2b25}
+.cover .lede{margin:15px 0 0;font-size:17px;color:#6c766e;
   line-height:1.7;max-width:70ch}
-.cover .lede b{color:#fffdf7;font-weight:600}
+.cover .lede b{color:var(--ink);font-weight:600}
 
 .verdict{display:flex;align-items:center;gap:16px;margin:28px 0 0;
   padding:16px 22px 16px 18px;border-radius:16px;
-  background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.035));
-  border:1px solid rgba(216,198,164,.2);
-  box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
+  background:#f2f7f3;
+  border:1px solid #dbe7de;border-left:3px solid var(--green)}
 .verdict .seal{flex:0 0 38px;width:38px;height:38px;border-radius:50%;display:grid;
   place-items:center;font-size:17px;font-weight:700;line-height:1;
-  background:rgba(127,227,180,.16);color:#7fe3b4;
-  border:1px solid rgba(127,227,180,.32)}
-.verdict b{display:block;font-size:17px;font-weight:650;color:#fffdf7;line-height:1.45}
-.verdict span{display:block;font-size:14px;color:rgba(247,242,230,.62)}
-.verdict.warn .seal{background:rgba(201,168,109,.16);color:var(--gold2);
-  border-color:rgba(201,168,109,.34)}
-.verdict.bad .seal{background:rgba(255,159,145,.14);color:#ff9f91;
-  border-color:rgba(255,159,145,.3)}
+  background:var(--green);color:#fffefa}
+.verdict b{display:block;font-size:17px;font-weight:650;color:var(--ink);line-height:1.45}
+.verdict span{display:block;font-size:14px;color:#65716a}
+.verdict.warn{background:#fbf5e7;border-color:#ecdfc2}
+.verdict.warn .seal{background:var(--gold)}
+.verdict.bad{background:#fcf0ec;border-color:#f0d8d0}
+.verdict.bad .seal{background:var(--bad)}
 
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);margin:32px 0 0;
-  border-top:1px solid rgba(216,198,164,.16)}
-.kpi{padding:22px 24px 24px 0;border-right:1px solid rgba(216,198,164,.14)}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);margin:30px 0 0;
+  border-top:1px solid #e3ded0}
+.kpi{padding:22px 24px 24px 0;border-right:1px solid #e7e2d5}
 .kpi:last-child{border-right:0;padding-right:0}
 .kpi span{display:block;font-size:11.5px;letter-spacing:.1em;font-weight:600;
-  color:var(--gold2)}
+  color:#9b8a6d}
 .kpi b{display:block;margin:9px 0 3px;font-size:40px;line-height:1.04;
   font-weight:620;letter-spacing:-.035em;font-variant-numeric:tabular-nums;
-  color:#fbf7ec}
-.kpi small{display:block;font-size:12.5px;color:rgba(247,242,230,.55)}
-.kpi.bad b{color:#ff9f91}
+  color:#22302a}
+.kpi small{display:block;font-size:12.5px;color:#8c8578}
+.kpi.bad b{color:var(--bad)}
 
 .cover-foot{position:relative;z-index:1;display:flex;justify-content:space-between;
   gap:20px;flex-wrap:wrap;margin-top:30px;padding:15px 0 17px;
-  border-top:1px solid rgba(216,198,164,.14);
-  font-size:12.5px;color:rgba(247,242,230,.5);letter-spacing:.01em}
+  border-top:1px solid #e5e0d2;
+  font-size:12.5px;color:#9a9384;letter-spacing:.01em}
 
 /* ── 目录（吸顶） ───────────────────────────────────────────────── */
 .navwrap{position:sticky;top:0;z-index:30;display:flex;align-items:stretch;
   background:rgba(248,246,240,.88);-webkit-backdrop-filter:blur(12px);
   backdrop-filter:blur(12px);border-bottom:1px solid rgba(20,32,27,.09);
   box-shadow:0 1px 0 rgba(255,255,255,.65) inset}
-.toc{display:flex;align-items:stretch;gap:2px;padding:0 0 0 56px;flex:1 1 auto;
+.toc{display:flex;align-items:stretch;gap:0;padding:0 0 0 52px;flex:1 1 auto;
   min-width:0;overflow-x:auto;scrollbar-width:none}
 .toc::-webkit-scrollbar{display:none}
-.toc a{position:relative;flex:0 0 auto;padding:15px 10px 13px;font-size:13px;
+.toc a{position:relative;flex:0 0 auto;padding:15px 7px 13px;font-size:12.5px;
   color:var(--muted);text-decoration:none;white-space:nowrap;
   border-bottom:2px solid transparent;transition:color .15s}
-.toc a b{margin-right:7px;font-weight:600;font-size:12.5px;color:var(--faint);
+.toc a b{margin-right:6px;font-weight:600;font-size:12px;color:var(--faint);
   font-variant-numeric:tabular-nums;letter-spacing:.04em}
 .toc a:hover{color:var(--ink)}
 .toc a.on{color:var(--green);border-bottom-color:var(--green)}
 .toc a.on b{color:var(--green2)}
-.tools{display:flex;align-items:center;gap:8px;flex:0 0 auto;padding:0 24px 0 20px;
+.toc a.sub{font-size:11.5px;color:var(--faint);padding-left:5px;padding-right:6px}
+.toc a.sub.on{color:var(--green2)}
+.tools{display:flex;align-items:center;gap:7px;flex:0 0 auto;padding:0 18px 0 14px;
   border-left:1px solid rgba(20,32,27,.09);background:rgba(248,246,240,.96)}
 .tools button{font:inherit;font-size:12px;color:var(--ink2);cursor:pointer;
   padding:6px 11px;border:1px solid var(--line2);border-radius:999px;
@@ -765,8 +775,8 @@ section{margin-top:58px;scroll-margin-top:78px}
   padding-bottom:15px;border-bottom:1px solid var(--line)}
 /* 节号是"页边上的编号"，不是徽章：大、细、右缘贴齐，标题从它右边起。
    用 baseline 而不是 flex-end——数字的基线要和标题的基线落在同一条线上 */
-.secno{flex:0 0 76px;text-align:right;font-size:44px;line-height:1;font-weight:400;
-  letter-spacing:-.04em;color:#9a7038;font-variant-numeric:tabular-nums}
+.secno{flex:0 0 76px;text-align:right;font-size:44px;line-height:1;font-weight:300;
+  letter-spacing:-.035em;color:#a2855a;font-variant-numeric:tabular-nums}
 .sec-title{display:flex;flex-direction:column;gap:2px;min-width:0}
 section h2{margin:0;font-size:26px;line-height:1.26;font-weight:650;
   letter-spacing:-.028em;color:var(--ink)}
@@ -834,7 +844,7 @@ td.wrap{white-space:normal;font-weight:400;color:var(--ink2)}
 .barcell .track{flex:1;min-width:34px;max-width:92px;height:7px;border-radius:999px;
   background:#f0ebe0;overflow:hidden}
 .barcell .track i{display:block;height:100%;border-radius:999px;
-  background:linear-gradient(90deg,#4d9b80,#1d6550)}
+  background:linear-gradient(90deg,#8cbaa1,#4a8268)}
 .barcell em{font-style:normal;color:var(--ink2);min-width:46px;text-align:right}
 
 /* HHI 热力：只用单一深绿，不用红绿——集中度高不等于坏 */
@@ -887,7 +897,7 @@ figure svg{display:block;width:100%;height:auto}
   margin-left:7px}
 .rank .bar{height:9px;border-radius:999px;background:#f2eee5;overflow:hidden}
 .rank .bar i{display:block;height:100%;border-radius:999px;
-  background:linear-gradient(90deg,#4d9b80,#1d6550)}
+  background:linear-gradient(90deg,#8cbaa1,#4a8268)}
 .rank .vl{text-align:right;color:var(--ink2);font-variant-numeric:tabular-nums;
   font-size:13.5px}
 .rank .vl em{font-style:normal;color:var(--muted);margin-left:7px;font-size:12.5px}
@@ -898,8 +908,8 @@ figure svg{display:block;width:100%;height:auto}
 .prio-bar{display:flex;height:13px;border-radius:999px;overflow:hidden;gap:2px;
   background:#f2eee5}
 .prio-bar span{display:block;height:100%}
-.prio-bar .hi{background:linear-gradient(90deg,#cf6a58,#b23b2c)}
-.prio-bar .mid{background:linear-gradient(90deg,#d9b273,#b8894b)}
+.prio-bar .hi{background:linear-gradient(90deg,#d29383,#a8564a)}
+.prio-bar .mid{background:linear-gradient(90deg,#dcc59a,#c2a06a)}
 .prio-bar .lo{background:#c3b9a8}
 .prio-legend{display:flex;flex-wrap:wrap;gap:22px;margin-top:12px;font-size:13px;
   color:var(--ink2)}
@@ -929,7 +939,7 @@ figure svg{display:block;width:100%;height:auto}
 .lcard .mini{display:block;height:4px;border-radius:999px;background:#f0ebe0;
   margin-top:12px;overflow:hidden}
 .lcard .mini i{display:block;height:100%;border-radius:999px;
-  background:linear-gradient(90deg,#4d9b80,#1d6550)}
+  background:linear-gradient(90deg,#8cbaa1,#4a8268)}
 .lcard.zero .ct{color:var(--faint)}
 .lcard.zero::before{background:var(--line2)}
 .lcard.zero .mini i{background:var(--line2)}
@@ -945,8 +955,8 @@ ul.notes li::before{content:"";position:absolute;left:2px;top:.86em;width:4px;he
 ul.notes b{color:#5c665f;font-weight:650}
 
 footer{display:flex;gap:40px;flex-wrap:wrap;justify-content:space-between;
-  padding:34px 64px 38px;background:#f7f2e8;border-top:1px solid #e6dfd1;
-  color:#9b9282;font-size:12.5px;line-height:1.95}
+  padding:34px 64px 38px;background:#f6f4ea;border-top:1px solid #e6e1d4;
+  color:#9a9384;font-size:12.5px;line-height:1.95}
 footer b{display:block;color:#3d4842;font-size:13px;font-weight:650;
   margin-bottom:6px;letter-spacing:.01em}
 footer div{max-width:48ch}
@@ -985,67 +995,78 @@ body.compact .note,body.compact ul.notes{display:none}
 }
 
 /* ── 2.4 科目对投入产出矩阵 ─────────────────────────────────────── */
-.mx-tools{display:flex;justify-content:space-between;align-items:center;gap:14px;
-  margin:4px 0 10px;flex-wrap:wrap}
-.mx-hint{font-size:12.5px;color:var(--muted)}
-.mxseg{display:inline-flex;border:1px solid var(--line2);border-radius:9px;
-  overflow:hidden;background:var(--card)}
-.mxseg button{border:0;background:transparent;padding:5px 13px;font:inherit;
+.mx-tools{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;
+  margin:4px 0 12px;flex-wrap:wrap}
+.mx-hint{font-size:12.5px;color:var(--muted);line-height:1.8;max-width:70ch;flex:1 1 320px}
+.mxseg{display:inline-flex;border:1px solid var(--line2);border-radius:10px;
+  overflow:hidden;background:var(--card);flex:0 0 auto;
+  box-shadow:0 1px 2px rgba(38,49,43,.03)}
+.mxseg button{border:0;background:transparent;padding:6px 14px;font:inherit;
   font-size:12.5px;color:var(--ink2);cursor:pointer;transition:.15s}
 .mxseg button+button{border-left:1px solid var(--line)}
-.mxseg button.on{background:var(--green);color:#fff}
+.mxseg button:hover{background:var(--green-l);color:var(--green)}
+.mxseg button.on{background:var(--green);color:#fffefa}
 .mx-wrap{overflow-x:auto;border:1px solid var(--line);
-  border-radius:var(--r-sm);background:var(--card)}
-table.mx{border-collapse:separate;border-spacing:0;font-size:8px;min-width:0;
-  table-layout:fixed;width:max-content}
-table.mx th.c{width:17px;min-width:17px;max-width:17px;
-  position:sticky;top:0;z-index:3;background:#f7f3ea;
+  border-radius:14px;background:var(--card);padding:10px 12px 12px}
+/* 30px 一格：45 个科目时一格 17px、列头竖排 10px，只能看到一片点阵 */
+table.mx{border-collapse:separate;border-spacing:0;min-width:0;
+  table-layout:fixed;width:max-content;margin:0 auto}
+table.mx th.c{width:27px;min-width:27px;max-width:27px;
+  position:sticky;top:0;z-index:3;background:transparent;
   border-bottom:1px solid var(--line2);writing-mode:vertical-rl;
-  transform:rotate(180deg);padding:6px 0;height:112px;font-weight:500;
-  font-size:10px;color:var(--ink2);white-space:nowrap}
-table.mx th.r{position:sticky;left:0;z-index:2;background:#f7f3ea;
-  border-right:1px solid var(--line2);text-align:right;padding:0 8px;
-  height:17px;font-weight:400;font-size:10px;color:var(--ink2);
-  white-space:nowrap;min-width:96px;max-width:96px;overflow:hidden}
-table.mx th.corner{position:sticky;left:0;top:0;z-index:5;background:#efeade;
-  border-right:1px solid var(--line2);border-bottom:1px solid var(--line2);
-  font-size:10px;color:var(--muted);padding:4px 8px;text-align:left;
-  white-space:nowrap;min-width:96px;max-width:96px;overflow:hidden}
-table.mx td{width:17px;min-width:17px;max-width:17px;height:17px;border-right:1px solid rgba(230,223,209,.5);
-  border-bottom:1px solid rgba(230,223,209,.5);text-align:center;
-  color:var(--ink);font-size:8px;line-height:17px;padding:0;cursor:default}
-table.mx td.zero{background:transparent}
-table.mx td.diag{box-shadow:inset 0 0 0 1.2px var(--gold2)}
-table.mx td:hover{outline:1.6px solid var(--ink);outline-offset:-1.6px}
-table.mx tfoot td{position:sticky;bottom:0;z-index:2;background:#f7f3ea;
-  border-top:1px solid var(--line2);font-size:8px;color:var(--faint)}
-table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:#efeade;
-  border-top:1px solid var(--line2);border-right:1px solid var(--line2);
-  text-align:right;padding:0 8px;font-size:10px;color:var(--muted);
-  font-weight:500;white-space:nowrap}
+  transform:rotate(180deg);padding:9px 0;height:132px;font-weight:500;
+  font-size:12px;color:#4c5952;white-space:nowrap;letter-spacing:.02em}
+table.mx th.r{position:sticky;left:0;z-index:2;background:var(--card);
+  text-align:right;padding:0 11px 0 4px;height:27px;font-weight:400;
+  font-size:11.5px;color:var(--ink2);white-space:nowrap;
+  min-width:126px;max-width:126px;overflow:hidden}
+table.mx th.corner{position:sticky;left:0;top:0;z-index:5;background:var(--card);
+  font-size:10.5px;color:var(--faint);padding:0 12px 8px 4px;text-align:left;
+  vertical-align:bottom;white-space:nowrap;min-width:126px;max-width:126px;
+  overflow:hidden}
+table.mx td{width:27px;min-width:27px;max-width:27px;height:27px;
+  border-right:1px solid rgba(233,228,216,.42);
+  border-bottom:1px solid rgba(233,228,216,.42);text-align:center;
+  color:var(--ink2);font-size:10.5px;line-height:27px;padding:0;cursor:default;
+  transition:outline-color .12s}
+table.mx td.zero{background:transparent;border-color:rgba(233,228,216,.28)}
+table.mx td.in{color:#fffefa;font-weight:600}
+table.mx td.diag{box-shadow:inset 0 0 0 1.5px rgba(171,140,91,.75)}
+table.mx td.hl{outline:1.5px solid rgba(63,122,97,.55);outline-offset:-1.5px}
+table.mx th.r.hl,table.mx th.c.hl{color:var(--green);font-weight:600}
+table.mx tfoot td{position:sticky;bottom:0;z-index:2;background:var(--card);
+  border-top:1px solid var(--line2);font-size:10.5px;color:var(--faint);
+  height:26px;line-height:26px}
+table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:var(--card);
+  border-top:1px solid var(--line2);text-align:right;padding:0 12px 0 4px;
+  font-size:10.5px;color:var(--muted);font-weight:500;white-space:nowrap}
 
 /* ── 2.5 科目连接图谱 ─────────────────────────────────────────── */
-.tr-tabs{display:flex;gap:7px;flex-wrap:wrap;margin:2px 0 12px}
-.tr-tab{border:1px solid var(--line2);background:var(--card);border-radius:9px;
-  padding:7px 12px;text-align:left;cursor:pointer;font:inherit;color:var(--ink2);
-  transition:.15s}
-.tr-tab b{display:block;font-size:12.5px;font-weight:600}
-.tr-tab span{display:block;font-size:10.5px;color:var(--faint);margin-top:1px}
-.tr-tab:hover{border-color:var(--gold2)}
-.tr-tab.on{border-color:var(--green);background:#f2f8f5}
+.tr-tabs{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));
+  gap:8px;margin:2px 0 14px}
+.tr-tab{border:1px solid var(--line2);background:var(--card);border-radius:11px;
+  padding:9px 13px;text-align:left;cursor:pointer;font:inherit;color:var(--ink2);
+  transition:.15s;box-shadow:0 1px 2px rgba(38,49,43,.03)}
+.tr-tab b{display:block;font-size:13px;font-weight:600;letter-spacing:-.01em}
+.tr-tab span{display:block;font-size:10.5px;color:var(--faint);margin-top:2px}
+.tr-tab:hover{border-color:var(--green2);background:var(--green-l)}
+.tr-tab.on{border-color:var(--green);background:#f2f7f3;
+  box-shadow:inset 0 0 0 1px var(--green)}
 .tr-tab.on b{color:var(--green)}
-.tr-panes{border:1px solid var(--line);border-radius:var(--r-sm);padding:14px 12px;
-  overflow-x:auto;background:var(--card)}
+.tr-panes{border:1px solid var(--line);border-radius:14px;padding:18px 16px;
+  overflow-x:auto;background:linear-gradient(180deg,#fffefa,#fdfcf7)}
 .tr-pane{display:none}
 .tr-pane.on{display:block}
-.tr-name{font-size:11.5px;fill:#26241f;dominant-baseline:middle}
-.tr-pct{font-size:9.5px;fill:#8a8577;dominant-baseline:middle}
-.tr-legend{display:flex;gap:16px;flex-wrap:wrap;margin-top:12px;font-size:11.5px;
+.tr-pane svg{margin:0 auto}
+.tr-name{font-size:12.5px;fill:#2c3a33;dominant-baseline:middle}
+.tr-root-name{font-size:12.5px;fill:#fffefa;font-weight:650;dominant-baseline:middle}
+.tr-pct{font-size:10.5px;fill:#96907f;dominant-baseline:middle}
+.tr-legend{display:flex;gap:8px 18px;flex-wrap:wrap;margin-top:12px;font-size:11.5px;
   color:var(--muted)}
 .tr-legend i{display:inline-block;width:9px;height:9px;border-radius:2px;
-  margin-right:5px;vertical-align:-1px}
-.lg-open{background:#0b6b4f}.lg-stop{background:#b9b3a5}
-.lg-cycle{background:#c9a227}.lg-rev{background:#b23b2c}.lg-sum{background:#d8d2c4}
+  margin-right:6px;vertical-align:-1px}
+.lg-open{background:#3f7a61}.lg-stop{background:#b9b3a5}
+.lg-cycle{background:#c9b183}.lg-rev{background:#a8564a}.lg-sum{background:#dcd6c8}
 @media print{
   body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .sheet{box-shadow:none;max-width:none;background:#fffdf8}
@@ -1055,6 +1076,16 @@ table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:#efeade;
   .lcard:hover{transform:none;box-shadow:0 5px 14px rgba(20,32,27,.035)}
   tr,figure,.lcard,.stat,.kpi,.comp,.prio{break-inside:avoid}
   section h2,h3.sub{break-after:avoid}
+  table{font-size:13px}
+  td{padding:11px 11px}
+  thead th{padding:10px 11px}
+  /* 打印宽度只有 A4 的内宽：矩阵按屏幕尺寸会顶到纸张边缘被裁，缩到 26px 一格 */
+  .mx-wrap{overflow:visible}
+  table.mx td,table.mx th.c{width:26px;min-width:26px;max-width:26px;height:26px;
+    line-height:26px;font-size:10px}
+  table.mx th.r,table.mx th.corner{min-width:118px;max-width:118px;font-size:10.5px}
+  table.mx th.c{height:114px}
+  .tr-panes{overflow:visible}
   @page{margin:14mm 12mm}
 }
 @media (prefers-reduced-motion:reduce){
@@ -1131,7 +1162,7 @@ def _html_table(table: Dict[str, Any]) -> str:
             # 底色包在 span 上，不加在 td 上：`.heat` 是 inline-block，套到 td
             # 头上会把单元格从 table-cell 变成行内块，整张表会塌掉。
             text = (f"<span class='heat{strong}' "
-                    f"style='background:rgba(11,107,79,{alpha:.3f})'>{text}</span>")
+                    f"style='background:rgba(63,122,97,{alpha:.3f})'>{text}</span>")
         attr = f" class='{' '.join(classes)}'" if classes else ""
         return f"<td{attr}>{text}</td>"
 
@@ -1194,15 +1225,15 @@ def _svg_months(months: List[Dict[str, Any]]) -> str:
     slot = min(92.0, plot_w / len(months))
     x0 = left + (plot_w - slot * len(months)) / 2
     bar_w = min(46.0, slot * 0.46)
-    grid = "#ece5d8"
-    ink, muted, data, accent = "#48544c", "#9a9181", "#2f7d64", "#b8894b"
+    grid = "#eee9dc"
+    ink, muted, data, accent = "#5c665f", "#a9a297", "#4a8268", "#b8975e"
 
     parts: List[str] = [
         f"<svg viewBox='0 0 {width} {height}' role='img' "
         f"aria-label='月度发生额与凭证数'>",
         "<defs><linearGradient id='mb' x1='0' y1='0' x2='0' y2='1'>"
-        f"<stop offset='0%' stop-color='#4d9b80'/><stop offset='100%' "
-        f"stop-color='#1d6550'/></linearGradient></defs>",
+        f"<stop offset='0%' stop-color='#9cc4ad'/><stop offset='100%' "
+        f"stop-color='#4a8268'/></linearGradient></defs>",
         f"<text x='0' y='14' font-size='14' font-weight='650' fill='{ink}'>"
         f"月度发生额与凭证张数</text>",
         f"<text x='0' y='32' font-size='11.5' fill='{muted}'>单位：万元 / 张</text>",
@@ -1288,8 +1319,8 @@ def _svg_chart(title: str, obs: Dict[int, int], expect: Dict[int, float],
     baseline = height - bottom
     total = sum(obs.values()) or 1
 
-    ink, dim, grid = "#16211c", "#9a9181", "#ece5d8"
-    obs_fill, exp_fill, exp_edge = "#2f7d64", "#f0e3c9", "#ddc9a8"
+    ink, dim, grid = "#26312b", "#a9a297", "#eee9dc"
+    obs_fill, exp_fill, exp_edge = "#5b9377", "#f5ead4", "#e2d2b1"
 
     values = [obs.get(d, 0) / total for d in digits]
     exps = [expect.get(d, 0.0) for d in digits]
@@ -1499,7 +1530,9 @@ def _html_block(block: Dict[str, Any]) -> str:
     if block.get("priority"):
         out.append(_html_priority(block["priority"]))
     if block.get("heading"):
-        out.append(f"<h3 class='sub'>{html.escape(block['heading'])}</h3>")
+        anchor = block.get("anchor")
+        ident = f" id='{anchor}'" if anchor else ""
+        out.append(f"<h3 class='sub'{ident}>{html.escape(block['heading'])}</h3>")
     if block.get("note"):
         out.append(f"<p class='note'>{_rich(block['note'])}</p>")
     if block.get("months"):
@@ -1524,25 +1557,47 @@ def _mx_bg(value: float, amount: float) -> str:
     """矩阵底色：绿=正、赭红=负。用 sqrt 压一下，否则 20% 与 40% 深浅几乎看不出来。"""
     if amount < 0:
         alpha = 0.05 + 0.62 * min(1.0, (abs(value) ** 0.5) * 1.15)
-        return f"rgba(178,59,44,{alpha:.3f})"
+        return f"rgba(168,86,74,{alpha:.3f})"
     alpha = 0.02 + 0.72 * min(1.0, (max(value, 0.0) ** 0.5) * 1.10)
-    return f"rgba(11,107,79,{alpha:.3f})"
+    return f"rgba(63,122,97,{alpha:.3f})"
 
 
 def _html_matrix(grid: Dict[str, Any]) -> str:
-    """2.4 的方阵：行=产出、列=投入。数字只在 ≥8% 时写，其余靠底色。"""
-    subjects = [str(name) for name in (grid.get("subjects") or [])]
-    if not subjects:
+    """2.4 的方阵：行=产出、列=投入。
+
+    **只画往来金额最大的 18 个科目**。全量 45×45 时一格只有 17px、列头竖排 10px，
+    读的人只能看到一片点阵；砍到 18 个之后每格 30px、字号能到 11.5px，一眼能顺着
+    一行看过去。砍掉的尾巴写清楚覆盖了多少，不让人以为这就是全部。
+    """
+    subjects_all = [str(name) for name in (grid.get("subjects") or [])]
+    if not subjects_all:
         return "<div class='empty'>这一层没有跑成（缺上游「对方科目分析」的行表），矩阵画不出来。</div>"
+    count_all = len(subjects_all)
+    col_all = [float(v) for v in (grid.get("col_sum") or [0.0] * count_all)]
+    row_all = [float(v) for v in (grid.get("row_sum") or [0.0] * count_all)]
+
+    # 按"进 + 出"排序取前 N：只留下来往最密的科目，尾巴本来就只剩零星小格子
+    limit = 18
+    order = sorted(range(count_all), key=lambda k: -(row_all[k] + col_all[k]))
+    keep = order[:limit]
+    dropped = count_all - len(keep)
+    total_flow = sum(row_all) or 1.0
+    covered = sum(row_all[k] for k in keep) / total_flow
+    index_of = {k: pos for pos, k in enumerate(keep)}
+
+    subjects = [subjects_all[k] for k in keep]
+    col_sum = [col_all[k] for k in keep]
+    row_sum = [row_all[k] for k in keep]
     total = len(subjects)
-    col_sum = [float(v) for v in (grid.get("col_sum") or [0.0] * total)]
-    row_sum = [float(v) for v in (grid.get("row_sum") or [0.0] * total)]
+
     cells: Dict[tuple, tuple] = {}
     for item in grid.get("cells") or []:
         i, j, amount = int(item[0]), int(item[1]), float(item[2])
-        share_col = amount / col_sum[j] if col_sum[j] else 0.0
-        share_row = amount / row_sum[i] if row_sum[i] else 0.0
-        cells[(i, j)] = (amount, share_col, share_row)
+        if i not in index_of or j not in index_of:
+            continue
+        share_col = amount / col_all[j] if col_all[j] else 0.0
+        share_row = amount / row_all[i] if row_all[i] else 0.0
+        cells[(index_of[i], index_of[j])] = (amount, share_col, share_row)
 
     head = "".join(f"<th class='c'>{html.escape(name)}</th>" for name in subjects)
     body: List[str] = []
@@ -1551,12 +1606,16 @@ def _html_matrix(grid: Dict[str, Any]) -> str:
         for j in range(total):
             hit = cells.get((i, j))
             if not hit:
-                tds.append("<td class='mx-cell zero'></td>")
+                tds.append(f"<td class='mx-cell zero{' diag' if i == j else ''}'"
+                           f" data-i='{i}' data-j='{j}'></td>")
                 continue
             amount, share_col, share_row = hit
             text = f"{share_col * 100:.0f}" if abs(share_col) >= 0.08 else ("-" if amount < 0 else "")
+            # 底色深到一定程度就把字翻白，否则深绿底上的深灰字等于没写
+            strong = abs(share_col) >= 0.48
             tds.append(
-                f"<td class='mx-cell{' diag' if i == j else ''}'"
+                f"<td class='mx-cell{' diag' if i == j else ''}{' in' if strong else ''}'"
+                f" data-i='{i}' data-j='{j}'"
                 f" data-c='{share_col:.6f}' data-r='{share_row:.6f}' data-a='{amount:.2f}'"
                 f" style='background:{_mx_bg(share_col, amount)}'"
                 f" title='{html.escape(name)} → {html.escape(subjects[j])}：{amount / 1e4:,.1f} 万'>"
@@ -1567,10 +1626,15 @@ def _html_matrix(grid: Dict[str, Any]) -> str:
     foot = "".join(
         f"<td class='mx-foot'>{'100' if col_sum[j] else '—'}</td>" for j in range(total))
 
+    tail = (f"只画往来最密的 {len(subjects)} 个科目，覆盖全部往来的 {covered * 100:.1f}%；"
+            f"其余 {dropped} 个科目的格子都在 1% 以下，逐格看没有信息量。"
+            if dropped else "")
+    hint = ("悬停看金额与占比；格子里的数字是该列（或该行）内的百分比，不到 8% 只给底色。"
+            + (f"<br>{tail}" if tail else ""))
+
     return (
         "<div class='mx-tools'>"
-        "<span class='mx-hint'>悬停看金额与占比；格子里的数字是该列（或该行）内的百分比，"
-        "不到 8% 只给底色。</span>"
+        f"<span class='mx-hint'>{hint}</span>"
         "<span class='mxseg'>"
         "<button type='button' class='on' data-mx='col'>列构成</button>"
         "<button type='button' data-mx='row'>行构成</button></span></div>"
@@ -1581,13 +1645,13 @@ def _html_matrix(grid: Dict[str, Any]) -> str:
 
 
 TREE_STYLE = {
-    "root":  ("#0b6b4f", "#eef6f2"),
-    "open":  ("#0b6b4f", "#ffffff"),
-    "stop":  ("#b9b3a5", "#ffffff"),
-    "rev":   ("#b23b2c", "#fdf2f0"),
-    "cycle": ("#c9a227", "#fdf8e8"),
-    "again": ("#b9b3a5", "#faf8f3"),
-    "sum":   ("#d8d2c4", "#ffffff"),
+    "root":  ("#3f7a61", "#3f7a61"),
+    "open":  ("#5b9377", "#ffffff"),
+    "stop":  ("#b6b0a2", "#ffffff"),
+    "rev":   ("#a8564a", "#fdf3f1"),
+    "cycle": ("#c9b183", "#fdf9ef"),
+    "again": ("#b6b0a2", "#fbf9f4"),
+    "sum":   ("#dcd6c8", "#ffffff"),
 }
 
 
@@ -1607,7 +1671,7 @@ def _svg_tree(tree: Dict[str, Any]) -> str:
             continue
         above = nodes[parent]
         stroke = TREE_STYLE.get(node["flag"], TREE_STYLE["stop"])[0]
-        x1 = above["x"] + above["w"]
+        x1 = float(above["x"]) + min(142.0, max(78.0, 12.6 * len(str(above["name"])) + 56.0))
         y1 = above["y"]
         x2 = node["x"]
         y2 = node["y"]
@@ -1615,27 +1679,32 @@ def _svg_tree(tree: Dict[str, Any]) -> str:
         dash = " stroke-dasharray='3 3'" if node["flag"] in ("again", "sum") else ""
         parts.append(
             f"<path d='M{x1:.1f} {y1:.1f} C{mid:.1f} {y1:.1f} {mid:.1f} {y2:.1f} "
-            f"{x2:.1f} {y2:.1f}' fill='none' stroke='{stroke}' stroke-width='1.1' "
-            f"opacity='.5'{dash}/>")
+            f"{x2:.1f} {y2:.1f}' fill='none' stroke='{stroke}' stroke-width='1.4' "
+            f"opacity='.62'{dash}/>")
     parts.append("</g><g class='tr-nodes'>")
     for node in nodes:
         color, fill = TREE_STYLE.get(node["flag"], TREE_STYLE["stop"])
-        box_w, box_h = float(node["w"]), 24.0
+        # 宽度在渲染时按当前字号重算：树节点是早先阶段算好的，里面的 w 是
+        # 11.5px 时代的尺寸；字号一改，名字就会顶到百分比上。
+        box_w = min(142.0, max(78.0, 12.6 * len(str(node["name"])) + 56.0))
+        box_h = 26.0
         x = float(node["x"])
         y = float(node["y"]) - box_h / 2
         dash = " stroke-dasharray='3 3'" if node["flag"] in ("again", "sum") else ""
         weight = "600" if node["flag"] == "root" else "400"
         parts.append(
-            f"<rect x='{x:.1f}' y='{y:.1f}' width='{box_w:.1f}' height='{box_h}' rx='5' "
-            f"fill='{fill}' stroke='{color}' stroke-width='1.2'{dash}/>")
+            f"<rect x='{x:.1f}' y='{y:.1f}' width='{box_w:.1f}' height='{box_h}' rx='7' "
+            f"fill='{fill}' stroke='{color}' stroke-width='1.4'{dash}/>")
+        # 根节点是实心茶绿，字要翻白；其余节点白底深字
+        name_cls = "tr-root-name" if node["flag"] == "root" else "tr-name"
         parts.append(
-            f"<text x='{x + 9:.1f}' y='{float(node['y']):.1f}' class='tr-name' "
+            f"<text x='{x + 11:.1f}' y='{float(node['y']):.1f}' class='{name_cls}' "
             f"font-weight='{weight}'>{html.escape(str(node['name']))}</text>")
         if node["flag"] != "root":
             share = float(node["share"])
             text = f"{round(share * 100)}%" if share >= 0.005 else "<1%"
             parts.append(
-                f"<text x='{x + box_w - 8:.1f}' y='{float(node['y']):.1f}' "
+                f"<text x='{x + box_w - 11:.1f}' y='{float(node['y']):.1f}' "
                 f"class='tr-pct' text-anchor='end'>{text}</text>")
     parts.append("</g></svg>")
     return "".join(parts)
@@ -1729,8 +1798,8 @@ _SCRIPT = """
 
   // ── 2.4 矩阵：列构成 / 行构成切换（只改颜色与数字，不重排表格）
   function mxBg(v,a){
-    if(a<0){return 'rgba(178,59,44,'+(0.05+0.62*Math.min(1,Math.sqrt(Math.abs(v))*1.15)).toFixed(3)+')';}
-    return 'rgba(11,107,79,'+(0.02+0.72*Math.min(1,Math.sqrt(Math.max(v,0))*1.10)).toFixed(3)+')';
+    if(a<0){return 'rgba(168,86,74,'+(0.05+0.55*Math.min(1,Math.sqrt(Math.abs(v))*1.15)).toFixed(3)+')';}
+    return 'rgba(63,122,97,'+(0.02+0.66*Math.min(1,Math.sqrt(Math.max(v,0))*1.10)).toFixed(3)+')';
   }
   var mxMode='col';
   function mxPaint(){
@@ -1740,6 +1809,8 @@ _SCRIPT = """
       var a=parseFloat(td.dataset.a)||0;
       td.style.background=mxBg(v,a);
       td.textContent=Math.abs(v)>=0.08?(v*100).toFixed(0):(a<0?'-':'');
+      // 底色深的那格字要翻白；切到行构成后同一格可能变浅，这里必须跟着改回来
+      td.classList.toggle('in', Math.abs(v)>=0.48);
     });
   }
   [].forEach.call(document.querySelectorAll('.mxseg button'),function(btn){
@@ -1749,6 +1820,31 @@ _SCRIPT = """
     });
   });
   mxPaint();
+
+  // ── 2.4 矩阵：鼠标落在哪一格，把那一行、那一列的标题一起点亮
+  var mxTable=document.querySelector('table.mx');
+  if(mxTable){
+    var rowHeads=[].slice.call(mxTable.querySelectorAll('tbody th.r'));
+    var colHeads=[].slice.call(mxTable.querySelectorAll('thead th.c'));
+    var mxCells=[].slice.call(mxTable.querySelectorAll('td.mx-cell'));
+    function mxClear(){
+      mxCells.forEach(function(c){c.classList.remove('hl');});
+      rowHeads.forEach(function(t){t.classList.remove('hl');});
+      colHeads.forEach(function(t){t.classList.remove('hl');});
+    }
+    mxTable.addEventListener('mouseover',function(e){
+      var td=e.target&&e.target.closest?e.target.closest('td'):null;
+      if(!td||td.dataset.i===undefined){return;}
+      var i=td.dataset.i, j=td.dataset.j;
+      mxClear();
+      mxCells.forEach(function(c){
+        if(c.dataset.i===i||c.dataset.j===j){c.classList.add('hl');}
+      });
+      if(rowHeads[+i]){rowHeads[+i].classList.add('hl');}
+      if(colHeads[+j]){colHeads[+j].classList.add('hl');}
+    });
+    mxTable.addEventListener('mouseleave',mxClear);
+  }
 
   // ── 2.5 连接图谱：切换根科目
   [].forEach.call(document.querySelectorAll('.tr-tab'), function(btn){
@@ -1771,9 +1867,16 @@ def to_html(model: Dict[str, Any]) -> str:
     sections = model.get("sections") or []
     body = "".join(_section_html(section) for section in sections)
 
-    toc = "".join(
-        f"<a href='#{section['id']}'><b>{html.escape(str(section.get('no') or ''))}</b>"
-        f"{html.escape(str(section.get('title', '')))}</a>" for section in sections)
+    toc_parts: List[str] = []
+    for section in sections:
+        toc_parts.append(
+            f"<a href='#{section['id']}'><b>{html.escape(str(section.get('no') or ''))}</b>"
+            f"{html.escape(str(section.get('title', '')))}</a>")
+        for item in section.get("subnav") or []:
+            toc_parts.append(
+                f"<a class='sub' href='{html.escape(item['href'])}'>"
+                f"{html.escape(item['label'])}</a>")
+    toc = "".join(toc_parts)
 
     kpis = "".join(
         f"<div class='kpi{' ' + str(kpi['tone']) if kpi.get('tone') else ''}'>"

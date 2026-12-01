@@ -216,7 +216,7 @@ def detect(rows: Optional[pd.DataFrame], mapping: Dict[str, str]) -> Dict[str, A
 
 
 GAP_X = 150.0
-GAP_Y = 34.0
+GAP_Y = 40.0
 
 
 def _layout(trees: List[Dict[str, Any]]) -> None:
@@ -224,7 +224,9 @@ def _layout(trees: List[Dict[str, Any]]) -> None:
     for tree in trees:
         nodes = tree["nodes"]
         for node in nodes:
-            node["w"] = max(68.0, 11.8 * len(node["name"]) + 42.0)
+            # 12.6px/字 + 56（左内距 11、百分比位 30、右内距 15）：
+            # 字号从 11.5 涨到 12.5 后，原来按 11.8 算的宽度会让"…61%"两个数字贴到框上
+            node["w"] = max(78.0, 12.6 * len(node["name"]) + 56.0)
         kids: Dict[int, List[int]] = {i: [] for i in range(len(nodes))}
         for index, node in enumerate(nodes[1:], start=1):
             kids[node["parent"]].append(index)
