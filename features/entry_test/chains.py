@@ -152,7 +152,7 @@ def detect(frame: pd.DataFrame) -> Dict[str, Any]:
     out: List[Dict[str, Any]] = []
     for item in sorted(orphans, key=lambda x: -x["amount"]):
         out.append(lead_mod.lead(
-            layer=LAYER, kind="孤儿冲销",
+            layer=LAYER, kind=lead_mod.KIND_ORPHAN,
             subject=item["vid"],
             evidence=(item["evidence"]
                       + f"；涉及 {item['lines']} 行：{item['summary'][:40]}"),

@@ -95,17 +95,17 @@ def detect(frame: pd.DataFrame,
                 subject=str(vid),
                 evidence=(f"{amount:,.2f} 元，摘要「{memo.get(str(vid), '')}」，"
                           f"对手方 {'、'.join(peers) or '—'}；"
-                          f"本账{('付现' if kind == '现金支付' else '收现')}均值 {mean:,.2f} 元、"
+                          f"本账{('付现' if kind == lead_mod.KIND_CASH_PAY else '收现')}均值 {mean:,.2f} 元、"
                           f"一半是 {mean * coef:,.2f} 元，与硬线 {HARD_LIMIT:,.0f} 取低后"
                           f"门槛 {limit:,.2f} 元。"),
                 vouchers=[str(vid)], count=1, amount=float(amount),
                 priority=("高" if amount >= limit else "低")))
 
     if len(pay):
-        emit(pay, "现金支付", pay_mean)
+        emit(pay, lead_mod.KIND_CASH_PAY, pay_mean)
     if len(recv):
         # 提现也在这里：广义取得库存现金，几十万现金从银行取出来本身就是问题
-        emit(recv, "现金收款", recv_mean)
+        emit(recv, lead_mod.KIND_CASH_RECV, recv_mean)
 
     stats = {
         "pay": {"count": int(len(pay)), "amount": round(float(pay.sum()), 2),

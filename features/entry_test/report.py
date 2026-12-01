@@ -325,7 +325,7 @@ def _leads_intro(items: List[Dict[str, Any]], errors: Dict[str, str],
         footnotes.append(
             f"按风险白名单放过 {white['count']} 张凭证（{detail}）。这几类凭证的金额与"
             "科目组合由记账规则决定——汇率、期末结转、集团内调拨——不携带判断信息，"
-            "留在线索里只会占掉注意力；逐张清单在 Excel 的「白名单」表。")
+            "留在线索里只会占掉注意力；是哪几张，看 Excel 的「白名单放行」列。")
 
     return {
         "id": "leads",
@@ -346,26 +346,49 @@ def _layer_cards(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     return [
         {"href": "#layer_amount", "no": "3.1", "name": "金额特征孤立",
          "note": "某一张跳出同类",
-         "count": count(lambda i: i["类型"].startswith("金额孤立"))},
-        {"href": "#layer_activity", "no": "3.2", "name": "活动里的科目",
+         "count": count(lambda i: i["类型"] == lead_mod.KIND_AMOUNT)},
+        {"href": "#layer_activity", "no": "3.2", "name": "业务活动里的科目",
          "note": "这个群不该用它",
-         "count": count(lambda i: i["类型"] == "科目组合孤立")},
+         "count": count(lambda i: i["类型"] == lead_mod.KIND_ACTIVITY)},
         {"href": "#layer_pair", "no": "3.3", "name": "科目对孤立",
          "note": "哪条通道不该走",
-         "count": count(lambda i: i["类型"] == "科目对孤立")},
+         "count": count(lambda i: i["类型"] == lead_mod.KIND_PAIR)},
         {"href": "#layer_cash", "no": "3.4", "name": "现金收付",
          "note": "抽屉里进出的钱",
-         "count": count(lambda i: i["类型"].startswith("现金"))},
+         "count": count(lambda i: i["类型"].startswith("现金收付"))},
         {"href": "#layer_abnormal", "no": "3.5", "name": "孤儿冲销",
          "note": "冲了却找不到被冲的",
-         "count": count(lambda i: i["类型"] == "孤儿冲销")},
+         "count": count(lambda i: i["类型"] == lead_mod.KIND_ORPHAN)},
     ]
+
+
+def _lead_block(items: List[Dict[str, Any]], where: str) -> Dict[str, Any]:
+    """一节里的线索清单：一条一行。
+
+    报告原先只给「6 条」这个数——知道有几条，不知道是哪几条；Excel 那边按行标记，
+    一条线索可能落在 40 张凭证上，两边都没有「这 6 条分别是什么」。这张表是那座桥：
+    主体 + 前几张凭证，把凭证号复制到 Excel 筛一下，就是这一条的全部行。
+    """
+    rows = []
+    for item in items:
+        vids = [str(vid) for vid in item["凭证"]]
+        shown = "、".join(vids[:3]) + (f" 等 {len(vids)} 张" if len(vids) > 3 else "")
+        rows.append([str(item["主体"]), f"{int(item['笔数']):,}",
+                     _money(float(item["金额"])) if item["金额"] else "—",
+                     shown or "—", str(item["优先级"])])
+    return {
+        "heading": f"这 {len(items)} 条分别是什么",
+        "note": where,
+        "table": {"columns": ["主体", "笔数", "金额", "涉及凭证（前 3 张）", "优先级"],
+                  "rows": rows, "numeric": [1, 2],
+                  "widths": ["28%", "7%", "15%", "40%", "10%"]},
+    }
 
 
 def _amount_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     info = (leads_doc.get("stats") or {}).get("金额孤立") or {}
     rows = [item for item in (leads_doc.get("leads") or []) if item["层"] == "个体层"
-            and item["类型"].startswith("金额孤立")]
+            and item["类型"] == lead_mod.KIND_AMOUNT]
 
     chips = [
         {"label": "指纹（同类的事）", "value": f"{info.get('fingerprints', 0):,} 类"},
@@ -383,10 +406,16 @@ def _amount_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
         f"只出现一次的指纹 {info.get('singletons', 0):,} 类——它们没有同类可比，"
         "这一层对它们失明（偶发业务本来就该偶发）。",
         "指纹 = 摘要去掉数字 + 科目组合（带方向）。「新增指纹」与「月度断档」不报："
-        "新组合由「科目组合孤立」那一层负责；断档要先知道哪些事是月度必发的，只能靠"
+        "新组合由「业务活动里的科目」那一层负责；断档要先知道哪些事是月度必发的，只能靠"
         "关键词猜，误报一次就要人去翻凭证。",
     ]
     footnotes.extend(info.get("skipped") or [])
+
+    blocks: List[Dict[str, Any]] = []
+    if rows:
+        blocks.append(_lead_block(rows, "同一类事的金额节律被打破的那几张。把凭证号复制到"
+                                       "Excel 的「凭证字号」列里筛，就是这一条的全部行；"
+                                       "「异常原因」列写的是「金额特征孤立（摘要）」。"))
 
     return {
         "id": "layer_amount",
@@ -398,7 +427,7 @@ def _amount_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
                 "均值——一条 96 万就能把均值和方差一起拉走，把离群点变成「正常波动」。",
         "headline": head,
         "stats": chips,
-        "blocks": [],
+        "blocks": blocks,
         "count": len(rows),
         "footnotes": footnotes,
     }
@@ -407,7 +436,7 @@ def _amount_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
 def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     info = (leads_doc.get("stats") or {}).get("活动科目") or {}
     rows = [item for item in (leads_doc.get("leads") or [])
-            if item["类型"] == "科目组合孤立"]
+            if item["类型"] == lead_mod.KIND_ACTIVITY]
     features = info.get("features") or {}
     flagged = info.get("flagged") or {}
     sizes = info.get("sizes") or {}
@@ -463,6 +492,13 @@ def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
         blocks.append({"placeholder":
                        "没有哪个群用到了明显不属于它的科目，也没有「占比极低、金额极大」的格子。"})
 
+    if rows:
+        blocks.append(_lead_block(rows, "主体写成「群 · 科目」。在 Excel 里筛「业务群 = 前半段、"
+                                       "科目名称 = 后半段、是否异常 = 是」，就是这一条的全部行；"
+                                       "「异常原因」列写的是「业务活动里的科目（群 · 科目）」。"
+                                       "也有「涉及凭证」可以直接搜——这一条落在哪几张，"
+                                       "Excel 里那几张的「异常原因」就写着它。"))
+
     footnotes = [
         "**先分群，再比。** 业务桶太细（采购与生产制造天然相邻），所以先并成四个群。"
         "群与对抗关系写在桶表里，不随账变化；其余业务桶不进群、不参与这一层。",
@@ -508,7 +544,7 @@ def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
 def _pair_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     info = (leads_doc.get("stats") or {}).get("科目对") or {}
     rows = [item for item in (leads_doc.get("leads") or [])
-            if item["类型"] == "科目对孤立"]
+            if item["类型"] == lead_mod.KIND_PAIR]
 
     chips = [
         {"label": "科目对（边）", "value": f"{info.get('edges', 0):,} 条"},
@@ -535,6 +571,11 @@ def _pair_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
                       "bars": {2: "auto"},
                       "widths": ["24%", "24%", "20%", "16%", "16%"]},
         })
+
+    if rows:
+        blocks.append(_lead_block(rows, "主体写成「借方 → 贷方」。Excel 的「异常原因」列会写全"
+                                       "这个名字，也可以直接按凭证号搜——一条线索通常只落在"
+                                       "两三张凭证上。"))
 
     footnotes = [
         "两条份额都是**条件概率**，不是统计显著性：σ_row = 这条边占「借方科目全部往来」的"
@@ -570,7 +611,7 @@ def _cash_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     pay = info.get("pay") or {}
     recv = info.get("recv") or {}
     rows = [item for item in (leads_doc.get("leads") or [])
-            if str(item["类型"]).startswith("现金")]
+            if str(item["类型"]).startswith("现金收付")]
 
     chips = [
         {"label": "付现", "value": f"{pay.get('count', 0)} 张 / {_wan(pay.get('amount', 0))}"},
@@ -590,6 +631,11 @@ def _cash_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
         head = "这份账里没有现金收付，抽屉没有动过。"
         blocks.append({"placeholder":
                        "库存现金全程没有发生额。这是好事，也说明这一层没有必要往下看。"})
+
+    if rows:
+        blocks.append(_lead_block(rows, "一张凭证一条。主体就是凭证号，复制到 Excel 的"
+                                       "「凭证字号」列里筛即可；「异常原因」列写的是"
+                                       "「现金收付·支付」或「现金收付·收款」。"))
 
     footnotes = [
         "识别只看一个动作：凭证里「库存现金」有没有动。**贷方 = 现金支付**（钱从抽屉出去），"
@@ -620,7 +666,7 @@ def _cash_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
 def _abnormal_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     info = (leads_doc.get("stats") or {}).get("孤儿冲销") or {}
     rows = [item for item in (leads_doc.get("leads") or [])
-            if item["类型"] == "孤儿冲销"]
+            if item["类型"] == lead_mod.KIND_ORPHAN]
 
     chips = [
         {"label": "冲销凭证", "value": f"{info.get('reversals', 0)} 张"},
@@ -638,6 +684,9 @@ def _abnormal_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     blocks: List[Dict[str, Any]] = []
     if not rows:
         blocks.append({"placeholder": "这一层没有出线索。"})
+    else:
+        blocks.append(_lead_block(rows, "一张凭证一条。主体就是凭证号，「异常原因」列写"
+                                        "「孤儿冲销」。"))
 
     footnotes = [
         "冲销只有两种：**闭环**（本年暂估 → 本年冲销，对本年没有影响，放过）与"

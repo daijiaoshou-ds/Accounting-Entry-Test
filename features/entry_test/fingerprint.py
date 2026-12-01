@@ -160,7 +160,7 @@ def detect(frame: pd.DataFrame, vouchers: pd.DataFrame) -> Dict[str, Any]:
         stats["jumps"] += 1
         named = next((item["summary"] for item in items if item["summary"]), "")
         out.append(lead_mod.lead(
-            layer=LAYER, kind="金额孤立",
+            layer=LAYER, kind=lead_mod.KIND_AMOUNT,
             subject=named[:40] or label or "（无摘要）",
             evidence=(f"同类 {len(items)} 张、金额中位数 {median:,.2f}；"
                       f"{worst['period'] or '某一期'} 这张 {worst['amount']:,.2f}，"

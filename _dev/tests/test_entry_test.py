@@ -235,15 +235,19 @@ check("prio-bar" in rich_html, "线索总述缺优先级分布")
 keys = pd.Series(["记-1", "记-2", "记-3"])
 mk = detail.marks({
     "leads": [
-        {"类型": "金额孤立", "凭证": ["记-1"], "优先级": "中"},
-        {"类型": "孤儿冲销", "凭证": ["记-1"], "优先级": "高"},
-        {"类型": "科目组合孤立·私人专线", "凭证": ["记-2"], "优先级": "低"},
+        {"类型": leads_mod.KIND_AMOUNT, "主体": "付尾牙奖金", "凭证": ["记-1"], "优先级": "中"},
+        {"类型": leads_mod.KIND_ORPHAN, "主体": "记-1", "凭证": ["记-1"], "优先级": "高"},
+        {"类型": leads_mod.KIND_ACTIVITY, "主体": "供应链 · 发出商品",
+         "凭证": ["记-2"], "优先级": "低"},
     ],
     "whitewash": {"vouchers": [{"凭证号": "记-3", "放行原因": "汇兑损益"}]},
 }, keys)
 check(list(mk["是否异常"]) == ["是", "是", ""], f"是否异常列不对：{list(mk['是否异常'])}")
-check(list(mk["异常原因"]) == ["金额孤立；孤儿冲销", "科目组合孤立·私人专线", ""],
-      f"异常原因该合并多条：{list(mk['异常原因'])}")
+# 写「类型（主体）」：只写类型的话，报告里说 6 条、Excel 里 106 行同一个词，对不上。
+# 主体就是凭证号时（孤儿冲销）不重复抄一遍。
+check(list(mk["异常原因"]) == ["金额特征孤立（付尾牙奖金）；孤儿冲销",
+                             "业务活动里的科目（供应链 · 发出商品）", ""],
+      f"异常原因该写清是哪一条：{list(mk['异常原因'])}")
 check(list(mk["最高优先级"]) == ["高", "低", ""], f"优先级该取最高：{list(mk['最高优先级'])}")
 check(list(mk["白名单放行"]) == ["", "", "汇兑损益"], "白名单没标到行上")
 
@@ -331,8 +335,10 @@ cash_frame = frame_of([{"vid": v, "subject": s, "debit": d, "credit": c,
 cash_doc = cash.detect(cash_frame)
 check(len(cash_doc["leads"]) == 3, f"2 笔支付 + 1 笔收款（提现也算收款）：{len(cash_doc['leads'])}")
 cash_kinds = {x["类型"] for x in cash_doc["leads"]}
-check(cash_kinds == {"现金支付", "现金收款"}, f"类型不对：{cash_kinds}")
-pay_high = [x for x in cash_doc["leads"] if x["类型"] == "现金支付" and x["优先级"] == "高"]
+check(cash_kinds == {leads_mod.KIND_CASH_PAY, leads_mod.KIND_CASH_RECV},
+      f"类型不对：{cash_kinds}")
+pay_high = [x for x in cash_doc["leads"] if x["类型"] == leads_mod.KIND_CASH_PAY
+            and x["优先级"] == "高"]
 check(len(pay_high) == 1 and pay_high[0]["金额"] == 253500.0,
       "门槛取 min(均值×50%, 5000)=5000，只有 25.35 万那条该是「高」")
 # 均值一半（63,875 / 200,000）都高于硬线，两个门槛都应该落到 5,000

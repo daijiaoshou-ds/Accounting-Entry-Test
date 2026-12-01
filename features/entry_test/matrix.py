@@ -290,7 +290,7 @@ def detect(edges: pd.DataFrame, rows: Optional[pd.DataFrame] = None,
 
         priority = "高" if sigma_col >= 0.8 else "中"
         out.append(lead_mod.lead(
-            layer=LAYER, kind="科目对孤立",
+            layer=LAYER, kind=lead_mod.KIND_PAIR,
             subject=f"{item.借} → {item.贷}",
             evidence=(f"全年 {count} 笔、合计 {float(item.金额):,.2f}"
                       f"（最大一笔 {float(item.最大单笔):,.2f}）。"

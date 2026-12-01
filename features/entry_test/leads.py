@@ -21,6 +21,16 @@ from typing import Any, Dict, Iterable, List, Optional
 # 层的顺序 = 报告里的顺序：先总体、再个体、再行为
 LAYERS = ("总体层", "个体层", "行为层")
 
+# 线索类型名。**报告节标题、导览卡、Excel「异常原因」三处共用这一份。**
+# 三处各叫一个名字时，读者要自己猜「业务活动里的科目」和「科目组合孤立」是不是
+# 同一件事——报告里说 6 条，Excel 里筛出来却是另一个词，中间只能靠猜。
+KIND_AMOUNT = "金额特征孤立"
+KIND_ACTIVITY = "业务活动里的科目"
+KIND_PAIR = "科目对孤立"
+KIND_CASH_PAY = "现金收付·支付"
+KIND_CASH_RECV = "现金收付·收款"
+KIND_ORPHAN = "孤儿冲销"
+
 # 交付用的凭证清单最多带这么多个号（线索表里只列前几个，其余在凭证表里）
 PREVIEW_VOUCHERS = 3
 

@@ -258,7 +258,7 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
 
         flagged.setdefault(group, []).append(subject)
         out.append(lead_mod.lead(
-            layer=LAYER, kind="科目组合孤立",
+            layer=LAYER, kind=lead_mod.KIND_ACTIVITY,
             subject=f"{group} · {subject}",
             evidence="；".join(why) + "。",
             vouchers=vids, count=len(vids), amount=float(item.金额),
