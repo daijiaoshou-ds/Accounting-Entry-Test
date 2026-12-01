@@ -36,6 +36,8 @@ from typing import Any, Dict, Iterable, List, Optional
 
 import pandas as pd
 
+import journal_io
+
 # 优先级排序：高在前
 _WEIGHT = {"高": 0, "中": 1, "低": 2}
 
@@ -111,7 +113,7 @@ def build(journal, leads_doc: Dict[str, Any],
 
 # 报告里那张「异常线索」表的列。名字是通用的（不跟原账的列名走），因为这张表要
 # 直接给人读：原账叫「凭证字号」还是「凭证编号」，在这里统一成「凭证号」。
-TABLE_COLUMNS = ["制单日期", "凭证号", "摘要", "会计科目", "科目名称",
+TABLE_COLUMNS = ["制单日期", "凭证号", "摘要", "会计科目",
                  "借方金额", "贷方金额", "业务活动", "异常原因"]
 
 
@@ -144,8 +146,10 @@ def leads_table(journal, leads_doc: Dict[str, Any],
     total = len(src)
     vids = src[v_col].astype(str).str.strip().reset_index(drop=True)
 
-    # 日期能解析就写成 2025-01-31，解析不了原样留着（有的账这里是文本期间）
-    dates = pd.to_datetime(column("date"), errors="coerce")
+    # 日期能解析就写成 2025-01-31，解析不了原样留着（有的账这里是文本期间）。
+    # 用 journal_io 的解析器而不是裸 to_datetime：有的账把日期存成 Excel 序列号，
+    # 裸解析会得到 1970-01-01，表里就会出现"45114"和"2023-07-07"混排。
+    dates = journal_io.parse_dates(column("date"))
     day_text = dates.dt.strftime("%Y-%m-%d")
     day_text = day_text.where(dates.notna(), column("date").astype(str).str.strip())
 
@@ -158,8 +162,9 @@ def leads_table(journal, leads_doc: Dict[str, Any],
         "制单日期": day_text,
         "凭证号": vids,
         "摘要": text("summary"),
+        # 只留一列科目：`subject` 与 `subject_name` 在多数账里指向同一列
+        # （都映射到「科目名称」），并排摆两列一模一样的内容，读者第一反应是"列错了"
         "会计科目": text("subject"),
-        "科目名称": text("subject_name"),
         "借方金额": pd.to_numeric(column("debit"), errors="coerce").fillna(0.0).round(2),
         "贷方金额": pd.to_numeric(column("credit"), errors="coerce").fillna(0.0).round(2),
         "业务活动": [str((book.get(vid) or ("", ""))[0]) for vid in vids],

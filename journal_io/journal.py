@@ -32,6 +32,36 @@ DERIVED_DEBIT = "借方金额(折算)"
 DERIVED_CREDIT = "贷方金额(折算)"
 
 
+# Excel 序列号的天数原点：1900 年系统留了"1900-02-29"这个不存在的日期，
+# 微软的约定是减 2 天，所以原点取 1899-12-30
+_EXCEL_EPOCH = "1899-12-30"
+# 1954–2119 年落在 20000–80000 天。只在这个区间才敢当序列号还原：
+# 再小可能是"19000101"这种被截断的年月日，再大不是日期
+_SERIAL_RANGE = (20000, 80000)
+
+
+def parse_dates(series: pd.Series) -> pd.Series:
+    """日期列 → datetime，**能认出 Excel 存成序列号的日期**。
+
+    有的系统导出时把日期存成天数（`45169`），读进来就是一列数字字符串。
+    `pd.to_datetime("45169")` 不报错——它把这串数字当**纳秒**，返回 1970-01-01。
+    于是整年的账并进一个"1970-01"，月度平衡表凭空多出一行、真实月份全丢。
+
+    数字串在 Excel 区间内就按天数还原；其余照常解析（解析不了给 NaT）。
+    """
+    out = pd.to_datetime(series, errors="coerce")
+    if pd.api.types.is_datetime64_any_dtype(series):
+        return out
+    serial = pd.to_numeric(series, errors="coerce")
+    text = series.astype(str).str.strip()
+    looks_serial = serial.between(*_SERIAL_RANGE) & text.str.fullmatch(r"\d+(\.0+)?")
+    if looks_serial.any():
+        fixed = pd.to_datetime(serial.where(looks_serial), unit="D",
+                               origin=_EXCEL_EPOCH, errors="coerce")
+        out = out.where(~looks_serial, fixed)
+    return out
+
+
 class Journal:
     """一份序时账 + 字段映射 + 四种视图。"""
 
@@ -100,7 +130,7 @@ class Journal:
         col = self.schema.get(field)
         if not col or col not in self.df.columns:
             return pd.Series(pd.NaT, index=self.df.index)
-        return pd.to_datetime(self.df[col], errors="coerce")
+        return parse_dates(self.df[col])
 
     # ── 凭证级 ──
     def vouchers(self) -> pd.DataFrame:

@@ -320,12 +320,30 @@ def check_real_file():
           f"借方合计 {j.money('debit').sum():,.2f}")
 
 
+def check_dates():
+    """日期列：Excel 序列号不能变成 1970-01-01。
+
+    `pd.to_datetime("45169")` 不报错，它把数字串当纳秒，得到 1970-01-01 —— 整年
+    的账并进一个"1970-01"，月度平衡表凭空多一行。这里钉住两种写法都能还原。
+    """
+    print("\n=== 日期解析 ===")
+    series = pd.Series(["2023-07-01 00:00:00", "45108", "45169.0", "", None, "45169x"])
+    got = J.parse_dates(series)
+    check(str(got[0])[:10] == "2023-07-01", f"标准日期解析错：{got[0]}")
+    check(str(got[1])[:10] == "2023-07-01", f"Excel 序列号 45108 该还原成 2023-07-01：{got[1]}")
+    check(str(got[2])[:10] == "2023-08-31", f"带小数点的序列号也要认：{got[2]}")
+    check(pd.isna(got[3]) and pd.isna(got[4]), "空值该是 NaT")
+    check(pd.isna(got[5]), f"不像日期的字符串该是 NaT：{got[5]}")
+    check(int(got.dt.year.dropna().max()) == 2023, "不该出现 1970")
+
+
 def main() -> int:
     check_detect()
     check_views()
     check_derive()
     check_writers()
     check_subject_norm()
+    check_dates()
     check_real_file()
     print("\n" + "=" * 70)
     if fails:

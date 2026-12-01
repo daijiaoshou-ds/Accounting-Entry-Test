@@ -265,7 +265,6 @@ big = pd.DataFrame({
     "凭证号": [f"记-{i}" for i in range(300)],
     "摘要": ["买料"] * 300,
     "会计科目": ["原材料"] * 300,
-    "科目名称": ["钢材"] * 300,
     "借方金额": [100.0] * 300,
     "贷方金额": [0.0] * 300,
     "业务活动": ["采购"] * 300,
@@ -275,7 +274,8 @@ tbl_model = report_mod.build(
     {"feature_name": "会计分录测试", "input": {"filename": "大账.xlsx"}},
     integrity.check(gap), doc, {"leads": [one_lead], "stats": {}}, big)
 tbl_html = report_mod.to_html(tbl_model)
-body = tbl_html.split("<script id='leads-data'")[0]
+# 导出用的 JSON 脚本跟着工具栏挪到了表上方，校验表体时先把它摘掉
+body = re.sub(r"<script id='leads-data'.*?</script>", "", tbl_html, flags=re.S)
 check("记-199" in body, "第 200 行该显示")
 check("记-200" not in body, "第 201 行不该显示（只放前 200 行）")
 check("btn-export" in tbl_html and "导出 Excel" in tbl_html, "缺导出按钮")
@@ -285,7 +285,7 @@ data = json.loads(payload.replace("<\\/", "</"))
 check(len(data["rows"]) == 300, f"导出该带全量 300 行：{len(data['rows'])}")
 check(data["columns"][:2] == ["制单日期", "凭证号"], f"导出列不对：{data['columns']}")
 check(data["name"] == "大账_异常线索.csv", f"导出文件名不对：{data['name']}")
-check(data["rows"][0][5] == 100.0, "导出该保留数字，不套千分位")
+check(data["rows"][0][4] == 100.0, "导出该保留数字，不套千分位")
 
 # ⑥ 科目对：两端都要有最低样本量，否则「100% 主要来源」恒真
 def _edges(pairs):

@@ -89,7 +89,8 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
         verdict, tone = f"完整性通过，{warnings} 项警告", "warn"
     else:
         verdict, tone = "完整性通过", "ok"
-    if months:
+    # 有问题的账别说"都平衡"：不平的那一项就在下面第三行，两句话自相矛盾
+    if months and not problems:
         verdict += f" · {len(months)} 个月借贷都平衡"
     verdict += f" · 线索 {len(items)} 条" if items else " · 各项检验没发现值得单列的线索"
 
@@ -304,7 +305,7 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
 
     以前按层拆成 3.1–3.5，一块只说「几条」、明细推给 Excel；读者要回答"到底哪几行
     有问题"，得在报告和表格之间来回对。现在把命中的**分录行**直接铺出来：
-    制单日期、凭证号、摘要、会计科目、科目名称、借贷金额、业务活动、异常原因。
+    制单日期、凭证号、摘要、会计科目、借贷金额、业务活动、异常原因。
     一张表能从头读到尾，也能按列筛。
 
     报告只在表里放前 200 行（几千行的表没人读，还把文件撑大）；全量随文件内嵌，
@@ -340,8 +341,15 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
     blocks: List[Dict[str, Any]] = []
     if total:
         blocks.append({
-            "table": {"columns": columns, "rows": shown, "numeric": [5, 6],
-                      "widths": ["8%", "12%", "18%", "10%", "10%", "9%", "9%", "7%", "17%"]},
+            # 这张表是"逐行读"的，不是"扫一眼"的：行高压到 30px、表头吸顶、
+            # 框高封顶 520px（约 16 行），剩下的在框内滚——200 行铺开有 6000px，
+            # 谁都不会一路滚到底再滚回来找导出按钮
+            "table": {"columns": columns, "rows": shown,
+                      # 金额是第 5、6 列（从 0 数），科目只剩一列之后序号跟着前移
+                      "numeric": [4, 5],
+                      "widths": ["10.5%", "8%", "18%", "11%", "12.5%", "12.5%", "7.5%", "20%"],
+                      "dense": True, "max_h": "520px", "min_w": "980px",
+                      "filter": {"placeholder": "搜摘要 / 科目 / 凭证号"}},
             "export": {"columns": columns, "rows": raw, "total": total,
                        "shown": len(shown),
                        "name": (name.rsplit(".", 1)[0] + "_异常线索.csv") if name
@@ -698,19 +706,65 @@ figure svg{display:block;width:100%;height:auto}
 
 /* ── 块级折叠（2.1–2.5 各自可收） ──────────────────────────────── */
 .blk{margin-top:34px}
-.blk-h{display:flex;align-items:center;justify-content:space-between;gap:14px}
-.blk-h h3.sub{margin:0}
+.blk-h{display:flex;align-items:center;justify-content:space-between;gap:14px;
+  cursor:pointer;user-select:none}
+.blk-h h3.sub{margin:0;transition:color .15s}
+.blk-h:hover h3.sub{color:var(--green)}
 .blk.closed .blk-body{display:none}
 .blk.closed .blk-h .chev{transform:rotate(-90deg)}
 @media print{.blk.closed .blk-body{display:block}}
 
-/* ── 导出条 ─────────────────────────────────────────────────────── */
-.dl{display:flex;align-items:center;gap:13px;flex-wrap:wrap;margin:18px 0 2px}
-.dl button{border:1px solid #d8cfbd;background:#fffdf8;color:var(--ink);
-  border-radius:10px;padding:9px 17px;font:inherit;font-size:14px;cursor:pointer;
-  transition:background .15s,border-color .15s}
-.dl button:hover{border-color:#bfb29a;background:#faf6ec}
-.dl span{color:#8b8373;font-size:13px}
+/* ── 表工具条：导出在表上方 + 表内搜索 ────────────────────────────── */
+.tblbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 10px;
+  padding:9px 11px;border:1px solid #e7e0d3;border-radius:14px;background:#fdfbf5}
+.tblbar .exp{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;
+  border:1px solid #cfdccf;background:#fff;color:var(--green);border-radius:9px;
+  padding:7px 14px;font:inherit;font-size:13.5px;font-weight:650;cursor:pointer;
+  transition:background .15s,border-color .15s,transform .1s}
+.tblbar .exp:hover{background:var(--green-l);border-color:var(--green2)}
+.tblbar .exp:active{transform:translateY(1px)}
+.tblbar-hint{flex:1 1 220px;min-width:0;color:#8b8373;font-size:12.5px;line-height:1.7}
+.search{display:inline-flex;align-items:center;gap:6px;margin-left:auto;
+  flex:0 1 250px;min-width:0;padding:5px 10px;color:var(--faint);
+  border:1px solid #ddd5c6;border-radius:9px;background:#fff}
+.search span{font-size:13px;line-height:1}
+.search input{flex:1 1 auto;width:100%;min-width:0;padding:2px 0;border:0;
+  background:transparent;font:inherit;font-size:13px;color:var(--ink);outline:none}
+.search:focus-within{border-color:var(--green2);box-shadow:0 0 0 3px rgba(63,122,97,.1)}
+.tblbar-count{flex:0 0 auto;font-size:12px;color:var(--muted);white-space:nowrap;
+  font-variant-numeric:tabular-nums}
+
+/* 密集表：一行压到 30px、单行不折、表头吸顶；超高在框内滚，不把页面拉成一条 */
+table.dense{font-size:13px}
+table.dense td{padding:4px 8px;line-height:1.55;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+table.dense thead th{padding:8px 12px;font-size:11px;letter-spacing:.04em}
+table.dense td:first-child{font-weight:500}
+table.dense .cl{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tablewrap.scroll{overflow:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;scrollbar-color:#cdd8ce transparent}
+.tablewrap.scroll::-webkit-scrollbar{width:10px;height:10px}
+.tablewrap.scroll::-webkit-scrollbar-thumb{background:#cdd8ce;border-radius:10px;
+  border:2px solid #fffefa}
+.tablewrap.scroll::-webkit-scrollbar-thumb:hover{background:#b0c2b5}
+.tablewrap.scroll::-webkit-scrollbar-track{background:transparent}
+/* 吸顶表头：滚到第 80 行时还得知道哪一列是金额。border 在 sticky 上会被
+   border-collapse 吃掉，改用 inset 阴影画那条分隔线 */
+.tablewrap.scroll thead th{position:sticky;top:0;z-index:3;
+  box-shadow:inset 0 -1px 0 #e1d9c9}
+
+/* 溢出提示：框外一行小字，滚得动才出现 */
+.scrollbox{position:relative}
+.scroll-hint{display:none;margin-top:8px;font-size:12px;color:var(--muted)}
+.scrollbox.scroll .scroll-hint{display:block}
+
+/* 回到顶部：几十屏的报告里，回目录要么滚要么按 Home */
+#btn-top{position:fixed;right:26px;bottom:26px;z-index:60;display:none;
+  width:42px;height:42px;border-radius:50%;cursor:pointer;
+  border:1px solid #dbd3c2;background:rgba(255,254,250,.95);color:var(--ink2);
+  font-size:15px;line-height:1;box-shadow:0 8px 24px -12px rgba(38,49,43,.45)}
+#btn-top.on{display:grid;place-items:center}
+#btn-top:hover{color:var(--green);border-color:var(--green2)}
 
 /* ── 空态、脚注、页脚 ───────────────────────────────────────────── */
 .empty{margin-top:18px;padding:20px 22px;border:1px dashed var(--line2);
@@ -873,6 +927,24 @@ table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:var(--car
   table{font-size:13px}
   td{padding:11px 11px}
   thead th{padding:10px 11px}
+  /* 屏幕上的滚动框与工具条在纸上是多余的：全部摊开，按钮不印 */
+  .tblbar{display:none}
+  .scroll-hint{display:none!important}
+  .tablewrap.scroll{max-height:none!important;overflow:visible!important}
+  #btn-top{display:none!important}
+  /* A4 内宽只有 700px 左右：980px 的最小宽度会把后两列印到纸外，
+     单行不折又会让摘要只剩三个字——纸上改成可换行、缩字号 */
+  table.dense{min-width:0!important;font-size:10.5px}
+  table.dense td,table.dense thead th{padding:5px 6px;white-space:normal;
+    overflow:visible;text-overflow:clip}
+  table.dense td{line-height:1.45}
+  /* 纸上最多两行：全放开会变成"一行摘要占四行"，200 行表格印九页 */
+  table.dense .cl{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
+    white-space:normal;overflow:hidden}
+  /* 日期、凭证号、两个金额不许折行：折了就是"2023-07-"和"07"两行，
+     而且金额断开之后没法一眼比大小 */
+  table.dense td:nth-child(1) .cl,table.dense td:nth-child(2) .cl,
+  table.dense td:nth-child(5) .cl,table.dense td:nth-child(6) .cl{white-space:nowrap}
   /* 打印宽度只有 A4 的内宽：矩阵按屏幕尺寸会顶到纸张边缘被裁，缩到 26px 一格 */
   .mx-wrap{overflow:visible}
   table.mx td,table.mx th.c{width:26px;min-width:26px;max-width:26px;height:26px;
@@ -909,6 +981,15 @@ def _wan_value(value: Any) -> float:
         return 0.0
 
 
+def _compact_voucher(text: str) -> str:
+    """凭证号去掉「2025年1月-」这种月份前缀。
+
+    制单日期那一列已经有年月，凭证号再带一遍，一列 80px 就只够放前缀。
+    只在表里短写，导出 CSV 仍是原值。
+    """
+    return re.sub(r"^\d{4}\s*年\s*\d{1,2}\s*月\s*[-－—]?\s*", "", text.strip())
+
+
 def _html_table(table: Dict[str, Any]) -> str:
     columns: Sequence[str] = table.get("columns") or []
     rows: Sequence[Sequence[Any]] = table.get("rows") or []
@@ -926,6 +1007,8 @@ def _html_table(table: Dict[str, Any]) -> str:
 
     def body_cell(index: int, name: str, value: Any) -> str:
         text = html.escape(str(value if value is not None else ""))
+        if name == "凭证号" and text:
+            text = html.escape(_compact_voucher(str(value)))
         classes: List[str] = []
         if index in numeric:
             classes.append("num")
@@ -962,7 +1045,20 @@ def _html_table(table: Dict[str, Any]) -> str:
             text = (f"<span class='heat{strong}' "
                     f"style='background:rgba(63,122,97,{alpha:.3f})'>{text}</span>")
         attr = f" class='{' '.join(classes)}'" if classes else ""
-        return f"<td{attr}>{text}</td>"
+        # 密集表每行都压成单行，摘要这类长文本会被截；把原文挂到 title 上，
+        # 鼠标停一下能看全，比让行高忽高忽低强
+        tip = ""
+        if dense and len(str(value or "").strip()) > 6:
+            tip = f" title='{html.escape(str(value))}'"
+        # 真包一层 span：屏幕上单行截断，打印时改成最多两行——
+        # 直接对 td 做多行截断会把 table-cell 变成块级盒子，整张表会塌
+        if dense and not text.startswith("<"):
+            text = f"<span class='cl'>{text}</span>"
+        return f"<td{attr}{tip}>{text}</td>"
+
+    dense = bool(table.get("dense"))
+    max_h = table.get("max_h")
+    min_w = table.get("min_w")
 
     colgroup = ("<colgroup>" + "".join(f"<col style='width:{w}'>" for w in widths)
                 + "</colgroup>") if widths else ""
@@ -971,9 +1067,16 @@ def _html_table(table: Dict[str, Any]) -> str:
         "<tr>" + "".join(body_cell(i, name, row[i] if i < len(row) else "")
                          for i, name in enumerate(columns)) + "</tr>"
         for row in rows)
-    klass = " class='fixed'" if widths else ""
-    block = (f"<div class='tablewrap'><table{klass}>{colgroup}"
+    classes = [name for name, on in (("fixed", widths), ("dense", dense)) if on]
+    klass = f" class='{' '.join(classes)}'" if classes else ""
+    style = f" style='min-width:{min_w}'" if min_w else ""
+    wrap = "tablewrap" + (" scroll" if max_h else "")
+    wrap_style = f" style='max-height:{max_h}'" if max_h else ""
+    block = (f"<div class='{wrap}'{wrap_style}><table{klass}{style}>{colgroup}"
              f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")
+    if max_h:
+        # 溢出提示放在框外：放框里会被滚动条与圆角切掉（矩阵/树那两处踩过）
+        block = f"<div class='scrollbox'>{block}<div class='scroll-hint'></div></div>"
     return (f"<h3 class='sub'>{html.escape(title)}</h3>" if title else "") + block
 
 
@@ -1118,7 +1221,7 @@ def _svg_chart(title: str, obs: Dict[int, int], expect: Dict[int, float],
     total = sum(obs.values()) or 1
 
     ink, dim, grid = "#26312b", "#a9a297", "#eee9dc"
-    obs_fill, exp_fill, exp_edge = "#5b9377", "#f5ead4", "#e2d2b1"
+    obs_fill, line, card = "#5b9377", "#ab8c5b", "#fffefa"
 
     values = [obs.get(d, 0) / total for d in digits]
     exps = [expect.get(d, 0.0) for d in digits]
@@ -1127,7 +1230,7 @@ def _svg_chart(title: str, obs: Dict[int, int], expect: Dict[int, float],
     ymax = math.ceil(peak * 1.06 * 10) / 10
 
     step = (width - left - right) / len(digits)
-    bar = min(14.0, step * 0.3)
+    bar = min(30.0, step * 0.46)
     parts: List[str] = [
         f"<svg viewBox='0 0 {width} {height}' role='img' "
         f"aria-label='{html.escape(title)}'>",
@@ -1148,27 +1251,42 @@ def _svg_chart(title: str, obs: Dict[int, int], expect: Dict[int, float],
 
     for index, digit in enumerate(digits):
         cx = left + step * (index + 0.5)
-        exp_h = exps[index] / ymax * plot_h
         obs_h = values[index] / ymax * plot_h
-        parts.append(f"<rect x='{cx - bar - 2.5:.1f}' y='{baseline - exp_h:.1f}' "
-                     f"width='{bar:.1f}' height='{max(exp_h, 1.0):.1f}' rx='2' "
-                     f"fill='{exp_fill}' stroke='{exp_edge}' stroke-width='.8'/>")
-        parts.append(f"<rect x='{cx + 2.5:.1f}' y='{baseline - obs_h:.1f}' "
-                     f"width='{bar:.1f}' height='{max(obs_h, 1.0):.1f}' rx='2' "
-                     f"fill='{obs_fill}'/>")
+        # 柱：实际占比。悬停给出两个数——图上只能看出"高了还是低了"，
+        # 差多少还得有数字
+        parts.append(
+            f"<rect x='{cx - bar / 2:.1f}' y='{baseline - obs_h:.1f}' "
+            f"width='{bar:.1f}' height='{max(obs_h, 1.0):.1f}' rx='2' "
+            f"fill='{obs_fill}'><title>数字 {digit}：实际 {values[index] * 100:.1f}%，"
+            f"期望 {exps[index] * 100:.1f}%</title></rect>")
         parts.append(f"<text x='{cx:.1f}' y='{baseline + 22}' font-size='12' "
                      f"fill='{dim}' text-anchor='middle'>{digit}</text>")
 
+    # 折线：本福特期望。柱+线比"两根柱并排"好读——一条线能顺着数字看过去，
+    # 哪里凸出来、哪里塌下去，是连贯的形状；两根柱要一格一格比高低
+    points = [(left + step * (index + 0.5),
+               baseline - exps[index] / ymax * plot_h) for index in range(len(digits))]
+    if len(points) > 1:
+        path = " ".join(f"{x:.1f},{y:.1f}" for x, y in points)
+        parts.append(f"<polyline points='{path}' fill='none' stroke='{line}' "
+                     f"stroke-width='2.2' stroke-linejoin='round' stroke-linecap='round'/>")
+    for x, y in points:
+        parts.append(f"<circle cx='{x:.1f}' cy='{y:.1f}' r='3' fill='{card}' "
+                     f"stroke='{line}' stroke-width='2'/>")
+
     parts.append(f"<line x1='{left - 4}' y1='{baseline}' x2='{width - right}' "
                  f"y2='{baseline}' stroke='#d6ccba' stroke-width='1.2'/>")
-    # 图例画成两个小方块：只写"深色/浅色"要人去猜哪个是哪个
+    # 图例：柱色块 + 线段带点，与实际画法一致，不用人猜哪个对应哪个
     ly = height - 16
     parts.append(f"<rect x='{left - 8}' y='{ly - 8}' width='10' height='10' rx='2.5' "
                  f"fill='{obs_fill}'/>")
-    parts.append(f"<text x='{left + 9}' y='{ly + 1}' font-size='11.5' fill='{dim}'>实际</text>")
-    parts.append(f"<rect x='{left + 52}' y='{ly - 8}' width='10' height='10' rx='2.5' "
-                 f"fill='{exp_fill}' stroke='{exp_edge}' stroke-width='.8'/>")
-    parts.append(f"<text x='{left + 69}' y='{ly + 1}' font-size='11.5' fill='{dim}'>"
+    parts.append(f"<text x='{left + 9}' y='{ly + 1}' font-size='11.5' fill='{dim}'>实际占该侧笔数</text>")
+    lx = left + 108
+    parts.append(f"<line x1='{lx}' y1='{ly - 3}' x2='{lx + 20}' y2='{ly - 3}' "
+                 f"stroke='{line}' stroke-width='2.2' stroke-linecap='round'/>")
+    parts.append(f"<circle cx='{lx + 10}' cy='{ly - 3}' r='3' fill='{card}' "
+                 f"stroke='{line}' stroke-width='2'/>")
+    parts.append(f"<text x='{lx + 27}' y='{ly + 1}' font-size='11.5' fill='{dim}'>"
                  f"本福特期望</text>")
     parts.append("</svg>")
     return "".join(parts)
@@ -1321,7 +1439,7 @@ def _html_layer_cards(cards: List[Dict[str, Any]]) -> str:
     return f"<div class='layers'>{items}</div>"
 
 
-def _html_block(block: Dict[str, Any]) -> str:
+def _html_block(block: Dict[str, Any], sid: str = "", seq: int = 0) -> str:
     """一个内容块（2.1、2.2 这种小节）。带 heading 的块可以单独收起。
 
     块级折叠是给画像那四张长表用的：2.4 的矩阵、2.5 的树动辄上千像素高，
@@ -1339,6 +1457,14 @@ def _html_block(block: Dict[str, Any]) -> str:
                       f"{_svg_months(block['months'])}</figure></div>")
     if block.get("composition"):
         pieces.append(_html_composition(block["composition"]))
+    # 导出按钮和搜索框放在表**上方**：表有几百行，按钮压到表底等于让人先滚到底
+    bar: List[str] = []
+    if block.get("export"):
+        bar.append(_html_export(block["export"]))
+    if (block.get("table") or {}).get("filter"):
+        bar.append(_html_filter((block.get("table") or {}).get("filter")))
+    if bar:
+        pieces.append(f"<div class='tblbar'>{''.join(bar)}</div>")
     if block.get("table"):
         pieces.append(_html_table(block["table"]))
     if block.get("charts"):
@@ -1347,8 +1473,6 @@ def _html_block(block: Dict[str, Any]) -> str:
         pieces.append(_html_matrix(block["matrix"]))
     if block.get("trees") is not None:
         pieces.append(_html_tree(block["trees"], block.get("labels") or {}))
-    if block.get("export"):
-        pieces.append(_html_export(block["export"]))
     if block.get("placeholder"):
         pieces.append(f"<div class='empty'>{_rich(block['placeholder'])}</div>")
 
@@ -1357,12 +1481,14 @@ def _html_block(block: Dict[str, Any]) -> str:
         return "".join(pieces)
     anchor = block.get("anchor")
     ident = f" id='{anchor}'" if anchor else ""
+    body_id = f"{sid}-bk{seq}" if sid else f"bk{seq}"
     return (f"<div class='blk'{ident}><div class='blk-h'>"
             f"<h3 class='sub'>{html.escape(heading)}</h3>"
             f"<button class='fold blk-toggle' type='button' aria-expanded='true' "
-            f"title='收起这一块'><span class='chev' aria-hidden='true'></span>"
+            f"aria-controls='{body_id}' title='收起这一块'>"
+            f"<span class='chev' aria-hidden='true'></span>"
             f"<span class='lbl'>收起</span></button></div>"
-            f"<div class='blk-body'>{''.join(pieces)}</div></div>")
+            f"<div class='blk-body' id='{body_id}'>{''.join(pieces)}</div></div>")
 
 
 def _html_export(data: Dict[str, Any]) -> str:
@@ -1378,9 +1504,19 @@ def _html_export(data: Dict[str, Any]) -> str:
     total, shown = int(data.get("total") or 0), int(data.get("shown") or 0)
     hint = (f"表里只放了前 {shown:,} 行，导出拿全部 {total:,} 行。"
             if total > shown else f"共 {total:,} 行，导出即全部。")
-    return (f"<div class='dl'><button id='btn-export' type='button'>导出 Excel</button>"
-            f"<span>{html.escape(hint)}</span></div>"
+    return (f"<button id='btn-export' class='exp' type='button'>"
+            f"<span aria-hidden='true'>⤓</span> 导出 Excel</button>"
+            f"<span class='tblbar-hint'>{html.escape(hint)}</span>"
             f"<script id='leads-data' type='application/json'>{payload}</script>")
+
+
+def _html_filter(conf: Dict[str, Any]) -> str:
+    """表内搜索：几百行里找「预付账款」「2025-01-31」，滚动条是找不动的。"""
+    return (f"<label class='search'><span aria-hidden='true'>⌕</span>"
+            f"<input id='lead-search' type='search' autocomplete='off' "
+            f"placeholder='{html.escape(str(conf.get("placeholder") or "在表里搜"))}' "
+            f"aria-label='在表里搜索'></label>"
+            f"<span class='tblbar-count' id='lead-count'></span>")
 
 
 def _mx_bg(value: float, amount: float) -> str:
@@ -1599,8 +1735,8 @@ def _section_html(section: Dict[str, Any]) -> str:
     inner = [_html_stats(section.get("stats") or [])]
     if section.get("headline"):
         inner.append(f"<p class='head'>{_rich(section['headline'])}</p>")
-    for block in section.get("blocks") or []:
-        inner.append(_html_block(block))
+    for seq, block in enumerate(section.get("blocks") or []):
+        inner.append(_html_block(block, sid, seq))
     if section.get("footnotes"):
         items = "".join(f"<li>{_rich(note)}</li>" for note in section["footnotes"])
         inner.append(f"<ul class='notes'>{items}</ul>")
@@ -1611,7 +1747,9 @@ def _section_html(section: Dict[str, Any]) -> str:
             f"{''.join(inner)}</div></section>")
 
 
-_SCRIPT = """
+# 必须用 raw string：脚本里的 \n、\r 是给 JS 的转义序列，普通字符串会把它们
+# 变成真的换行，正则 /[",\n\r]/ 当场断成两行，整段 JS 语法报错、一个监听器都装不上。
+_SCRIPT = r"""
 (function(){
   var links=[].slice.call(document.querySelectorAll('.toc a[href^="#"]'));
   var sections=links.map(function(a){
@@ -1646,9 +1784,12 @@ _SCRIPT = """
     var lbl=btn.querySelector('.lbl');
     if(lbl){lbl.textContent=folded?'展开':'收起';}
   }
+  // 点标题行任意处都能收放（按钮在行内，click 冒泡上来由这里统一处理）
   [].forEach.call(document.querySelectorAll('.blk'),function(box){
-    var btn=box.querySelector('.blk-toggle');
-    if(btn){btn.addEventListener('click',function(){blkSet(box,!box.classList.contains('closed'));});}
+    var head=box.querySelector('.blk-h');
+    if(head){head.addEventListener('click',function(){
+      blkSet(box,!box.classList.contains('closed'));
+    });}
   });
 
   // ── 导出 Excel：全量数据在同名 JSON 节点里，本地拼 CSV，不请求任何服务
@@ -1670,6 +1811,55 @@ _SCRIPT = """
       document.body.appendChild(a);a.click();
       setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},200);
     });
+  }
+
+  // ── 定高滚动框：真溢出才提示，提示文案按方向给（只有上下 / 只有左右 / 两者都有）
+  function syncHints(){
+    [].forEach.call(document.querySelectorAll('.scrollbox'),function(box){
+      var pane=box.querySelector('.tablewrap.scroll');
+      var hint=box.querySelector('.scroll-hint');
+      if(!pane||!hint){return;}
+      var down=pane.scrollHeight-pane.clientHeight>4;
+      var side=pane.scrollWidth-pane.clientWidth>4;
+      box.classList.toggle('scroll',down||side);
+      var text=[];
+      if(down){text.push('↕ 上下滚动');}
+      if(side){text.push('↔ 左右滚动');}
+      hint.textContent=text.length?('表比框大：'+text.join(' · ')+'，表头固定'):'';
+    });
+  }
+  window.addEventListener('load',syncHints);
+  window.addEventListener('resize',syncHints);
+  syncHints();
+
+  // ── 表内搜索：200 行靠滚动条找「预付账款」，等于没找
+  var search=document.getElementById('lead-search');
+  if(search){
+    var rows=[].slice.call(document.querySelectorAll('.tablewrap.scroll tbody tr'));
+    var counter=document.getElementById('lead-count');
+    var total=rows.length;
+    var apply=function(){
+      var q=search.value.trim().toLowerCase();
+      var shown=0;
+      rows.forEach(function(tr){
+        var hit=!q||tr.textContent.toLowerCase().indexOf(q)>=0;
+        tr.hidden=!hit;
+        if(hit){shown++;}
+      });
+      if(counter){counter.textContent=q?('显示 '+shown+' / '+total+' 行'):(total+' 行');}
+      syncHints();
+    };
+    search.addEventListener('input',apply);
+    apply();
+  }
+
+  // ── 回到顶部：滚过两屏才出现，免得盖住正文
+  var top=document.getElementById('btn-top');
+  if(top){
+    var topSync=function(){top.classList.toggle('on',window.scrollY>700);};
+    window.addEventListener('scroll',topSync,{passive:true});
+    top.addEventListener('click',function(){window.scrollTo({top:0,behavior:'smooth'});});
+    topSync();
   }
 
   // ── 分节折叠：点标题行或按钮都能收放；目录跳转时自动展开，免得跳到一条空标题
@@ -1850,6 +2040,7 @@ def to_html(model: Dict[str, Any]) -> str:
   </span>
 </nav>
 <main>{body}</main>
+<button id="btn-top" type="button" aria-label="回到顶部" title="回到顶部">↑</button>
 <footer>
   <div><b>这份报告只给结论</b>判据、阈值、为什么这么取，在技术报告里；
   这里只列"是什么、在哪几行"。结论要人来下，没有「综合得分」，也不给建议。</div>

@@ -26,7 +26,7 @@ from .fields import (  # noqa: F401
     FieldSpec,
     labels,
 )
-from .journal import Journal, read  # noqa: F401
+from .journal import Journal, parse_dates, read  # noqa: F401
 from .readers import Source, read_frame, suffix_of  # noqa: F401
 from .schema import (  # noqa: F401
     JournalSchema,
