@@ -243,8 +243,15 @@ def run_export(ctx: Ctx) -> StageResult:
     html_path.write_text(report.to_html(model), encoding="utf-8")
 
     xlsx_path = out_dir / f"{stem}_会计分录测试_标记.xlsx"
+    # 明细补上「业务活动 / 业务群」：报告的每个口径都要能在 Excel 里筛一次
+    try:
+        groups = activity.config()
+        biz = {vid: (act, activity.group_of(act, groups) or "")
+               for vid, act in activity_of(ctx).items()}
+    except Exception:                      # 没有业务分类就只少了这两列，不影响线索
+        biz = {}
     written = journal_io.write_sheets(
-        detail.build(ctx.journal, report_leads), xlsx_path, target="download",
+        detail.build(ctx.journal, report_leads, biz), xlsx_path, target="download",
         # 几万行里挑"是否异常=是"，第一个动作就是筛选
         autofilter=True)
 

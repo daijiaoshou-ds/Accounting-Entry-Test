@@ -64,6 +64,13 @@ HOME_EFFECTIVE = 2.0
 EXCLUDE = ("资金内部往来", "期末结转", "汇兑损益")
 # 群内占比低于它算"稀疏"
 RARE_SHARE = 0.01
+# 画像（"这个群靠什么科目认出来"）的最低份额：5% 约等于"这个群平均每 20 张凭证
+# 有 1 张用到它"。低于这个数的科目，是这个群里一年只登台一两次的偶发科目——它们
+# 有"家"（有效桶数 ≤2）只是因为别处更不用它，把 0.5% 的资本公积写成"特色科目"
+# 会让读者拿着科目名去明细里找，而明细里一行标记都没有。
+FEATURE_MIN = 0.05
+# 画像表每个群最多列几个科目
+FEATURE_TOP = 5
 # 稀疏还要够大才算一条线索
 MIN_AMOUNT = 1_000_000.0
 # 到这个数以上算高优先级
@@ -215,6 +222,11 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
                          for a, s in zip(share["金额"], share["科目"])]
 
     out: List[Dict[str, Any]] = []
+    # 这个群里真正进了线索（也就是 Excel 里标了「是」）的科目。
+    # 它跟"特色科目"是两个集合：特色科目是这个群的**家户**（owner == 本群），
+    # 线索科目一定**不是**本群的家户（横向要求家在对抗群，纵向要求家不在本群）。
+    # 所以画像表里列的是"这个群平常长什么样"，右边那列才是"明细里筛得到的"。
+    flagged: Dict[str, List[str]] = {}
     for item in share.itertuples(index=False):
         group, subject = str(item.群), str(item.科目)
         if float(item.金额) <= 0:          # 群里没发生过，谈不上稀疏或外来
@@ -244,6 +256,7 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
                        f"金额却有 {float(item.金额):,.0f} 元"
                        f"（占该科目全账金额的 {item.金额占比:.0%}）")
 
+        flagged.setdefault(group, []).append(subject)
         out.append(lead_mod.lead(
             layer=LAYER, kind="科目组合孤立",
             subject=f"{group} · {subject}",
@@ -258,15 +271,18 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
     for group in groups:
         items = [(s, share_map.get((group, s), 0.0))
                  for s, owner in home.items() if owner == group]
-        items = [(s, v) for s, v in items if v > 0]
+        # 只留"这个群真的常用"的：0.5% 的资本公积不叫特色
+        items = [(s, v) for s, v in items if v >= FEATURE_MIN]
         items.sort(key=lambda pair: -pair[1])
         if items:
-            features[group] = [[s, f"{v:.1%}"] for s, v in items[:6]]
+            features[group] = [[s, f"{v:.1%}"] for s, v in items[:FEATURE_TOP]]
 
     stats = {
         "groups": len(groups),
         "cells": int(len(share)),
         "features": features,
+        "flagged": {group: list(names) for group, names in flagged.items()},
+        "feature_min": FEATURE_MIN,
         "homes": dict(sorted(home.items())),
         "sizes": {group: int(sum(bucket_n.get(b, 0) for b in groups[group]["buckets"]))
                   for group in groups},

@@ -256,6 +256,9 @@ for index in range(1, 51):            # 供应链：生产制造 50 张，生产
 for index in range(1, 41):            # 筹资：40 张实收资本（桶要够大才算特征）
     act_rows.append((f"权-{index:03d}", "实收资本", 1_000_000.0, 0.0, "权益筹资", "2025-01"))
 act_rows.append(("采-900", "实收资本", 5_000_000.0, 0.0, "采购", "2025-01"))
+# 一年只登台一次的科目：有「家」（别处更不用它），但只占采购桶 0.1%——
+# 它不该被写成"供应链的特色科目"，画像表里剔掉它
+act_rows.append(("采-901", "资本公积", 5_000_000.0, 0.0, "采购", "2025-01"))
 act_frame = frame_of([{"vid": v, "subject": s, "debit": d, "credit": c,
                        "summary": m, "period": p} for v, s, d, c, m, p in act_rows])
 buckets = {row[0]: row[4] for row in act_rows}
@@ -268,6 +271,14 @@ check("对抗" in hit["证据"], f"证据里该说明跨对抗群：{hit['证据
 # 生产成本在供应链是常规：采购 0.5%、生产制造 100%，等权平均后远高于 1%
 check(all(x["主体"] != "供应链 · 生产成本" for x in act_doc["leads"]),
       "生产成本在供应链群内不该被报")
+# 画像表：只留群内占比 ≥5% 的科目；进 Excel 的科目单列，两边不混
+feat = act_doc["stats"]["features"]
+top = [name for name, _ in feat.get("供应链") or []]
+check("原材料" in top, f"原材料该是供应链的特色科目：{top}")
+check("资本公积" not in top, f"0.1% 的资本公积不该当特色科目：{top}")
+check(act_doc["stats"]["flagged"].get("供应链") == ["实收资本"],
+      f"进 Excel 的科目该只有实收资本：{act_doc['stats']['flagged']}")
+check(act_doc["stats"]["feature_min"] == activity.FEATURE_MIN, "阈值该进 stats 供报告引用")
 
 # ⑧ 现金收付：门槛 = 该类均值 × 50%，提现与收现分开
 cash_rows = [
@@ -369,6 +380,21 @@ else:
           f"标记表列不对：{list(marked.columns)}")
     check(len(marked) == len(baseline) == 11604, f"行数该与原账一致：{len(marked)}")
     check((marked["是否异常"] == "").all(), "没有线索时不该有任何行被标异常")
+
+    # 补业务维度：业务活动/业务群插在标记列之前，逐行跟着凭证号走
+    v_col = journal.schema.legacy().get("voucher_no")
+    sample_vid = str(journal.typed[v_col].iloc[0]).strip()
+    marked = detail.build(journal, {"leads": [], "whitewash": {}},
+                          {sample_vid: ("采购", "供应链")})["序时账"]
+    check(list(marked.columns) == list(baseline.columns)
+          + ["业务活动", "业务群", "是否异常", "异常原因", "最高优先级", "白名单放行"],
+          f"带业务维度时列序不对：{list(marked.columns)}")
+    first = journal.typed[v_col].astype(str).str.strip() == sample_vid
+    check((marked.loc[first.values, "业务活动"] == "采购").all(), "业务活动没铺到行上")
+    check((marked.loc[first.values, "业务群"] == "供应链").all(), "业务群没铺到行上")
+    # 没给业务的凭证留空，不能凭空补一个群
+    others = marked.loc[~first.values, "业务群"]
+    check((others == "").all(), f"没分类的行该留空：{others.unique()[:5]}")
 
 
 # ============================================================================

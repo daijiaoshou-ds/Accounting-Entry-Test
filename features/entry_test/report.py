@@ -301,8 +301,9 @@ def _leads_intro(items: List[Dict[str, Any]], errors: Dict[str, str],
     stats: List[Dict[str, Any]] = []
     note = ("每块各管一段，**不能互相比较**：一条金额孤立和一条孤儿冲销不是同一种"
             "东西，排成一个序会给出「第 3 名比第 7 名更该查」的错觉。这一节只给每层的"
-            "总览。具体是哪几行，在随报告导出的 Excel 里——那就是原账加了"
-            "「是否异常」「异常原因」两列，筛「是」就是全部问题行。"
+            "总览。具体是哪几行，在随报告导出的 Excel 里——那就是原账加了「业务活动 /"
+            "业务群 / 是否异常 / 异常原因」等六列，筛「是」就是全部问题行；要按群对，"
+            "就再筛「业务群」。"
             "金额的数字分布（本福特）不在这里：它只是整账可信度的背景，放在 1.2。")
     blocks: List[Dict[str, Any]] = [{"layer_cards": _layer_cards(items)}]
     if items:
@@ -408,7 +409,9 @@ def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     rows = [item for item in (leads_doc.get("leads") or [])
             if item["类型"] == "科目组合孤立"]
     features = info.get("features") or {}
+    flagged = info.get("flagged") or {}
     sizes = info.get("sizes") or {}
+    feature_min = float(info.get("feature_min") or 0.05)
 
     chips = [
         {"label": "业务群", "value": f"{info.get('groups', 0)} 个"},
@@ -417,22 +420,29 @@ def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
     ]
 
     blocks: List[Dict[str, Any]] = []
-    if features:
+    if features or flagged:
         blocks.append({
             "heading": "每个群靠什么科目认出来",
-            "note": "只列**这个群特有**的科目：别的群很少用、这个群常用。公共科目（银行存款、"
-                    "应交税费、应付账款）哪个群都有，不进来——它们说明不了这个群是干什么的。"
-                    "先看这张画像对不对，再看下面的线索。",
+            "note": "**这张表是画像，不落 Excel。**左边说的是「这个群平常长什么样」，"
+                    "右边说的是「这个群里哪几个科目被判定为不该出现」——后者才是 Excel 里"
+                    "标了「是否异常 = 是」的那些。两边一定不重叠：特色科目是**以这个群为家**"
+                    "的科目，而线索科目恰恰是**家在别处**的。只列占比 ≥"
+                    f"{feature_min:.0%} 的科目（再低的是一年只登台一两次的偶发科目，"
+                    "有「家」只是因为别处更不用它）。",
             "table": {
-                "columns": ["业务群", "凭证", "特色科目（其他群少用、本群常用）"],
+                "columns": ["业务群", "凭证", "特色科目（画像，不落 Excel）",
+                            "本群进了 Excel 的科目"],
                 # 按 sizes 遍历（不是 features）：本账没有的群也要占一行，
                 # 否则读者看到的是一张少了一行的表，以为漏了。
                 "rows": [[group, f"{int(sizes.get(group, 0)):,}",
                           "　".join(f"{name} {share}" for name, share in
-                                    (features.get(group) or [])[:5])
-                          or ("本账没有这类业务" if not sizes.get(group) else "没有专有科目")]
+                                    (features.get(group) or []))
+                          or ("本账没有这类业务" if not sizes.get(group)
+                              else "没有占比够高的专有科目"),
+                          ("、".join(flagged.get(group) or []) or "无")
+                          if sizes.get(group) else "—"]
                          for group in (sizes or features)],
-                "widths": ["13%", "9%", "78%"],
+                "widths": ["12%", "8%", "50%", "30%"],
             },
         })
 
@@ -455,6 +465,10 @@ def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
         "行剖面问「它有多少落在这个桶」（周转材料 1,338 张里 1,271 张在采购）。两者相乘、"
         "按科目归一化成份额，再用**有效桶数 = 1/Σ份额²** 看它摊在几个桶上：≤2 才有家。"
         "这条自带份额下限（份额必然 ≥50%），不用另设阈值。",
+        "**画像表只列群内占比 ≥5% 的科目**（5% 约等于这个群平均每 20 张凭证有 1 张用到"
+        "它）。0.5% 的资本公积、0.3% 的生产成本也有「家」——那是因为别处更不用它——"
+        "但把它们写成「特色科目」，读者会拿着科目名去明细里找，而明细里一行标记都没有。"
+        "画像不落 Excel：Excel 只标线索，也就是这张表右边那列。",
         "**为什么两个剖面都要。** 只看量，应交税费 53.5% 落在采购（采购团量大），可销售群的"
         "使用率更高（销项税）；只看使用率，银行存款在筹资群 79%（借款、付息都过银行），"
         "可全账 28% 的凭证都在用它。两种都偏，乘起来才稳。",
@@ -1930,8 +1944,9 @@ def to_html(model: Dict[str, Any]) -> str:
 <footer>
   <div><b>这份报告回答什么</b>本报告由程序生成。每条线索都写清了统计证据，
   结论要人来下；没有「综合得分」，也不给建议——风险摆出来，怎么查是项目组的判断。</div>
-  <div><b>问题行在哪</b>Excel 是同一份账加了「是否异常 / 异常原因 / 最高优先级 /
-  白名单放行」四列，筛「是」就是全部问题行。</div>
+  <div><b>问题行在哪</b>Excel 是同一份账加了「业务活动 / 业务群 / 是否异常 / 异常原因 /
+  最高优先级 / 白名单放行」六列，筛「是否异常 = 是」就是全部问题行；按「业务群」筛，
+  就是这份报告 3.2 里的那四个群。</div>
 </footer>
 </div>
 <script>{_SCRIPT}</script>
