@@ -729,7 +729,7 @@ a{color:var(--green)}
 .cover h1{margin:20px 0 0;font-size:44px;line-height:1.16;font-weight:650;
   letter-spacing:-.035em;color:#1f2b25}
 .cover .lede{margin:15px 0 0;font-size:17px;color:#6c766e;
-  line-height:1.7;max-width:70ch}
+  line-height:1.7;max-width:none}
 .cover .lede b{color:var(--ink);font-weight:600}
 
 .verdict{display:flex;align-items:center;gap:16px;margin:28px 0 0;
@@ -803,10 +803,25 @@ section{margin-top:58px;scroll-margin-top:78px}
 section h2{margin:0;font-size:26px;line-height:1.26;font-weight:650;
   letter-spacing:-.028em;color:var(--ink)}
 .kicker{font-size:13px;color:var(--muted);letter-spacing:.01em}
-.count{margin-left:auto;font-size:12.5px;color:#8b744d;background:#f7f2e8;
+.head-tools{margin-left:auto;display:flex;align-items:center;gap:9px;align-self:center}
+.count{font-size:12.5px;color:#8b744d;background:#f7f2e8;
   border:1px solid #e5ddce;padding:5px 12px;border-radius:999px;
-  font-variant-numeric:tabular-nums;white-space:nowrap;align-self:center}
-.note{margin:20px 0 0;max-width:80ch;font-size:15.5px;line-height:1.9;color:var(--ink2);
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+/* 折叠：整节收起来只留标题行，页面就成了一张目录 */
+.sec-head{cursor:pointer}
+.sec-head:hover .sec-title h2{color:var(--green)}
+.fold{display:inline-flex;align-items:center;gap:6px;font:inherit;font-size:12px;
+  color:var(--muted);cursor:pointer;padding:5px 11px;border:1px solid var(--line2);
+  border-radius:999px;background:var(--card);transition:.15s;white-space:nowrap}
+.fold:hover{border-color:var(--green2);color:var(--green);background:var(--green-l)}
+.fold .chev{width:6px;height:6px;border-right:1.5px solid currentColor;
+  border-bottom:1.5px solid currentColor;transform:rotate(-135deg);
+  margin-top:2px}
+section.folded .fold .chev{transform:rotate(45deg);margin-top:-2px}
+section.folded .sec-title h2{color:var(--ink2)}
+section.folded .note{display:none}
+/* 不设 max-width：ch 单位按 "0" 的宽度算，中文一行排到 2/3 就折，右边空一大块 */
+.note{margin:20px 0 0;max-width:none;font-size:15.5px;line-height:1.9;color:var(--ink2);
   text-wrap:pretty}
 .note b{color:var(--ink)}
 h3.sub{margin:42px 0 0;font-size:15px;font-weight:650;color:var(--ink);letter-spacing:-.005em;
@@ -970,7 +985,7 @@ figure svg{display:block;width:100%;height:auto}
 .empty{margin-top:18px;padding:20px 22px;border:1px dashed var(--line2);
   border-radius:14px;background:#faf7f0;color:var(--ink2);font-size:14.5px;line-height:1.9}
 ul.notes{margin:26px 0 0;padding:0;list-style:none;color:#9a9181;
-  font-size:13px;line-height:1.95;max-width:94ch;text-wrap:pretty}
+  font-size:13px;line-height:1.95;max-width:none;text-wrap:pretty}
 ul.notes li{position:relative;padding-left:17px;margin-top:6px}
 ul.notes li::before{content:"";position:absolute;left:2px;top:.86em;width:4px;height:4px;
   border-radius:50%;background:#cfc4b0}
@@ -1019,7 +1034,7 @@ body.compact .note,body.compact ul.notes{display:none}
 /* ── 2.4 科目对投入产出矩阵 ─────────────────────────────────────── */
 .mx-tools{display:flex;justify-content:space-between;align-items:flex-start;gap:18px;
   margin:4px 0 12px;flex-wrap:wrap}
-.mx-hint{font-size:12.5px;color:var(--muted);line-height:1.8;max-width:70ch;flex:1 1 320px}
+.mx-hint{font-size:12.5px;color:var(--muted);line-height:1.8;flex:1 1 420px}
 .mxseg{display:inline-flex;border:1px solid var(--line2);border-radius:10px;
   overflow:hidden;background:var(--card);flex:0 0 auto;
   box-shadow:0 1px 2px rgba(38,49,43,.03)}
@@ -1103,6 +1118,8 @@ table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:var(--car
   .lcard:hover{transform:none;box-shadow:0 5px 14px rgba(20,32,27,.035)}
   tr,figure,.lcard,.stat,.kpi,.comp,.prio{break-inside:avoid}
   section h2,h3.sub{break-after:avoid}
+  .sec-body{display:block!important}
+  .fold{display:none}
   table{font-size:13px}
   td{padding:11px 11px}
   thead th{padding:10px 11px}
@@ -1777,8 +1794,14 @@ def _section_html(section: Dict[str, Any]) -> str:
     sub = f"<span class='kicker'>{html.escape(kicker)}</span>" if kicker else ""
     head.append(f"<div class='sec-title'>"
                 f"<h2>{html.escape(str(section.get('title', '')))}</h2>{sub}</div>")
-    if count is not None:
-        head.append(f"<span class='count'>{count} 条线索</span>")
+    tools = [f"<span class='count'>{count} 条线索</span>"] if count is not None else []
+    # 折叠按钮放在标题行最右：整节收起后，标题 + 条数仍在，页面就是一张目录
+    tools.append(
+        f"<button class='fold' type='button' aria-expanded='true' "
+        f"aria-controls='{sid}-body' title='收起这一节'>"
+        f"<span class='chev' aria-hidden='true'></span>"
+        f"<span class='lbl'>收起</span></button>")
+    head.append(f"<div class='head-tools'>{''.join(tools)}</div>")
 
     inner = [_html_stats(section.get("stats") or [])]
     if section.get("headline"):
@@ -1790,8 +1813,9 @@ def _section_html(section: Dict[str, Any]) -> str:
         inner.append(f"<ul class='notes'>{items}</ul>")
 
     return (f"<section id='{sid}'><div class='sec-head'>{''.join(head)}</div>"
+            f"<div class='sec-body' id='{sid}-body'>"
             f"<p class='note'>{_rich(section.get('note', ''))}</p>"
-            f"{''.join(inner)}</section>")
+            f"{''.join(inner)}</div></section>")
 
 
 _SCRIPT = """
@@ -1826,6 +1850,36 @@ _SCRIPT = """
   }
   var print=document.getElementById('btn-print');
   if(print){print.addEventListener('click',function(){window.print();});}
+
+  // ── 分节折叠：点标题行或按钮都能收放；目录跳转时自动展开，免得跳到一条空标题
+  function foldSet(section, folded){
+    var body=document.getElementById(section.id+'-body');
+    var btn=section.querySelector('.fold');
+    if(!body||!btn){return;}
+    body.style.display=folded?'none':'';
+    section.classList.toggle('folded',folded);
+    btn.setAttribute('aria-expanded',folded?'false':'true');
+    btn.setAttribute('title',folded?'展开这一节':'收起这一节');
+    var lbl=btn.querySelector('.lbl');
+    if(lbl){lbl.textContent=folded?'展开':'收起';}
+  }
+  [].forEach.call(document.querySelectorAll('section > .sec-head'),function(head){
+    head.addEventListener('click',function(e){
+      if(e.target.closest('a')){return;}
+      var section=head.parentNode;
+      foldSet(section,!section.classList.contains('folded'));
+    });
+  });
+  // 按钮不另绑事件：它就在标题行里，点击冒泡上去由上面那个处理器统一收放，
+  // 键盘回车触发的也是 click，一样有效
+  links.forEach(function(a){
+    a.addEventListener('click',function(){
+      var target=document.getElementById(a.getAttribute('href').slice(1));
+      if(!target){return;}
+      var section=target.closest('section');
+      if(section){foldSet(section,false);}
+    });
+  });
 
   // ── 2.4 矩阵：列构成 / 行构成切换（只改颜色与数字，不重排表格）
   function mxBg(v,a){
