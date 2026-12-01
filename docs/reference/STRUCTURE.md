@@ -108,7 +108,8 @@ review-guide.md  AI 复核口径
 
 ### 会计分录测试（`features/entry_test/`）
 
-14 个文件全在自己目录里，只从 `core.ledger` 取读表与改桶结论：
+文件全在自己目录里（`report.py` 的样式与脚本在 `assets/`），只从 `core.ledger`
+取读表与改桶结论：
 
 ```
 stages.py        阶段链 + 各步之间的数据交接
@@ -118,7 +119,9 @@ benford.py       本福特
 matrix.py        活动内科目 / 科目组合孤立
 chains.py        孤儿冲销
 leads.py         线索汇总与优先级
-report.py        出 HTML 报告
+report.py        出 HTML 报告（样式/脚本在 assets/，渲染时内联）
+assets/report.css  报告样式
+assets/report.js   报告交互（目录高亮 / 折叠 / 搜索 / 导出 / 打印）
 whitewash.py     白名单放行
 fingerprint.py   凭证指纹
 detail.py        明细与标记列

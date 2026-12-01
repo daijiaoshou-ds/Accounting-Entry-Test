@@ -165,6 +165,13 @@ check("<link" not in html_text and "src=" not in html_text,
       "报告应该是自包含的：不能引外部样式或脚本")
 # 脚本只有一段内联的锦上添花（目录高亮 / 只看结论 / 打印），禁用它报告仍完整
 check(html_text.count("<script") == 1, "只该有一段内联脚本")
+# 样式与脚本的源码在 assets/ 里，渲染时内联。两个文件缺一个，报告就是没样式 / 没脚本；
+# 发布包按目录整棵复制 features/，这里顺手钉住"文件确实在"
+_assets = Path(report_mod.__file__).with_name("assets")
+for _name in ("report.css", "report.js"):
+    _f = _assets / _name
+    check(_f.exists() and _f.stat().st_size > 2000, f"缺资源文件：{_f}")
+check(html_text.count("<style>") == 1, "样式该内联成一段 <style>")
 check("<th>综合得分</th>" not in html_text, "报告里不该出现「综合得分」这一列")
 check("都没有发现值得单列的东西" in html_text, "没有线索时该有一句明确的说明")
 
