@@ -927,6 +927,14 @@ table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:var(--car
   table{font-size:13px}
   td{padding:11px 11px}
   thead th{padding:10px 11px}
+  /* 两张并排的图在纸上会挤成一列（A4 内宽放不下两列 400px），一张 700 宽、
+     300 高的图占掉半页，另一张被挤到下页、中间空一大块。收窄到 460 居中，
+     两张刚好叠在一页里，字号还几乎是原大 */
+  /* 纸上要压成一列：屏幕上的 auto-fit 会按页面宽度算出两列，每张图只剩 340px，
+     字缩到 7px 就白印了。压成一列再给上限，两张刚好叠在一页里 */
+  .charts:not(.single){grid-template-columns:1fr;gap:10px;margin-top:12px}
+  .charts:not(.single) figure{width:100%;max-width:620px;margin:0 auto}
+  .blk-charts{break-inside:avoid;break-before:page}
   /* 屏幕上的滚动框与工具条在纸上是多余的：全部摊开，按钮不印 */
   .tblbar{display:none}
   .scroll-hint{display:none!important}
@@ -1221,16 +1229,21 @@ def _svg_chart(title: str, obs: Dict[int, int], expect: Dict[int, float],
     total = sum(obs.values()) or 1
 
     ink, dim, grid = "#26312b", "#a9a297", "#eee9dc"
-    obs_fill, line, card = "#5b9377", "#ab8c5b", "#fffefa"
+    obs_fill, obs_line = "#5b9377", "#3f7a61"
+    exp_fill, exp_edge, exp_line = "#f5ead4", "#e2d2b1", "#ab8c5b"
+    card = "#fffefa"
 
     values = [obs.get(d, 0) / total for d in digits]
     exps = [expect.get(d, 0.0) for d in digits]
     peak = max(max(values or [0.0]), max(exps or [0.0])) or 0.01
-    # 上沿抬到 10% 的整数倍：刻度就是 0/10/20/30%，不用画一半去标 17.5%
-    ymax = math.ceil(peak * 1.06 * 10) / 10
+    # 刻度取 5% 一档：峰值 30% 抬到 35% 就够，按 10% 抬会到 40%，
+    # 上面四分之一全是空的，柱子被压矮一截
+    ystep = 0.05 if peak * 1.12 <= 0.5 else 0.1
+    ymax = math.ceil(peak * 1.06 / ystep) * ystep
 
     step = (width - left - right) / len(digits)
-    bar = min(30.0, step * 0.46)
+    # 每个数字两根柱，所以单根窄一些；两根之间的缝固定 5px
+    bar = min(13.0, step * 0.26)
     parts: List[str] = [
         f"<svg viewBox='0 0 {width} {height}' role='img' "
         f"aria-label='{html.escape(title)}'>",
@@ -1241,53 +1254,70 @@ def _svg_chart(title: str, obs: Dict[int, int], expect: Dict[int, float],
         parts.append(f"<text x='{width - right}' y='22' font-size='11.5' fill='{dim}' "
                      f"text-anchor='end'>{html.escape(note)}</text>")
 
-    ticks = int(round(ymax * 10))
+    ticks = int(round(ymax / ystep))
     for index in range(ticks + 1):
-        y = baseline - (index / ticks) * plot_h
+        frac = index / ticks
+        y = baseline - frac * plot_h
         parts.append(f"<line x1='{left - 4}' y1='{y:.1f}' x2='{width - right}' "
                      f"y2='{y:.1f}' stroke='{grid}' stroke-width='1'/>")
         parts.append(f"<text x='{left - 10}' y='{y + 4:.1f}' font-size='10.5' "
-                     f"fill='{dim}' text-anchor='end'>{index * 10}%</text>")
+                     f"fill='{dim}' text-anchor='end'>{ymax * frac * 100:.0f}%</text>")
 
+    # 两组柱：期望在左、实际在右。柱心坐标也留着给折线用——
+    # 折线走各自那一组柱的顶，形状才对得上自己那条
+    obs_x: List[float] = []
+    exp_x: List[float] = []
     for index, digit in enumerate(digits):
         cx = left + step * (index + 0.5)
+        exp_h = exps[index] / ymax * plot_h
         obs_h = values[index] / ymax * plot_h
-        # 柱：实际占比。悬停给出两个数——图上只能看出"高了还是低了"，
-        # 差多少还得有数字
+        exp_x.append(cx - 2.5 - bar / 2)
+        obs_x.append(cx + 2.5 + bar / 2)
         parts.append(
-            f"<rect x='{cx - bar / 2:.1f}' y='{baseline - obs_h:.1f}' "
+            f"<rect x='{cx - 2.5 - bar:.1f}' y='{baseline - exp_h:.1f}' "
+            f"width='{bar:.1f}' height='{max(exp_h, 1.0):.1f}' rx='2' "
+            f"fill='{exp_fill}' stroke='{exp_edge}' stroke-width='.8'/>")
+        # 悬停给出两个数：图上只能看出"高了还是低了"，差多少还得有数字
+        parts.append(
+            f"<rect x='{cx + 2.5:.1f}' y='{baseline - obs_h:.1f}' "
             f"width='{bar:.1f}' height='{max(obs_h, 1.0):.1f}' rx='2' "
             f"fill='{obs_fill}'><title>数字 {digit}：实际 {values[index] * 100:.1f}%，"
             f"期望 {exps[index] * 100:.1f}%</title></rect>")
         parts.append(f"<text x='{cx:.1f}' y='{baseline + 22}' font-size='12' "
                      f"fill='{dim}' text-anchor='middle'>{digit}</text>")
 
-    # 折线：本福特期望。柱+线比"两根柱并排"好读——一条线能顺着数字看过去，
-    # 哪里凸出来、哪里塌下去，是连贯的形状；两根柱要一格一格比高低
-    points = [(left + step * (index + 0.5),
-               baseline - exps[index] / ymax * plot_h) for index in range(len(digits))]
-    if len(points) > 1:
-        path = " ".join(f"{x:.1f},{y:.1f}" for x, y in points)
-        parts.append(f"<polyline points='{path}' fill='none' stroke='{line}' "
-                     f"stroke-width='2.2' stroke-linejoin='round' stroke-linecap='round'/>")
-    for x, y in points:
-        parts.append(f"<circle cx='{x:.1f}' cy='{y:.1f}' r='3' fill='{card}' "
-                     f"stroke='{line}' stroke-width='2'/>")
+    # 两条折线：各自的柱顶连起来。柱是"这个数字多少"，线是"整串数字的形状"——
+    # 偏离本福特的地方，在线上是一个鼓包，柱子要一格一格看才比得出来
+    series = ((exp_x, exps, exp_line, "4 3", card),
+              (obs_x, values, obs_line, "", obs_line))
+    for xs, ys, stroke, dash, dot_fill in series:
+        pts = [(x, baseline - y / ymax * plot_h) for x, y in zip(xs, ys)]
+        if len(pts) > 1:
+            path = " ".join(f"{x:.1f},{y:.1f}" for x, y in pts)
+            extra = f" stroke-dasharray='{dash}'" if dash else ""
+            parts.append(f"<polyline points='{path}' fill='none' stroke='{stroke}' "
+                         f"stroke-width='2' stroke-linejoin='round' "
+                         f"stroke-linecap='round'{extra}/>")
+        for x, y in pts:
+            parts.append(f"<circle cx='{x:.1f}' cy='{y:.1f}' r='2.6' fill='{dot_fill}' "
+                         f"stroke='{stroke}' stroke-width='1.6'/>")
 
     parts.append(f"<line x1='{left - 4}' y1='{baseline}' x2='{width - right}' "
                  f"y2='{baseline}' stroke='#d6ccba' stroke-width='1.2'/>")
-    # 图例：柱色块 + 线段带点，与实际画法一致，不用人猜哪个对应哪个
+    # 图例：一小块柱 + 一条带点的线，和上面的画法一一对应
     ly = height - 16
-    parts.append(f"<rect x='{left - 8}' y='{ly - 8}' width='10' height='10' rx='2.5' "
-                 f"fill='{obs_fill}'/>")
-    parts.append(f"<text x='{left + 9}' y='{ly + 1}' font-size='11.5' fill='{dim}'>实际占该侧笔数</text>")
-    lx = left + 108
-    parts.append(f"<line x1='{lx}' y1='{ly - 3}' x2='{lx + 20}' y2='{ly - 3}' "
-                 f"stroke='{line}' stroke-width='2.2' stroke-linecap='round'/>")
-    parts.append(f"<circle cx='{lx + 10}' cy='{ly - 3}' r='3' fill='{card}' "
-                 f"stroke='{line}' stroke-width='2'/>")
-    parts.append(f"<text x='{lx + 27}' y='{ly + 1}' font-size='11.5' fill='{dim}'>"
-                 f"本福特期望</text>")
+    for offset, (fill, edge, stroke, label) in enumerate((
+            (exp_fill, exp_edge, exp_line, "本福特期望"),
+            (obs_fill, obs_fill, obs_line, "实际"))):
+        lx = left - 6 + offset * 126
+        parts.append(f"<rect x='{lx}' y='{ly - 5}' width='9' height='9' rx='2' "
+                     f"fill='{fill}' stroke='{edge}' stroke-width='.9'/>")
+        parts.append(f"<line x1='{lx - 3}' y1='{ly - 8}' x2='{lx + 12}' y2='{ly - 8}' "
+                     f"stroke='{stroke}' stroke-width='1.8' stroke-linecap='round'/>")
+        parts.append(f"<circle cx='{lx + 4.5}' cy='{ly - 8}' r='2.2' fill='{card}' "
+                     f"stroke='{stroke}' stroke-width='1.4'/>")
+        parts.append(f"<text x='{lx + 18}' y='{ly + 2}' font-size='11.5' fill='{dim}'>"
+                     f"{label}</text>")
     parts.append("</svg>")
     return "".join(parts)
 
@@ -1482,7 +1512,10 @@ def _html_block(block: Dict[str, Any], sid: str = "", seq: int = 0) -> str:
     anchor = block.get("anchor")
     ident = f" id='{anchor}'" if anchor else ""
     body_id = f"{sid}-bk{seq}" if sid else f"bk{seq}"
-    return (f"<div class='blk'{ident}><div class='blk-h'>"
+    # 两张并排的图（1.2）在纸上要整块换页：只让它"别断开"不够——上面 1.1 占掉半页，
+    # 两张图会被拆到两页、中间空一大块
+    cls = "blk blk-charts" if block.get("charts") else "blk"
+    return (f"<div class='{cls}'{ident}><div class='blk-h'>"
             f"<h3 class='sub'>{html.escape(heading)}</h3>"
             f"<button class='fold blk-toggle' type='button' aria-expanded='true' "
             f"aria-controls='{body_id}' title='收起这一块'>"
