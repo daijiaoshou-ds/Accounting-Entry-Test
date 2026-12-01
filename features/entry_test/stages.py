@@ -220,17 +220,27 @@ def _count_by_layer(items) -> Dict[str, int]:
 # ============================================================================
 
 def run_export(ctx: Ctx) -> StageResult:
-    """写报告（HTML）与标记表（Excel）。
+    """一份 HTML。**不再出 Excel。**
 
-    两个文件的分工不是"正文与附件"：报告是**读**的（一屏一件事，图、结论、总览），
-    Excel 是**动手**的——它就是用户传进来的那份账，末尾多几列标记，筛选「是否异常」
-    就是全部问题凭证。把报告拆成六张汇总表塞进 Excel，等于把同一批结论印两遍，
-    而"一条线索一行"又跟账的行对不上，人还得在两张表之间找第几行。
+    以前除了报告还落一张"原账 + 标记列"的表：报告说"6 条"、表格回答"哪几行"，
+    读者得在两者之间对凭证号。现在异常线索直接铺成一张表（前 200 行 + 一键导出
+    全量 CSV），Excel 那份就多余了——同一批行印两遍，还会出现两边列名不一致的老问题。
     """
     report_integrity = ctx.load_json("integrity.json", "integrity") or {}
     report_profile = ctx.load_json("profile.json", "profile") or {}
     report_leads = ctx.load_json("leads.json", "detect") or {}
-    model = report.build(ctx.job.state, report_integrity, report_profile, report_leads)
+
+    # 业务活动：报告里"业务活动"那列要它；拿不到就留空，不影响其余各列
+    try:
+        groups = activity.config()
+        biz = {vid: (act, activity.group_of(act, groups) or "")
+               for vid, act in activity_of(ctx).items()}
+    except Exception:
+        biz = {}
+
+    table = detail.leads_table(ctx.journal, report_leads, biz)
+    model = report.build(ctx.job.state, report_integrity, report_profile,
+                         report_leads, table)
 
     activities = report_profile.get("activities") or []
     top = activities[0] if activities else {}
@@ -242,19 +252,6 @@ def run_export(ctx: Ctx) -> StageResult:
     html_path = out_dir / f"{stem}_会计分录测试.html"
     html_path.write_text(report.to_html(model), encoding="utf-8")
 
-    xlsx_path = out_dir / f"{stem}_会计分录测试_标记.xlsx"
-    # 明细补上「业务活动 / 业务群」：报告的每个口径都要能在 Excel 里筛一次
-    try:
-        groups = activity.config()
-        biz = {vid: (act, activity.group_of(act, groups) or "")
-               for vid, act in activity_of(ctx).items()}
-    except Exception:                      # 没有业务分类就只少了这两列，不影响线索
-        biz = {}
-    written = journal_io.write_sheets(
-        detail.build(ctx.journal, report_leads, biz), xlsx_path, target="download",
-        # 几万行里挑"是否异常=是"，第一个动作就是筛选
-        autofilter=True)
-
     layers = report_leads.get("counts") or {}
     summary = [
         f"完整性：{'通过' if report_integrity.get('ok') else
@@ -265,16 +262,10 @@ def run_export(ctx: Ctx) -> StageResult:
            if top else ""),
         (f"线索：{len(lead_items)} 条（" + "、".join(f"{k} {v}" for k, v in layers.items()) + "）"
          if lead_items else "线索：三层都没发现"),
-        "报告：HTML + 标记表 Excel",
+        f"异常线索表：{len(table):,} 行分录（报告显示前 200 行，可导出全量）",
     ]
 
-    # 标记表只登记一次：xlsx 是一份文件（一张表），超行数退成 csv 时才一份一张
     artifacts = {"result": str(html_path)}
-    if written.fmt == "xlsx":
-        artifacts["detail"] = str(xlsx_path)
-    else:
-        for name, path in written.paths.items():
-            artifacts[f"detail:{name}"] = path
     return StageResult(
         artifacts=artifacts,
         facts={
@@ -285,7 +276,7 @@ def run_export(ctx: Ctx) -> StageResult:
             "warnings": report_integrity.get("warnings", 0),
             "leads": len(lead_items),
             "by_layer": layers,
-            # 标记表里有多少张凭证被标了：看一眼就知道那张表值不值得打开
+            # 有多少张凭证被标了：一眼看出问题落在多少张凭证上
             "flagged_vouchers": len({vid for item in lead_items for vid in item["凭证"]}),
             "bytes": html_path.stat().st_size,
             "summary": summary,

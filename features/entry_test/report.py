@@ -30,17 +30,22 @@
 from __future__ import annotations
 
 import html
+import json
 import math
 import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from . import benford as benford_mod
+from . import detail as detail_mod
 from . import leads as lead_mod
 
 # 结果词 → 语气
 TONE = {"通过": "ok", "信息": "mute", "跳过": "mute", "警告": "warn", "问题": "bad",
         "高": "bad", "中": "warn", "低": "mute"}
+
+# 异常线索表在报告里最多显示这么多行；全量随文件内嵌，供「导出 Excel」
+LEAD_TABLE_LIMIT = 200
 
 # 这些列的内容长，给最小宽度，免得被挤成一列一个字
 _WIDE = {"证据", "建议程序", "说明", "判读", "主要对手方"}
@@ -66,6 +71,7 @@ def _wan(value: Any) -> str:
 
 def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, Any],
           leads_doc: Optional[Dict[str, Any]] = None,
+          table=None,
           generated_at: Optional[str] = None) -> Dict[str, Any]:
     """把四个阶段的结果拼成报告模型。渲染器只认这个结构。"""
     leads_doc = leads_doc or {}
@@ -115,12 +121,9 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
             _profile_section(profile, activities,
                               (leads_doc.get("stats") or {}).get("科目对", {}).get("grid") or {},
                               (leads_doc.get("stats") or {}).get("连接图谱") or {}),
-            _leads_intro(items, errors, leads_doc.get("whitewash") or {}),
-            _amount_section(leads_doc),
-            _activity_section(leads_doc),
-            _pair_section(leads_doc),
-            _cash_section(leads_doc),
-            _abnormal_section(leads_doc),
+            _leads_table_section(table, items, errors,
+                                  leads_doc.get("whitewash") or {},
+                                  (state.get("input") or {}).get("filename") or ""),
         ],
     }
 
@@ -218,14 +221,14 @@ def _profile_section(profile: Dict[str, Any],
     # 2.4 / 2.5 是这一节里最"要动手看"的两块，单独给目录入口，省得在长表里翻
     subnav: List[Dict[str, str]] = []
     if grid:
-        subnav.append({"href": "#mx", "label": "2.4 矩阵"})
+        subnav.append({"href": "#mx", "label": "2.4 流向矩阵"})
     if (tree or {}).get("trees"):
-        subnav.append({"href": "#tr", "label": "2.5 连接"})
+        subnav.append({"href": "#tr", "label": "2.5 连接树"})
 
     return {
         "id": "profile",
         "no": "02",
-        "title": "画像",
+        "title": "序时账画像",
         "subnav": subnav,
         "note": "回答三个问题：这份账都做了哪些经济活动、这些活动的钱怎么分布、"
                 "记录是谁做的。业务活动来自上游「序时账清洗」的业务分类——同一份账"
@@ -236,13 +239,12 @@ def _profile_section(profile: Dict[str, Any],
         "blocks": [
             {
                 "heading": "2.1 金额构成",
-                "note": "先看总量怎么切：业务域是桶表里定死的粗分组（经营 / 投资 / "
-                        "筹资 / 非现金），跨账可比；下面的排行才是这份账自己的活动。"
-                        "两个口径的金额是同一笔钱，占比因此可以直接相加。",
+                "note": "先看总量怎么切：业务域是桶表里定死的粗分组（经营 / 投资 / 筹资），跨账可比；"
+                        "下面的排行才是这份账自己的活动。金额取借方发生额（借贷相等，取一侧）。",
                 "composition": activities,
             },
             {
-                "heading": "2.2 总览",
+                "heading": "2.2 业务活动总览",
                 "note": "哪些活动、多少笔、多少钱、谁记的账。按金额从大到小排。",
                 "table": {"columns": ["业务活动", "域", "凭证", "笔数占比", "金额",
                                       "金额占比", "主要制单人", "该人占比"],
@@ -258,7 +260,7 @@ def _profile_section(profile: Dict[str, Any],
                           "widths": ["16%", "9%", "6%", "11%", "18%", "14%", "16%", "9%"]},
             },
             {
-                "heading": "2.3 集中度",
+                "heading": "2.3 业务活动集中度",
                 "note": "HHI = Σ 份额²（0–1，越大越集中）。金额那一列说的是「这个"
                         "活动是不是少数几张凭证撑起来的」（0.25 以上算高度集中）；"
                         "对手方那一列说的是「这个活动的钱主要往来于几个科目」。"
@@ -272,7 +274,7 @@ def _profile_section(profile: Dict[str, Any],
                           "widths": ["15%", "11%", "12%", "34%", "28%"]},
             },
             {
-                "heading": "2.4 科目之间的钱怎么流动",
+                "heading": "2.4 科目流向矩阵",
                 "anchor": "mx",
                 "note": "行是产出（这笔钱从哪个科目来），列是投入（到哪个科目去）。"
                         "**只在自己的构成里比**：一列加起来是 100%，所以格子里的「24」说的是"
@@ -281,7 +283,7 @@ def _profile_section(profile: Dict[str, Any],
                 "matrix": grid or {},
             },
             {
-                "heading": "2.5 科目之间的连接",
+                "heading": "2.5 科目连接树",
                 "anchor": "tr",
                 "note": "从几个根科目出发各长一棵树：**只沿不清晰的往来科目往下走**，"
                         "遇到清晰科目或损益就停。节点右边是**这一站在上一层构成里占多少**，"
@@ -294,421 +296,81 @@ def _profile_section(profile: Dict[str, Any],
     }
 
 
-def _leads_intro(items: List[Dict[str, Any]], errors: Dict[str, str],
-                 white: Dict[str, Any]) -> Dict[str, Any]:
-    # 不放数字卡：条目数在封面 KPI 里，分布在导览卡里。这里再摆一遍
-    # 只是让人把同一批数字读第三次。
-    stats: List[Dict[str, Any]] = []
-    note = ("每块各管一段，**不能互相比较**：一条金额孤立和一条跨期冲销不是同一种"
-            "东西，排成一个序会给出「第 3 名比第 7 名更该查」的错觉。这一节只给每层的"
-            "总览。具体是哪几行，在随报告导出的 Excel 里——那就是原账加了「业务活动 /"
-            "业务群 / 是否异常 / 异常原因」等六列，筛「是」就是全部问题行；要按群对，"
-            "就再筛「业务群」。"
-            "金额的数字分布（本福特）不在这里：它只是整账可信度的背景，放在 1.2。")
-    blocks: List[Dict[str, Any]] = [{"layer_cards": _layer_cards(items)}]
-    if items:
-        # 轻重分布单独一条：104 条里 26 条高优先级，这个比例决定了这一节该读多细
-        blocks.append({"priority": items})
-    if not items:
+def _leads_table_section(table, items: List[Dict[str, Any]],
+                         errors: Dict[str, str],
+                         white: Dict[str, Any],
+                         name: str = "") -> Dict[str, Any]:
+    """03 异常线索：**一张表**，不再分五块。
+
+    以前按层拆成 3.1–3.5，一块只说「几条」、明细推给 Excel；读者要回答"到底哪几行
+    有问题"，得在报告和表格之间来回对。现在把命中的**分录行**直接铺出来：
+    制单日期、凭证号、摘要、会计科目、科目名称、借贷金额、业务活动、异常原因。
+    一张表能从头读到尾，也能按列筛。
+
+    报告只在表里放前 200 行（几千行的表没人读，还把文件撑大）；全量随文件内嵌，
+    点「导出 Excel」拿到 CSV。
+    """
+    columns = list(table.columns) if table is not None else list(detail_mod.TABLE_COLUMNS)
+    total = int(len(table)) if table is not None else 0
+    vids = int(table["凭证号"].nunique()) if total else 0
+
+    def cell(value: Any) -> str:
+        if isinstance(value, float):
+            return "" if value == 0 else f"{value:,.2f}"
+        return str(value if value is not None else "")
+
+    shown: List[List[str]] = []
+    raw: List[List[Any]] = []
+    if total:
+        shown = [[cell(value) for value in row]
+                 for row in table.head(LEAD_TABLE_LIMIT).itertuples(index=False)]
+        raw = [[(value if not isinstance(value, float) else round(float(value), 2))
+                for value in row] for row in table.itertuples(index=False)]
+
+    head = (f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
+            if total else "各项检验都没有发现值得单列的东西。")
+
+    stats = [
+        {"label": "线索", "value": f"{len(items)}"},
+        {"label": "凭证", "value": f"{vids:,}"},
+        {"label": "分录行", "value": f"{total:,}"},
+        {"label": "高优先级", "value": f"{sum(1 for i in items if i['优先级'] == '高')}"},
+    ]
+
+    blocks: List[Dict[str, Any]] = []
+    if total:
+        blocks.append({
+            "table": {"columns": columns, "rows": shown, "numeric": [5, 6],
+                      "widths": ["8%", "12%", "18%", "10%", "10%", "9%", "9%", "7%", "17%"]},
+            "export": {"columns": columns, "rows": raw, "total": total,
+                       "shown": len(shown),
+                       "name": (name.rsplit(".", 1)[0] + "_异常线索.csv") if name
+                       else "异常线索.csv"},
+        })
+    else:
         blocks.append({"placeholder":
-                       "各项检验都没有发现值得单列的东西。这只说明「没有显性异常」——"
-                       "真正混在大流里的（高频、小额、规律化）要靠细节测试去函证、"
-                       "去盘点、去对合同。"})
+                       "没有哪一行被标成异常。这只说明「没有显性异常」——真正混在大流里的"
+                       "（高频、小额、规律化）要靠细节测试去函证、去盘点、去对合同。"})
+
     if errors:
         blocks.append({"placeholder":
                        "；".join(f"{name} 没跑成（{msg}）" for name, msg in errors.items())})
-
-    footnotes: List[str] = []
-    if white.get("count"):
-        detail = "、".join(f"{name} {count}" for name, count in
-                           (white.get("by_reason") or {}).items())
-        footnotes.append(
-            f"按风险白名单放过 {white['count']} 张凭证（{detail}）。这几类凭证的金额与"
-            "科目组合由记账规则决定——汇率、期末结转、集团内调拨——不携带判断信息，"
-            "留在线索里只会占掉注意力；是哪几张，看 Excel 的「白名单放行」列。")
 
     return {
         "id": "leads",
         "no": "03",
         "title": "异常线索",
-        "note": note,
+        "kicker": "命中的分录行，按行列出",
+        "note": "",
+        "headline": head,
         "stats": stats,
         "blocks": blocks,
-        "footnotes": footnotes,
-    }
-
-
-def _layer_cards(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """分层导览：一屏看清"哪一块有东西"，点了直接跳过去。"""
-    def count(predicate) -> int:
-        return sum(1 for item in items if predicate(item))
-
-    return [
-        {"href": "#layer_amount", "no": "3.1", "name": "金额特征孤立",
-         "note": "某一张跳出同类",
-         "count": count(lambda i: i["类型"] == lead_mod.KIND_AMOUNT)},
-        {"href": "#layer_activity", "no": "3.2", "name": "科目与业务活动不匹配",
-         "note": "这个群不该用它",
-         "count": count(lambda i: i["类型"] == lead_mod.KIND_ACTIVITY)},
-        {"href": "#layer_pair", "no": "3.3", "name": "罕见的科目组合",
-         "note": "哪条通道不该走",
-         "count": count(lambda i: i["类型"] == lead_mod.KIND_PAIR)},
-        {"href": "#layer_cash", "no": "3.4", "name": "大额库存现金收付",
-         "note": "抽屉里进出的钱",
-         "count": count(lambda i: i["类型"] in (lead_mod.KIND_CASH_PAY, lead_mod.KIND_CASH_RECV))},
-        {"href": "#layer_abnormal", "no": "3.5", "name": "跨期冲销",
-         "note": "冲了却找不到被冲的",
-         "count": count(lambda i: i["类型"] == lead_mod.KIND_ORPHAN)},
-    ]
-
-
-def _lead_block(items: List[Dict[str, Any]], where: str) -> Dict[str, Any]:
-    """一节里的线索清单：一条一行。
-
-    报告原先只给「6 条」这个数——知道有几条，不知道是哪几条；Excel 那边按行标记，
-    一条线索可能落在 40 张凭证上，两边都没有「这 6 条分别是什么」。这张表是那座桥：
-    主体 + 前几张凭证，把凭证号复制到 Excel 筛一下，就是这一条的全部行。
-    """
-    rows = []
-    for item in items:
-        vids = [str(vid) for vid in item["凭证"]]
-        shown = "、".join(vids[:3]) + (f" 等 {len(vids)} 张" if len(vids) > 3 else "")
-        rows.append([str(item["主体"]), f"{int(item['笔数']):,}",
-                     _money(float(item["金额"])) if item["金额"] else "—",
-                     shown or "—", str(item["优先级"])])
-    return {
-        "heading": f"这 {len(items)} 条分别是什么",
-        "note": where,
-        "table": {"columns": ["主体", "笔数", "金额", "涉及凭证（前 3 张）", "优先级"],
-                  "rows": rows, "numeric": [1, 2],
-                  "widths": ["28%", "7%", "15%", "40%", "10%"]},
-    }
-
-
-def _amount_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
-    info = (leads_doc.get("stats") or {}).get("金额孤立") or {}
-    rows = [item for item in (leads_doc.get("leads") or []) if item["层"] == "个体层"
-            and item["类型"] == lead_mod.KIND_AMOUNT]
-
-    chips = [
-        {"label": "指纹（同类的事）", "value": f"{info.get('fingerprints', 0):,} 类"},
-        {"label": "可比对（≥6 张）", "value": f"{info.get('pairs_checked', 0):,} 类"},
-        {"label": "金额跳出区间", "value": f"{info.get('jumps', 0)} 张"},
-    ]
-    if rows:
-        top = max(rows, key=lambda x: x["金额"])
-        head = (f"{len(rows)} 张凭证的金额跳出了自己这一类事的常态。最突出的一条——"
-                f"「{top['主体']}」：{top['证据']}")
-    else:
-        head = "没有哪一张凭证的金额明显跳出它自己这一类事的区间。"
-
-    footnotes = [
-        f"只出现一次的指纹 {info.get('singletons', 0):,} 类——它们没有同类可比，"
-        "这一层对它们失明（偶发业务本来就该偶发）。",
-        "指纹 = 摘要去掉数字 + 科目组合（带方向）。「新增指纹」与「月度断档」不报："
-        "新组合由「科目与业务活动不匹配」那一层负责；断档要先知道哪些事是月度必发的，只能靠"
-        "关键词猜，误报一次就要人去翻凭证。",
-    ]
-    footnotes.extend(info.get("skipped") or [])
-
-    blocks: List[Dict[str, Any]] = []
-    if rows:
-        blocks.append(_lead_block(rows, "同一类事的金额节律被打破的那几张。把凭证号复制到"
-                                       "Excel 的「凭证字号」列里筛，就是这一条的全部行；"
-                                       "「异常原因」列写的是「金额特征孤立（摘要）」。"))
-
-    return {
-        "id": "layer_amount",
-        "no": "3.1",
-        "title": "金额特征孤立",
-        "kicker": "个体层 · 同一件事的金额节律",
-        "note": "同一件事（同一套科目、同一种摘要）在一年里反复发生，金额应该在一个"
-                "量级上。某一张突然跳出去，就去问它为什么。用中位数与 MAD 判，不用"
-                "均值——一条 96 万就能把均值和方差一起拉走，把离群点变成「正常波动」。",
-        "headline": head,
-        "stats": chips,
-        "blocks": blocks,
-        "count": len(rows),
-        "footnotes": footnotes,
-    }
-
-
-def _activity_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
-    info = (leads_doc.get("stats") or {}).get("活动科目") or {}
-    rows = [item for item in (leads_doc.get("leads") or [])
-            if item["类型"] == lead_mod.KIND_ACTIVITY]
-    features = info.get("features") or {}
-    flagged = info.get("flagged") or {}
-    sizes = info.get("sizes") or {}
-    feature_min = float(info.get("feature_min") or 0.05)
-
-    chips = [
-        {"label": "业务群", "value": f"{info.get('groups', 0)} 个"},
-        {"label": "群 × 科目", "value": f"{info.get('cells', 0):,} 格"},
-        {"label": "稀疏 / 跨群", "value": f"{len(rows)} 条"},
-    ]
-
-    blocks: List[Dict[str, Any]] = []
-    if features or flagged:
-        def shape(group: str) -> str:
-            """这个群的画像那一格。样本太少的群别硬说「没有专有科目」——
-            2 张凭证的筹资群谈不上画像，说成「没有」会让人以为查过了。"""
-            items = features.get(group) or []
-            if items:
-                return "　".join(f"{name} {share}" for name, share in items)
-            size = int(sizes.get(group, 0))
-            if not size:
-                return "本账没有这类业务"
-            return (f"只有 {size:,} 张凭证，谈不上画像" if size < 10
-                    else "没有占比够高的专有科目")
-
-        blocks.append({
-            "heading": "每个群靠什么科目认出来",
-            "note": "**这张表是画像，不落 Excel。**左边说的是「这个群平常长什么样」，"
-                    "右边说的是「这个群里哪几个科目被判定为不该出现」——后者才是 Excel 里"
-                    "标了「是否异常 = 是」的那些。两边一定不重叠：特色科目是**以这个群为家**"
-                    "的科目，而线索科目恰恰是**家在别处**的。只列占比 ≥"
-                    f"{feature_min:.0%} 的科目（再低的是一年只登台一两次的偶发科目，"
-                    "有「家」只是因为别处更不用它）。",
-            "table": {
-                "columns": ["业务群", "凭证", "特色科目（画像，不落 Excel）",
-                            "本群进了 Excel 的科目"],
-                # 按 sizes 遍历（不是 features）：本账没有的群也要占一行，
-                # 否则读者看到的是一张少了一行的表，以为漏了。
-                "rows": [[group, f"{int(sizes.get(group, 0)):,}", shape(group),
-                          ("、".join(flagged.get(group) or []) or "无")
-                          if sizes.get(group) else "—"]
-                         for group in (sizes or features)],
-                "widths": ["12%", "8%", "50%", "30%"],
-            },
-        })
-
-    if rows:
-        top = max(rows, key=lambda x: x["金额"])
-        head = (f"{len(rows)} 个组合越出了这个群的常规。最大的一处是「{top['主体']}」："
-                f"{_money(top['金额'])}。")
-    else:
-        head = "四个群里的科目都在常规范围内。"
-        blocks.append({"placeholder":
-                       "没有哪个群用到了明显不属于它的科目，也没有「占比极低、金额极大」的格子。"})
-
-    if rows:
-        blocks.append(_lead_block(rows, "主体写成「群 · 科目」。在 Excel 里筛「业务群 = 前半段、"
-                                       "科目名称 = 后半段、是否异常 = 是」，就是这一条的全部行；"
-                                       "「异常原因」列写的是「科目与业务活动不匹配（群 · 科目）」。"
-                                       "也有「涉及凭证」可以直接搜——这一条落在哪几张，"
-                                       "Excel 里那几张的「异常原因」就写着它。"))
-
-    footnotes = [
-        "**先分群，再比。** 业务桶太细（采购与生产制造天然相邻），所以先并成四个群。"
-        "群与对抗关系写在桶表里，不随账变化；其余业务桶不进群、不参与这一层。",
-        "**纵向的群内占比按桶等权。** 直接按凭证数相加，3,858 张的采购桶会压过 85 张的"
-        "生产制造桶，生产成本在供应链里只剩 0.57%、被当成稀疏。先在桶内算占比、再对群内"
-        "各桶取平均，每个桶的分量才一样（等权后是 9.2%）。",
-        "**特色科目由点乘矩阵定。** 列剖面问「这个桶多依赖它」（周转材料在采购占 13.2%），"
-        "行剖面问「它有多少落在这个桶」（周转材料 1,338 张里 1,271 张在采购）。两者相乘、"
-        "按科目归一化成份额，再用**有效桶数 = 1/Σ份额²** 看它摊在几个桶上：≤2 才有家。"
-        "这条自带份额下限（份额必然 ≥50%），不用另设阈值。",
-        "**画像表只列群内占比 ≥5% 的科目**（5% 约等于这个群平均每 20 张凭证有 1 张用到"
-        "它）。0.5% 的资本公积、0.3% 的生产成本也有「家」——那是因为别处更不用它——"
-        "但把它们写成「特色科目」，读者会拿着科目名去明细里找，而明细里一行标记都没有。"
-        "画像不落 Excel：Excel 只标线索，也就是这张表右边那列。",
-        "**为什么两个剖面都要。** 只看量，应交税费 53.5% 落在采购（采购团量大），可销售群的"
-        "使用率更高（销项税）；只看使用率，银行存款在筹资群 79%（借款、付息都过银行），"
-        "可全账 28% 的凭证都在用它。两种都偏，乘起来才稳。",
-        "**筹资群只收纯筹资业务**（借款、增资、利润分配、筹资费用）。利息支出不归任何群——"
-        "它装的是计提利息，是机械动作，且会把租赁负债这类带经营属性的科目带进筹资群，"
-        "让「筹资 vs 经营」的对抗失去意义。",
-        "**两条检测。** 纵向：这个科目在群里占比 ≤1%、金额 ≥100 万（稀疏但大）。"
-        "横向：它的家在别的群，而那个群与本群性质对抗（供应链↔销售，三者↔筹资）。"
-        "费用群天然模糊（群内第一名只占约一半，其他群都在八成以上），它允许出现供应链、"
-        "销售的科目——费用部门领料就是这种形状。",
-    ]
-
-    return {
-        "id": "layer_activity",
-        "no": "3.2",
-        "title": "科目与业务活动不匹配",
-        "kicker": "个体层 · 这个群该不该用这个科目",
-        "note": "一个业务群有它本来长什么样：供应链就是原材料、周转材料，销售就是应收账款、"
-                "主营业务收入。某类科目在这个群里只出现一两次、金额却很大，就是这个群的账里"
-                "混进了不属于它的东西。",
-        "headline": head,
-        "stats": chips,
-        "blocks": blocks,
-        "count": len(rows),
-        "footnotes": footnotes,
-    }
-
-
-def _pair_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
-    info = (leads_doc.get("stats") or {}).get("科目对") or {}
-    rows = [item for item in (leads_doc.get("leads") or [])
-            if item["类型"] == lead_mod.KIND_PAIR]
-
-    chips = [
-        {"label": "科目对（边）", "value": f"{info.get('edges', 0):,} 条"},
-        {"label": "一级科目", "value": f"{info.get('subjects', 0)} 个"},
-        {"label": "罕见通道", "value": f"{len(rows)} 条"},
-    ]
-
-    blocks: List[Dict[str, Any]] = []
-    if rows:
-        top = min(rows, key=lambda x: (x["优先级"] != "高", -x["金额"]))
-        head = (f"{len(rows)} 条边符合「对一个科目是罕见通道、对另一个科目却是主要来源」。"
-                f"最突出的是「{top['主体']}」，合计 {_money(top['金额'])}。")
-    else:
-        head = "没有哪条边的两端同时满足「罕见通道 + 主要来源」。"
-        blocks.append({"placeholder":
-                       "零条不代表科目对都正常，只代表没有哪条边同时踩到这两头。"})
-
-    if info.get("matrix_preview"):
-        blocks.append({
-            "heading": "常见科目对（对照用）",
-            "note": "先把「常规长什么样」摆出来：这些边占了绝大部分笔数，罕见边要相对它们看。",
-            "table": {"columns": ["借方科目", "贷方科目", "笔数", "占借方", "占贷方"],
-                      "rows": info["matrix_preview"], "numeric": [2, 3, 4],
-                      "bars": {2: "auto"},
-                      "widths": ["24%", "24%", "20%", "16%", "16%"]},
-        })
-
-    if rows:
-        blocks.append(_lead_block(rows, "主体写成「借方 → 贷方」。Excel 的「异常原因」列会写全"
-                                       "这个名字，也可以直接按凭证号搜——一条线索通常只落在"
-                                       "两三张凭证上。"))
-
-    footnotes = [
-        "两条份额都是**条件概率**，不是统计显著性：σ_row = 这条边占「借方科目全部往来」的"
-        "比例，σ_col = 占「贷方科目全部来源」的比例。分母是条件，所以不依赖任何独立性假设。",
-        "**判据只有一条**：σ_row 低（对借方罕见）**且** σ_col 高（对贷方是主要来源）。"
-        "缺一个都不行——只看前者，所有一次性往来都算；只看后者，会选出一个科目本来的用途。",
-        "**两端还都要有最低样本量。**份额是比例，分母太小就恒真：借方端不到 100 笔时"
-        "「罕见」没有信息量；贷方端不到 4 笔时，一条只有 1 笔的边就够冒充「主要来源」"
-        "（1/4 = 25% 都不够 30%，所以 4 是下限）。序时账1 里「应付职工薪酬 → 在建工程」"
-        "贷方全年只有 2 笔（都是冲销暂估工资的红字凭证），判据看着全中，其实是样本太少。",
-        "结转到本年利润/利润分配、成本结转（主营业务成本 ↔ 存货类）、内部账户互转的边不进"
-        f"矩阵：它们的稀有是记账规则，不是疑点（这类边 {info.get('structural_skipped', 0)} 条）。",
-    ]
-
-    return {
-        "id": "layer_pair",
-        "no": "3.3",
-        "title": "罕见的科目组合",
-        "kicker": "个体层 · 哪条通道不该走",
-        "note": "逐笔看凭证看不出「这一对科目不该一起出现」，整本账的边才看得出来："
-                "原材料一年动两千次从不走预计负债，而预计负债一年只登台三次、两次是"
-                "给原材料当对手方。",
-        "headline": head,
-        "stats": chips,
-        "blocks": blocks,
-        "count": len(rows),
-        "footnotes": footnotes,
-    }
-
-
-def _cash_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
-    info = (leads_doc.get("stats") or {}).get("现金") or {}
-    pay = info.get("pay") or {}
-    recv = info.get("recv") or {}
-    rows = [item for item in (leads_doc.get("leads") or [])
-            if item["类型"] in (lead_mod.KIND_CASH_PAY, lead_mod.KIND_CASH_RECV)]
-
-    chips = [
-        {"label": "付现", "value": f"{pay.get('count', 0)} 张 / {_wan(pay.get('amount', 0))}"},
-        {"label": "收款（含提现）",
-         "value": f"{recv.get('count', 0)} 张 / {_wan(recv.get('amount', 0))}"},
-        {"label": "门槛（取低）",
-         "value": f"付 {_wan(pay.get('threshold', 0))} · 收 {_wan(recv.get('threshold', 0))}"},
-    ]
-
-    blocks: List[Dict[str, Any]] = []
-    if rows:
-        top = max(rows, key=lambda x: x["金额"])
-        over = sum(1 for item in rows if item["优先级"] == "高")
-        head = (f"现金进出 {len(rows)} 张，其中 {over} 张超过门槛。最大的一笔落在"
-                f"{top['主体']}：{_money(top['金额'])}。")
-    else:
-        head = "这份账里没有现金收付，抽屉没有动过。"
-        blocks.append({"placeholder":
-                       "库存现金全程没有发生额。这是好事，也说明这一层没有必要往下看。"})
-
-    if rows:
-        blocks.append(_lead_block(rows, "一张凭证一条。主体就是凭证号，复制到 Excel 的"
-                                       "「凭证字号」列里筛即可；「异常原因」列写的是"
-                                       "「大额库存现金支付」或「大额库存现金收款」。"))
-
-    footnotes = [
-        "识别只看一个动作：凭证里「库存现金」有没有动。**贷方 = 现金支付**（钱从抽屉出去），"
-        "**借方 = 现金收款**（钱进抽屉）——这里包括从银行提现。正常企业走对公转账，"
-        "提几十万现金出来本身就是问题，所以不把提现剔出去。",
-        "**门槛取低**：本账该类均值 × 50%，与 **5,000 元** 硬线比，哪个低用哪个。"
-        "硬线的依据是「企业很少有超过几千元的现金收支」；仍跟均值比，是因为一份账里"
-        "可能有一堆两三千的收支——只看 5,000 会全放过。低于门槛的不删，只排在后面。",
-        "**为什么单独一块**：它跟科目组合无关。一张凭证用现金付了 25 万，无论科目怎么配、"
-        "落在哪个业务群，这件事本身就要看：票据容易缺、个税容易漏，也是账外资金最常见的出口。",
-    ]
-
-    return {
-        "id": "layer_cash",
-        "no": "3.4",
-        "title": "大额库存现金收付",
-        "kicker": "行为层 · 抽屉里进出的钱",
-        "note": "银行付出去的钱有流水、有回单；现金付出去的钱只有一个签名。这一层不看科目配得对不对，"
-                "只看有没有直接从抽屉里拿钱——尤其是拿给谁、拿了多少。",
-        "headline": head,
-        "stats": chips,
-        "blocks": blocks,
-        "count": len(rows),
-        "footnotes": footnotes,
-    }
-
-
-def _abnormal_section(leads_doc: Dict[str, Any]) -> Dict[str, Any]:
-    info = (leads_doc.get("stats") or {}).get("孤儿冲销") or {}
-    rows = [item for item in (leads_doc.get("leads") or [])
-            if item["类型"] == lead_mod.KIND_ORPHAN]
-
-    chips = [
-        {"label": "冲销凭证", "value": f"{info.get('reversals', 0)} 张"},
-        {"label": "闭环（本年有母体）", "value": f"{info.get('closed', 0)} 张"},
-        {"label": "跨期冲销", "value": f"{info.get('orphan', 0)} 张"},
-    ]
-    if rows:
-        top = max(rows, key=lambda x: x["金额"])
-        head = (f"{info.get('reversals', 0)} 张冲销凭证里，{info.get('closed', 0)} 张在本年"
-                f"找到了等额母体、放过；{len(rows)} 张没有。最大的一张冲销"
-                f" {_money(top['金额'])}。")
-    else:
-        head = "本年所有冲销都找到了等额母体，没有跨期冲销。"
-
-    blocks: List[Dict[str, Any]] = []
-    if not rows:
-        blocks.append({"placeholder": "这一层没有出线索。"})
-    else:
-        blocks.append(_lead_block(rows, "一张凭证一条。主体就是凭证号，「异常原因」列写"
-                                        "「跨期冲销」。"))
-
-    footnotes = [
-        "冲销只有两种：**闭环**（本期暂估 → 本期冲销，对本年没有影响，放过）与"
-        "**跨期**（本期只有冲销，整年找不到等额的那笔原始分录）。跨期的含义是"
-        "「被冲的那笔不在本期账上」——多半在往年。结转是否另有实提、支付，不进判据："
-        "本期暂估 + 冲销已经说明它对本期没有影响。",
-        f"另有 {info.get('negative_without_keyword', 0)} 张凭证有负数金额、但摘要里没有"
-        "冲销字样——本层靠关键词识别冲销，看不到它们。",
-    ]
-
-    return {
-        "id": "layer_abnormal",
-        "no": "3.5",
-        "title": "跨期冲销",
-        "kicker": "核算异常 · 冲的那笔不在这个期间",
-        "note": "冲销一笔暂估是常规操作，前提是被冲的那笔真的存在。这一层找的是"
-                "「只有冲销、没有母体」的那种——被冲的那笔不在这个期间的账上。",
-        "headline": head,
-        "stats": chips,
-        "blocks": blocks,
-        "count": len(rows),
-        "footnotes": footnotes,
+        "count": None,
+        "footnotes": ([f"按风险白名单放过 {white['count']} 张凭证："
+                       + "、".join(f"{name} {count}" for name, count in
+                                  (white.get("by_reason") or {}).items())
+                       + "。这些凭证的金额与科目组合由记账规则决定，不携带判断信息。"]
+                      if white.get("count") else []),
     }
 
 
@@ -1033,6 +695,22 @@ figure svg{display:block;width:100%;height:auto}
 .lcard.zero .ct{color:var(--faint)}
 .lcard.zero::before{background:var(--line2)}
 .lcard.zero .mini i{background:var(--line2)}
+
+/* ── 块级折叠（2.1–2.5 各自可收） ──────────────────────────────── */
+.blk{margin-top:34px}
+.blk-h{display:flex;align-items:center;justify-content:space-between;gap:14px}
+.blk-h h3.sub{margin:0}
+.blk.closed .blk-body{display:none}
+.blk.closed .blk-h .chev{transform:rotate(-90deg)}
+@media print{.blk.closed .blk-body{display:block}}
+
+/* ── 导出条 ─────────────────────────────────────────────────────── */
+.dl{display:flex;align-items:center;gap:13px;flex-wrap:wrap;margin:18px 0 2px}
+.dl button{border:1px solid #d8cfbd;background:#fffdf8;color:var(--ink);
+  border-radius:10px;padding:9px 17px;font:inherit;font-size:14px;cursor:pointer;
+  transition:background .15s,border-color .15s}
+.dl button:hover{border-color:#bfb29a;background:#faf6ec}
+.dl span{color:#8b8373;font-size:13px}
 
 /* ── 空态、脚注、页脚 ───────────────────────────────────────────── */
 .empty{margin-top:18px;padding:20px 22px;border:1px dashed var(--line2);
@@ -1644,33 +1322,65 @@ def _html_layer_cards(cards: List[Dict[str, Any]]) -> str:
 
 
 def _html_block(block: Dict[str, Any]) -> str:
-    out: List[str] = []
+    """一个内容块（2.1、2.2 这种小节）。带 heading 的块可以单独收起。
+
+    块级折叠是给画像那四张长表用的：2.4 的矩阵、2.5 的树动辄上千像素高，
+    读到 2.3 时已经把 2.2 的表翻过去了，收起来才能一屏看见"这一节有几块"。
+    """
+    pieces: List[str] = []
     if block.get("layer_cards"):
-        out.append(_html_layer_cards(block["layer_cards"]))
+        pieces.append(_html_layer_cards(block["layer_cards"]))
     if block.get("priority"):
-        out.append(_html_priority(block["priority"]))
-    if block.get("heading"):
-        anchor = block.get("anchor")
-        ident = f" id='{anchor}'" if anchor else ""
-        out.append(f"<h3 class='sub'{ident}>{html.escape(block['heading'])}</h3>")
+        pieces.append(_html_priority(block["priority"]))
     if block.get("note"):
-        out.append(f"<p class='note'>{_rich(block['note'])}</p>")
+        pieces.append(f"<p class='note'>{_rich(block['note'])}</p>")
     if block.get("months"):
-        out.append(f"<div class='charts single'><figure>"
-                   f"{_svg_months(block['months'])}</figure></div>")
+        pieces.append(f"<div class='charts single'><figure>"
+                      f"{_svg_months(block['months'])}</figure></div>")
     if block.get("composition"):
-        out.append(_html_composition(block["composition"]))
+        pieces.append(_html_composition(block["composition"]))
     if block.get("table"):
-        out.append(_html_table(block["table"]))
+        pieces.append(_html_table(block["table"]))
     if block.get("charts"):
-        out.append(_html_charts(block["charts"]))
+        pieces.append(_html_charts(block["charts"]))
     if block.get("matrix") is not None:
-        out.append(_html_matrix(block["matrix"]))
+        pieces.append(_html_matrix(block["matrix"]))
     if block.get("trees") is not None:
-        out.append(_html_tree(block["trees"], block.get("labels") or {}))
+        pieces.append(_html_tree(block["trees"], block.get("labels") or {}))
+    if block.get("export"):
+        pieces.append(_html_export(block["export"]))
     if block.get("placeholder"):
-        out.append(f"<div class='empty'>{_rich(block['placeholder'])}</div>")
-    return "".join(out)
+        pieces.append(f"<div class='empty'>{_rich(block['placeholder'])}</div>")
+
+    heading = str(block.get("heading") or "")
+    if not heading:
+        return "".join(pieces)
+    anchor = block.get("anchor")
+    ident = f" id='{anchor}'" if anchor else ""
+    return (f"<div class='blk'{ident}><div class='blk-h'>"
+            f"<h3 class='sub'>{html.escape(heading)}</h3>"
+            f"<button class='fold blk-toggle' type='button' aria-expanded='true' "
+            f"title='收起这一块'><span class='chev' aria-hidden='true'></span>"
+            f"<span class='lbl'>收起</span></button></div>"
+            f"<div class='blk-body'>{''.join(pieces)}</div></div>")
+
+
+def _html_export(data: Dict[str, Any]) -> str:
+    """「导出 Excel」：全量数据内嵌成 JSON，点一下在本地拼 CSV 下载。
+
+    不引 SheetJS 之类的库（报告必须自包含，一个文件发出去就能看）；CSV 用 BOM
+    存成 utf-8，Excel 双击打开不会乱码。`</` 转义一次，防止科目摘要里出现
+    `</script>` 把脚本提前闭合。
+    """
+    payload = json.dumps({"name": data.get("name") or "异常线索.csv",
+                          "columns": data["columns"], "rows": data["rows"]},
+                         ensure_ascii=False).replace("</", "<\\/")
+    total, shown = int(data.get("total") or 0), int(data.get("shown") or 0)
+    hint = (f"表里只放了前 {shown:,} 行，导出拿全部 {total:,} 行。"
+            if total > shown else f"共 {total:,} 行，导出即全部。")
+    return (f"<div class='dl'><button id='btn-export' type='button'>导出 Excel</button>"
+            f"<span>{html.escape(hint)}</span></div>"
+            f"<script id='leads-data' type='application/json'>{payload}</script>")
 
 
 def _mx_bg(value: float, amount: float) -> str:
@@ -1923,16 +1633,44 @@ _SCRIPT = """
   window.addEventListener('scroll',mark,{passive:true});
   window.addEventListener('resize',mark);
   mark();
-  var compact=document.getElementById('btn-compact');
-  if(compact){
-    compact.addEventListener('click',function(){
-      var on=document.body.classList.toggle('compact');
-      compact.setAttribute('aria-pressed',on?'true':'false');
-      compact.textContent=on?'显示解说':'只看结论';
-    });
-  }
   var print=document.getElementById('btn-print');
   if(print){print.addEventListener('click',function(){window.print();});}
+
+  // ── 块级折叠：2.1–2.5 每块自己一个按钮，长表（矩阵、树）收起来就一屏
+  function blkSet(box, folded){
+    box.classList.toggle('closed',folded);
+    var btn=box.querySelector('.blk-toggle');
+    if(!btn){return;}
+    btn.setAttribute('aria-expanded',folded?'false':'true');
+    btn.setAttribute('title',folded?'展开这一块':'收起这一块');
+    var lbl=btn.querySelector('.lbl');
+    if(lbl){lbl.textContent=folded?'展开':'收起';}
+  }
+  [].forEach.call(document.querySelectorAll('.blk'),function(box){
+    var btn=box.querySelector('.blk-toggle');
+    if(btn){btn.addEventListener('click',function(){blkSet(box,!box.classList.contains('closed'));});}
+  });
+
+  // ── 导出 Excel：全量数据在同名 JSON 节点里，本地拼 CSV，不请求任何服务
+  var exportBtn=document.getElementById('btn-export');
+  var dataNode=document.getElementById('leads-data');
+  if(exportBtn&&dataNode){
+    exportBtn.addEventListener('click',function(){
+      var data=JSON.parse(dataNode.textContent);
+      function cell(v){
+        var s=(v===null||v===undefined)?'':String(v);
+        return /[",\n\r]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
+      }
+      var lines=[data.columns.map(cell).join(',')];
+      data.rows.forEach(function(r){lines.push(r.map(cell).join(','));});
+      var blob=new Blob(['\ufeff'+lines.join('\r\n')],{type:'text/csv;charset=utf-8'});
+      var a=document.createElement('a');
+      a.href=URL.createObjectURL(blob);
+      a.download=data.name||'异常线索.csv';
+      document.body.appendChild(a);a.click();
+      setTimeout(function(){URL.revokeObjectURL(a.href);a.remove();},200);
+    });
+  }
 
   // ── 分节折叠：点标题行或按钮都能收放；目录跳转时自动展开，免得跳到一条空标题
   function foldSet(section, folded){
@@ -1961,6 +1699,8 @@ _SCRIPT = """
       if(!target){return;}
       var section=target.closest('section');
       if(section){foldSet(section,false);}
+      var blk=target.closest('.blk');
+      if(blk){blkSet(blk,false);}
     });
   });
 
@@ -2088,7 +1828,7 @@ def to_html(model: Dict[str, Any]) -> str:
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(model["title"])} · {html.escape(model["file"])}</title>
 <style>{_CSS}</style></head>
-<body><div class="sheet">
+<body class="compact"><div class="sheet">
 <header class="cover"><div class="cover-inner">
   <div class="eyebrow"><i class="dot"></i>{html.escape(model["feature"])} · 审计程序</div>
   <h1>{html.escape(model["title"])}</h1>
@@ -2106,17 +1846,14 @@ def to_html(model: Dict[str, Any]) -> str:
 <nav class="navwrap" aria-label="报告目录">
   <div class="toc">{toc}</div>
   <span class="tools">
-    <button id="btn-compact" type="button" aria-pressed="false">只看结论</button>
     <button id="btn-print" type="button">打印 / 存 PDF</button>
   </span>
 </nav>
 <main>{body}</main>
 <footer>
-  <div><b>这份报告回答什么</b>本报告由程序生成。每条线索都写清了统计证据，
-  结论要人来下；没有「综合得分」，也不给建议——风险摆出来，怎么查是项目组的判断。</div>
-  <div><b>问题行在哪</b>Excel 是同一份账加了「业务活动 / 业务群 / 是否异常 / 异常原因 /
-  最高优先级 / 白名单放行」六列，筛「是否异常 = 是」就是全部问题行；按「业务群」筛，
-  就是这份报告 3.2 里的那四个群。</div>
+  <div><b>这份报告只给结论</b>判据、阈值、为什么这么取，在技术报告里；
+  这里只列"是什么、在哪几行"。结论要人来下，没有「综合得分」，也不给建议。</div>
+  <div><b>行数多的时候</b>异常线索表只显示前 200 行，导出后看全量。</div>
 </footer>
 </div>
 <script>{_SCRIPT}</script>

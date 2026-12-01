@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 import numpy as np  # noqa: E402
+import json
 import pandas as pd  # noqa: E402
 
 import journal_io  # noqa: E402
@@ -123,9 +124,15 @@ vouchers = pd.DataFrame([
      "摘要": "付押金", "制单人": "丙", "行数": 2, "借方合计": 500.0, "贷方合计": 500.0,
      "金额": 500.0, "科目": ["其他应收款", "银行存款"]},
 ])
+# 行表要与凭证表对得上：金额取的是**借方发生额**（借贷相等，取一侧），
+# 所以每张凭证都得有行，否则画像金额会比凭证表小
 rows = pd.DataFrame([
     {"vid": "A-1", "subject": "原材料", "debit": 900.0, "credit": 0.0},
     {"vid": "A-1", "subject": "应付账款", "debit": 0.0, "credit": 900.0},
+    {"vid": "A-2", "subject": "原材料", "debit": 90.0, "credit": 0.0},
+    {"vid": "A-2", "subject": "应付账款", "debit": 0.0, "credit": 90.0},
+    {"vid": "A-3", "subject": "原材料", "debit": 10.0, "credit": 0.0},
+    {"vid": "A-3", "subject": "银行存款", "debit": 0.0, "credit": 10.0},
     {"vid": "B-1", "subject": "其他应收款", "debit": 500.0, "credit": 0.0},
     {"vid": "B-1", "subject": "银行存款", "debit": 0.0, "credit": 500.0},
 ])
@@ -140,17 +147,17 @@ check(buy["判读"].startswith("金额高度集中"), f"判读文字不对：{bu
 check("picks" not in doc, "抽凭建议按决定砍掉了，不该再出现在模型里")
 check("前3张占比" not in buy, "前3张占比与 HHI 说的是同一件事，已删")
 
-# 报告：三节齐、自包含
+# 报告：三节齐（完整性 / 序时账画像 / 异常线索）、只给结论版、自包含
 model = report_mod.build({"feature_name": "会计分录测试", "input": {"filename": "小账.xlsx"}},
                          integrity.check(gap), doc, {"leads": [], "stats": {}})
 html_text = report_mod.to_html(model)
-for name, label in (("integrity", "完整性"), ("profile", "画像"),
-                    ("leads", "线索总述"),
-                    ("layer_amount", "金额特征孤立"),
-                    ("layer_activity", "科目与业务活动不匹配"),
-                    ("layer_pair", "罕见的科目组合"),
-                    ("layer_abnormal", "核算异常")):
+for name, label in (("integrity", "完整性"), ("profile", "序时账画像"), ("leads", "异常线索")):
     check(re.search(rf"id=['\"]{name}['\"]", html_text), f"报告缺{label}一节")
+for gone in ("layer_amount", "layer_activity", "layer_pair", "layer_abnormal"):
+    check(not re.search(rf"id=['\"]{gone}['\"]", html_text),
+          f"异常线索已经合成一张表，不该再有 {gone} 这一节")
+check('class="compact"' in html_text, "报告只给结论版：body 该常驻 compact")
+check("btn-compact" not in html_text, "不再有「只看结论 / 显示解说」的切换")
 # 完整性只留四行汇总：逐月逐序列铺开就是"一片通过"，异常那行反而看不见
 check(len(integrity.check(gap)["summary"]) == 4,
       f"完整性汇总应只有 4 行：{len(integrity.check(gap)['summary'])}")
@@ -214,22 +221,23 @@ check("金额首位分布（背景）" in rich_html, "本福特该并进第一�
 check("layer_benford" not in rich_html, "本福特不该再自成一节异常线索")
 check("次位" not in rich_html.split("金额首位分布")[1][:260],
       "次位已经不做，图里不该再有次位")
-check("命中的线索" not in rich_html, "凭证明细不该进报告（它归 Excel）")
+check("命中的线索" not in rich_html, "凭证明细不该出现在画像里")
 # 2.4 科目对矩阵：4 个非空格 + 底行可核对列和为 100
-check("2.4 科目之间的钱怎么流动" in rich_html, "画像里缺 2.4 矩阵")
+check("2.4 科目流向矩阵" in rich_html, "画像里缺 2.4 科目流向矩阵")
 check(rich_html.count("data-c=") == 4, f"矩阵格子数不对：{rich_html.count('data-c=')}")
 check("构成之和" in rich_html, "矩阵底行缺「构成之和」")
 # 2.5 连接图谱
-check("2.5 科目之间的连接" in rich_html, "画像里缺 2.5 连接图谱")
+check("2.5 科目连接树" in rich_html, "画像里缺 2.5 科目连接树")
 check("tr-tab" in rich_html and rich_html.count("tr-pane") >= 2, "树上没有切换标签")
 check("钱从哪来" in rich_html, "树的标题没渲染")
 check("61%" in rich_html, "节点上的占比没渲染")
 check(">100<" in rich_html, "底行该写 100（该列各格占比相加）")
-check(all(f"3.{n}" in rich_html for n in (1, 2, 3, 4)), "四块线索没有各自的编号")
+check("2.2 业务活动总览" in rich_html, "画像缺 2.2 业务活动总览")
+check("2.3 业务活动集中度" in rich_html, "画像缺 2.3 业务活动集中度")
+check("blk-toggle" in rich_html, "2.1–2.5 每块都该能单独收起")
 check("secno" in rich_html, "分节编号没有渲染")
-check(rich_html.count("class='lcard") == 5, f"五个检验块各一张导览卡：{rich_html.count(chr(39) + 'lcard')}")
 check("金额构成" in rich_html and "comp-bar" in rich_html, "画像缺金额构成图")
-check("prio-bar" in rich_html, "线索总述缺优先级分布")
+
 
 # ⑤ Excel 标记表：四列按凭证号铺到行上（报告里不出现明细，这里才是动手那张）
 keys = pd.Series(["记-1", "记-2", "记-3"])
@@ -250,6 +258,34 @@ check(list(mk["异常原因"]) == ["金额特征孤立（付尾牙奖金）；�
       f"异常原因该写清是哪一条：{list(mk['异常原因'])}")
 check(list(mk["最高优先级"]) == ["高", "低", ""], f"优先级该取最高：{list(mk['最高优先级'])}")
 check(list(mk["白名单放行"]) == ["", "", "汇兑损益"], "白名单没标到行上")
+
+# ⑤′ 异常线索表：只显示前 200 行，全量随文件内嵌（导出按钮拿它拼 CSV）
+big = pd.DataFrame({
+    "制单日期": ["2025-01-01"] * 300,
+    "凭证号": [f"记-{i}" for i in range(300)],
+    "摘要": ["买料"] * 300,
+    "会计科目": ["原材料"] * 300,
+    "科目名称": ["钢材"] * 300,
+    "借方金额": [100.0] * 300,
+    "贷方金额": [0.0] * 300,
+    "业务活动": ["采购"] * 300,
+    "异常原因": ["跨期冲销"] * 300,
+})
+tbl_model = report_mod.build(
+    {"feature_name": "会计分录测试", "input": {"filename": "大账.xlsx"}},
+    integrity.check(gap), doc, {"leads": [one_lead], "stats": {}}, big)
+tbl_html = report_mod.to_html(tbl_model)
+body = tbl_html.split("<script id='leads-data'")[0]
+check("记-199" in body, "第 200 行该显示")
+check("记-200" not in body, "第 201 行不该显示（只放前 200 行）")
+check("btn-export" in tbl_html and "导出 Excel" in tbl_html, "缺导出按钮")
+payload = re.search(r"id='leads-data' type='application/json'>(.*?)</script>",
+                    tbl_html, re.S).group(1)
+data = json.loads(payload.replace("<\\/", "</"))
+check(len(data["rows"]) == 300, f"导出该带全量 300 行：{len(data['rows'])}")
+check(data["columns"][:2] == ["制单日期", "凭证号"], f"导出列不对：{data['columns']}")
+check(data["name"] == "大账_异常线索.csv", f"导出文件名不对：{data['name']}")
+check(data["rows"][0][5] == 100.0, "导出该保留数字，不套千分位")
 
 # ⑥ 科目对：两端都要有最低样本量，否则「100% 主要来源」恒真
 def _edges(pairs):

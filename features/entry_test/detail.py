@@ -107,3 +107,65 @@ def build(journal, leads_doc: Dict[str, Any],
 
     frame = journal.write_back(extra)
     return {"序时账": frame}
+
+
+# 报告里那张「异常线索」表的列。名字是通用的（不跟原账的列名走），因为这张表要
+# 直接给人读：原账叫「凭证字号」还是「凭证编号」，在这里统一成「凭证号」。
+TABLE_COLUMNS = ["制单日期", "凭证号", "摘要", "会计科目", "科目名称",
+                 "借方金额", "贷方金额", "业务活动", "异常原因"]
+
+
+def leads_table(journal, leads_doc: Dict[str, Any],
+                biz: Optional[Dict[str, Any]] = None) -> pd.DataFrame:
+    """被标了「是」的分录行，报告直接渲染成一张表（前 200 行）+ 导出用全量。
+
+    与 `build` 的区别：`build` 是**原账**加了标记列，行数不变、列序不变，用来动手；
+    这里是**只取问题行**，列是挑出来的九列，用来读。报告以前把线索拆成五块、每块
+    只说"几条"，读者得自己在 Excel 里拼；一张表把"哪张凭证、哪个科目、什么原因"
+    放在同一行，不用来回对。
+    """
+    mapping = journal.schema.legacy()
+    src = journal.typed
+    v_col = mapping.get("voucher_no") or ""
+    if not v_col or v_col not in src.columns:
+        raise ValueError(f"序时账里找不到凭证号列：{v_col}")
+
+    flags = marks(leads_doc, src[v_col])
+    keep = (flags["是否异常"] == "是").to_numpy()
+    if not keep.any():
+        return pd.DataFrame(columns=TABLE_COLUMNS)
+
+    def column(key: str) -> pd.Series:
+        name = mapping.get(key)
+        if name and name in src.columns:
+            return src[name].reset_index(drop=True)
+        return pd.Series([""] * len(src))
+
+    total = len(src)
+    vids = src[v_col].astype(str).str.strip().reset_index(drop=True)
+
+    # 日期能解析就写成 2025-01-31，解析不了原样留着（有的账这里是文本期间）
+    dates = pd.to_datetime(column("date"), errors="coerce")
+    day_text = dates.dt.strftime("%Y-%m-%d")
+    day_text = day_text.where(dates.notna(), column("date").astype(str).str.strip())
+
+    def text(key: str) -> pd.Series:
+        return column(key).astype(str).str.strip().where(lambda s: s != "nan", "")
+
+    book = {str(key).strip(): value for key, value in (biz or {}).items()}
+
+    out = pd.DataFrame({
+        "制单日期": day_text,
+        "凭证号": vids,
+        "摘要": text("summary"),
+        "会计科目": text("subject"),
+        "科目名称": text("subject_name"),
+        "借方金额": pd.to_numeric(column("debit"), errors="coerce").fillna(0.0).round(2),
+        "贷方金额": pd.to_numeric(column("credit"), errors="coerce").fillna(0.0).round(2),
+        "业务活动": [str((book.get(vid) or ("", ""))[0]) for vid in vids],
+        "异常原因": flags["异常原因"].to_numpy(),
+    })
+    if len(out) != total:          # 理论上等长；不等长宁可报错，也不要错位交付
+        raise ValueError(f"标记行数 {len(out)} 与原账 {total} 行不一致")
+
+    return out[keep].reset_index(drop=True)

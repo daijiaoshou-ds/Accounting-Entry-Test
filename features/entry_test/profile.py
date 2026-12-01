@@ -26,19 +26,30 @@ import pandas as pd
 # HHI 的判读档（业内常用的 0.15/0.25 分界，仅作参考，不下结论）
 HHI_BANDS = ((0.25, "高度集中"), (0.15, "中等集中"), (0.0, "分散"))
 
+# 画像里不展示的活动：这三类不是"经济活动"，是记账动作（结转）、账内调拨（内部往来）
+# 与汇率折算。摆在"这份账在做什么生意"里只占位，还会把金额占比的分母撑大。
+# 屏蔽之后占比按剩下的活动重算，各活动的金额加起来仍是 100%。
+HIDDEN = ("期末结转", "资金内部往来", "汇兑损益")
+
 _DOMAIN_CACHE: Optional[Dict[str, str]] = None
 
 
 def _domains() -> Dict[str, str]:
-    """业务桶 → 数据域（经营/投资/筹资/非现金/待定）。读不到就不显示这一列。"""
+    """业务桶 → 数据域（经营/投资/筹资）。读不到就不显示这一列。
+
+    父级节点也要读：账上的活动是「费用」（子桶已折叠到父级），而「费用」在桶表里
+    只登记在 parent_nodes 下，只读 buckets 会让它整列空着。
+    """
     global _DOMAIN_CACHE
     if _DOMAIN_CACHE is not None:
         return _DOMAIN_CACHE
     try:
         from core.classify.bucket_registry_v10 import load_taxonomy
         cfg = load_taxonomy()
+        book = dict(cfg.get("parent_nodes") or {})
+        book.update(cfg.get("buckets") or {})
         _DOMAIN_CACHE = {name: str(info.get("domain") or "")
-                         for name, info in (cfg.get("buckets") or {}).items()}
+                         for name, info in book.items()}
     except Exception:
         _DOMAIN_CACHE = {}
     return _DOMAIN_CACHE
@@ -92,22 +103,29 @@ def build(frame: pd.DataFrame, vouchers: pd.DataFrame,
 
     work = vouchers.copy()
     work["活动"] = [bucket_of.get(str(vid)) or "未分类" for vid in work["vid"]]
+    work = work[~work["活动"].isin(HIDDEN)]
 
     # 行表挂上活动：对手方（一级科目）的分布要从行上看，凭证级只有一个列表
     acts_of_row = work.set_index("vid")["活动"]
     rows = frame.copy()
-    rows["活动"] = [acts_of_row.get(str(vid), "未分类") for vid in rows["vid"]]
+    rows["活动"] = [acts_of_row.get(str(vid), "") for vid in rows["vid"]]
+    rows = rows[rows["活动"] != ""]
 
-    total_amount = float(work["金额"].sum())
+    # 金额取**借方发生额**：一张凭证借贷必然相等，取一侧就够了。原先逐凭证取
+    # max(|借|,|贷|) 再相加，红字会让它比实际发生额大——一张 -100/-100 的冲销凭证，
+    # max 仍是 100，而净额是 -100。两边口径不同，报告上的数就和账上的单元格求和对不上。
+    debit_by_act = rows.groupby("活动")["debit"].sum().to_dict()
+
+    total_amount = float(sum(debit_by_act.values()))
     total_vouchers = int(len(work))
     domains = _domains()
 
     activities: List[Dict[str, Any]] = []
     for activity, group in work.groupby("活动", sort=False):
         count = int(len(group))
-        amount = float(group["金额"].sum())
+        amount = float(debit_by_act.get(str(activity), 0.0))
         # 金额集中度：份额按凭证算——"是不是少数几张凭证撑起这个活动"
-        amount_hhi = hhi(group["金额"].tolist())
+        amount_hhi = hhi(group["借方合计"].abs().tolist())
 
         # 对手方：按凭证去重计数（一张 60 行的凭证不该把某科目数 60 次）
         counterpart = Counter()
