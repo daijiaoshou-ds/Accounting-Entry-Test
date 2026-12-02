@@ -373,14 +373,15 @@ mf = frame_of([
 ])
 lv = materiality.level(mf)
 check(abs(lv["revenue"] - 12_000_000) < 1, f"营业收入应为主营+其他贷方：{lv['revenue']}")
-check(abs(lv["amount"] - 60_000) < 1, f"重要性应为营业收入 0.5%：{lv['amount']}")
-check(abs(lv["high"] - 180_000) < 1, f"高优先级线应为重要性的 3 倍：{lv['high']}")
+check(abs(lv["amount"] - 30_000) < 1,
+      f"重要性应为营业收入 0.5% × 50%：{lv['amount']}")
+check(abs(lv["high"] - 90_000) < 1, f"高优先级线应为重要性的 3 倍：{lv['high']}")
 
 nr = frame_of([{"vid": f"X-{i}", "subject": "原材料", "debit": 1000.0 * (i + 1),
                 "credit": 0.0} for i in range(100)])
 lv2 = materiality.level(nr)
-check(lv2["amount"] > 0 and lv2["basis"].startswith("全账"),
-      f"没有收入科目时该退回分位数，而不是阈值 0：{lv2}")
+check(lv2["amount"] == 50_000 and lv2["basis"] == "硬阈值",
+      f"没有收入科目时该退回 5 万硬阈值：{lv2}")
 
 # ⑧ 大额库存现金收付：门槛 = 该类均值 × 50%，提现与收现分开
 cash_rows = [

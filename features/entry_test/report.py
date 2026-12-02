@@ -339,10 +339,13 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
     if total:
         head = f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
         if mat.get("amount"):
-            head += (f"金额门槛 {mat['amount'] / 1e4:,.1f} 万"
-                     + (f"（重要性水平 = 营业收入 {mat['revenue'] / 1e4:,.1f} 万"
-                        f" × {mat['rate']:.1%}）" if mat.get("revenue")
-                        else "（全账借方金额分位数）"))
+            if mat.get("revenue"):
+                tail = (f" × {mat['execution']:.0%}" if mat.get("execution") else "")
+                basis = (f"（重要性水平 = 营业收入 {mat['revenue'] / 1e4:,.1f} 万"
+                         f" × {mat['rate']:.1%}{tail}）")
+            else:
+                basis = "（硬阈值）"
+            head += f"金额门槛 {mat['amount'] / 1e4:,.1f} 万{basis}"
     else:
         head = "各项检验都没有发现值得单列的东西。"
 
