@@ -29,11 +29,12 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from collections import defaultdict
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
 from . import leads as lead_mod
+from . import materiality
 
 LAYER = "行为层"
 
@@ -94,8 +95,13 @@ def _prior_hint(summary: str) -> str:
     return f"摘要指向 {when} 记-{seq} 号（不在本年）"
 
 
-def detect(frame: pd.DataFrame) -> Dict[str, Any]:
-    """跑一遍孤儿冲销。返回 {leads, stats}。"""
+def detect(frame: pd.DataFrame,
+           level: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """跑一遍跨期冲销。返回 {leads, stats}。
+
+    低于重要性水平的不进线索清单，但仍算进 stats["orphan"]——报告要说清"一共有
+    几条、几条够大"，不能说"没有孤儿"。
+    """
     if frame.empty:
         return {"leads": [], "stats": {"reversals": 0, "closed": 0, "orphan": 0}}
 
@@ -146,11 +152,14 @@ def detect(frame: pd.DataFrame) -> Dict[str, Any]:
         })
 
     # 优先级按金额分档：冲销金额本身已经是"影响多大"的直接度量
-    amounts = sorted(item["amount"] for item in orphans)
+    level = level or materiality.level(frame)
+    threshold = float(level.get("amount") or 0.0)
+    kept = [item for item in orphans if item["amount"] >= threshold]
+    amounts = sorted(item["amount"] for item in kept)
     cut = amounts[int(len(amounts) * HIGH_QUANTILE)] if amounts else 0.0
 
     out: List[Dict[str, Any]] = []
-    for item in sorted(orphans, key=lambda x: -x["amount"]):
+    for item in sorted(kept, key=lambda x: -x["amount"]):
         out.append(lead_mod.lead(
             layer=LAYER, kind=lead_mod.KIND_ORPHAN,
             subject=item["vid"],
@@ -173,7 +182,10 @@ def detect(frame: pd.DataFrame) -> Dict[str, Any]:
             "reversals": len(reversals),
             "closed": len(closed),
             "orphan": len(orphans),
+            "kept": len(kept),
+            "below": len(orphans) - len(kept),
             "orphan_amount": round(sum(item["amount"] for item in orphans), 2),
+            "materiality": level,
             "negative_without_keyword": len(blind),
         },
     }

@@ -29,7 +29,7 @@ import pandas as pd  # noqa: E402
 
 import journal_io  # noqa: E402
 from features.entry_test import benford, cash, chains, detail, engine, fingerprint  # noqa: E402
-from features.entry_test import activity, integrity, matrix, whitewash  # noqa: E402
+from features.entry_test import activity, integrity, matrix, materiality, whitewash  # noqa: E402
 from features.entry_test import profile  # noqa: E402
 from features.entry_test import leads as leads_mod  # noqa: E402
 from features.entry_test import report as report_mod  # noqa: E402  （测试里 report 是个局部变量）
@@ -363,6 +363,24 @@ check("资本公积" not in top, f"0.1% 的资本公积不该当特色科目：{
 check(act_doc["stats"]["flagged"].get("供应链") == ["实收资本"],
       f"进 Excel 的科目该只有实收资本：{act_doc['stats']['flagged']}")
 check(act_doc["stats"]["feature_min"] == activity.FEATURE_MIN, "阈值该进 stats 供报告引用")
+
+# ⑦′ 重要性水平：营业收入 × 0.5%；取不到收入退回全账分位，不能把阈值当 0
+mf = frame_of([
+    {"vid": "R-1", "subject": "主营业务收入", "debit": 0.0, "credit": 10_000_000.0},
+    {"vid": "R-1", "subject": "银行存款", "debit": 10_000_000.0, "credit": 0.0},
+    {"vid": "R-2", "subject": "其他业务收入", "debit": 0.0, "credit": 2_000_000.0},
+    {"vid": "R-2", "subject": "银行存款", "debit": 2_000_000.0, "credit": 0.0},
+])
+lv = materiality.level(mf)
+check(abs(lv["revenue"] - 12_000_000) < 1, f"营业收入应为主营+其他贷方：{lv['revenue']}")
+check(abs(lv["amount"] - 60_000) < 1, f"重要性应为营业收入 0.5%：{lv['amount']}")
+check(abs(lv["high"] - 180_000) < 1, f"高优先级线应为重要性的 3 倍：{lv['high']}")
+
+nr = frame_of([{"vid": f"X-{i}", "subject": "原材料", "debit": 1000.0 * (i + 1),
+                "credit": 0.0} for i in range(100)])
+lv2 = materiality.level(nr)
+check(lv2["amount"] > 0 and lv2["basis"].startswith("全账"),
+      f"没有收入科目时该退回分位数，而不是阈值 0：{lv2}")
 
 # ⑧ 大额库存现金收付：门槛 = 该类均值 × 50%，提现与收现分开
 cash_rows = [

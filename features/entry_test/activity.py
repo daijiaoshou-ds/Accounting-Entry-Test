@@ -50,6 +50,7 @@ import numpy as np
 import pandas as pd
 
 from . import leads as lead_mod
+from . import materiality
 
 LAYER = "个体层"
 
@@ -71,10 +72,9 @@ RARE_SHARE = 0.01
 FEATURE_MIN = 0.05
 # 画像表每个群最多列几个科目
 FEATURE_TOP = 5
-# 稀疏还要够大才算一条线索
-MIN_AMOUNT = 1_000_000.0
-# 到这个数以上算高优先级
-HIGH_AMOUNT = 10_000_000.0
+# 金额门槛不再写死：三条检测共用「重要性水平」（materiality.py）。
+# 以前这里是 100 万，而 100 万恰好约等于两份账的 P98——看着能用，其实是巧合，
+# 换一份规模不同的账就失准。
 
 
 def config() -> Dict[str, Dict[str, Any]]:
@@ -159,12 +159,21 @@ def homes_of(rows: pd.DataFrame,
 
 
 def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
-           groups: Optional[Dict[str, Dict[str, Any]]] = None) -> Dict[str, Any]:
-    """群 × 科目 → 稀疏大额 / 跨对抗群。`bucket_of` 是 {凭证号: 业务活动}。"""
+           groups: Optional[Dict[str, Dict[str, Any]]] = None,
+           level: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """群 × 科目 → 稀疏大额 / 跨对抗群。`bucket_of` 是 {凭证号: 业务活动}。
+
+    `level` 是重要性水平（materiality.level），两条检测共用：横向以前完全不看金额，
+    2,360 元的科目错位也占一条；纵向以前写死 100 万。
+    """
     groups = groups or config()
     if frame is None or frame.empty or not bucket_of or not groups:
         return {"leads": [], "stats": {"groups": 0, "cells": 0,
                                        "skipped": "没有分组配置"}}
+
+    level = level or materiality.level(frame)
+    threshold = float(level.get("amount") or 0.0)
+    high = float(level.get("high") or 0.0)
 
     work = pd.DataFrame({
         "vid": frame["vid"].astype(str),
@@ -237,17 +246,34 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
             continue
         info = groups[group]
         owner = home.get(subject)
+        big = float(item.金额) >= threshold
         crossed = (owner is not None and owner != group
                    and owner in info["rivals"]
-                   and subject not in info.get("exempt", ()))
+                   and subject not in info.get("exempt", ())
+                   and big)
         # 本群有某个桶把它当主力（≥50%），它就是这个群的科目：
         # 利润分配桶只有 2 张、够不上群平均，但利润分配就是它的科目，不该报
         mine = cell_n[(cell_n["act"].isin(info["buckets"]))
                       & (cell_n["subject"] == subject)]
         owned = bool(((mine["n"] >= 1) & (mine["n"] / mine["N"] >= 0.50)).any())
+
+        # 稀疏还得站得住，两个前提缺一不可：
+        #  · 它在本群真的落进过计入平均的桶（hits > 0）。如果全落在不到 10 张的
+        #    小桶里、那些桶被排除在平均之外，"群内平均占比"就会算成 0.00%——
+        #    那不是稀疏，是没算到（累计折旧 2 张全在 6 张的折旧摊销桶里就是这样）。
+        #  · 别的群至少也用过它一次（outside > 0）。全账只有这两张、都在本群，
+        #    说明这是它唯一的落点，谈不上"本群不该用它"（存货跌价准备就是这样）。
+        members = [b for b in info["buckets"]
+                   if b in bucket_n.index and bucket_n[b] >= MEMBER_MIN]
+        counted = cell_n[(cell_n["act"].isin(members))
+                         & (cell_n["subject"] == subject)]
+        hits = int(len(counted[counted["n"] > 0]))
+        outside = int(every[(every["subject"] == subject)
+                            & (~every["act"].isin(info["buckets"]))]["vid"].nunique())
         sparse = (not owned and owner != group
+                  and hits > 0 and outside > 0
                   and float(item.占比) <= RARE_SHARE
-                  and float(item.金额) >= MIN_AMOUNT)
+                  and big)
         if not crossed and not sparse:
             continue
 
@@ -267,8 +293,7 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
             subject=f"{group} · {subject}",
             evidence="；".join(why) + "。",
             vouchers=vids, count=len(vids), amount=float(item.金额),
-            priority=("高" if float(item.金额) >= HIGH_AMOUNT
-                      else "中" if float(item.金额) >= MIN_AMOUNT else "低")))
+            priority=("高" if float(item.金额) >= high else "中")))
 
     share_map = {(str(r.群), str(r.科目)): float(r.占比)
                  for r in share.itertuples(index=False)}
@@ -293,6 +318,6 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
                   for group in groups},
         "prior": PRIOR,
         "rare_share": RARE_SHARE,
-        "min_amount": MIN_AMOUNT,
+        "materiality": level,
     }
     return {"leads": out, "stats": stats}

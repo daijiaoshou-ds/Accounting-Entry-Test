@@ -127,7 +127,9 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
                               (leads_doc.get("stats") or {}).get("连接图谱") or {}),
             _leads_table_section(table, items, errors,
                                   leads_doc.get("whitewash") or {},
-                                  (state.get("input") or {}).get("filename") or ""),
+                                  (state.get("input") or {}).get("filename") or "",
+                                  ((leads_doc.get("stats") or {}).get("活动科目") or {}
+                                   ).get("materiality") or {}),
         ],
     }
 
@@ -303,7 +305,8 @@ def _profile_section(profile: Dict[str, Any],
 def _leads_table_section(table, items: List[Dict[str, Any]],
                          errors: Dict[str, str],
                          white: Dict[str, Any],
-                         name: str = "") -> Dict[str, Any]:
+                         name: str = "",
+                         mat: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """03 异常线索：**一张表**，不再分五块。
 
     以前按层拆成 3.1–3.5，一块只说「几条」、明细推给 Excel；读者要回答"到底哪几行
@@ -331,8 +334,17 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
         raw = [[(value if not isinstance(value, float) else round(float(value), 2))
                 for value in row] for row in table.itertuples(index=False)]
 
-    head = (f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
-            if total else "各项检验都没有发现值得单列的东西。")
+    # 金额门槛要说出来：读者得知道"低于多少没进来"，否则没法判断这份清单全不全
+    mat = mat or {}
+    if total:
+        head = f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
+        if mat.get("amount"):
+            head += (f"金额门槛 {mat['amount'] / 1e4:,.1f} 万"
+                     + (f"（重要性水平 = 营业收入 {mat['revenue'] / 1e4:,.1f} 万"
+                        f" × {mat['rate']:.1%}）" if mat.get("revenue")
+                        else "（全账借方金额分位数）"))
+    else:
+        head = "各项检验都没有发现值得单列的东西。"
 
     stats = [
         {"label": "线索", "value": f"{len(items)}"},
@@ -340,6 +352,9 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
         {"label": "分录行", "value": f"{total:,}"},
         {"label": "高优先级", "value": f"{sum(1 for i in items if i['优先级'] == '高')}"},
     ]
+    if mat.get("amount"):
+        stats.append({"label": "重要性水平",
+                      "value": f"{mat['amount'] / 1e4:,.1f} 万"})
 
     blocks: List[Dict[str, Any]] = []
     if total:
