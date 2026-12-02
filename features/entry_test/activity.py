@@ -89,7 +89,11 @@ def config() -> Dict[str, Dict[str, Any]]:
         if str(name).startswith("_"):
             continue
         out[str(name)] = {"buckets": list(info.get("buckets") or []),
-                          "rivals": set(info.get("rivals") or [])}
+                          "rivals": set(info.get("rivals") or []),
+                          # 这个群允许出现的跨群科目：同一个科目名担了两件事时
+                          # （主营业务成本：采购侧运输报关费 + 销售侧结转成本），
+                          # 归属被判到别处，但出现在本群不算错位
+                          "exempt": set(info.get("exempt") or [])}
     return out
 
 
@@ -234,7 +238,8 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
         info = groups[group]
         owner = home.get(subject)
         crossed = (owner is not None and owner != group
-                   and owner in info["rivals"])
+                   and owner in info["rivals"]
+                   and subject not in info.get("exempt", ()))
         # 本群有某个桶把它当主力（≥50%），它就是这个群的科目：
         # 利润分配桶只有 2 张、够不上群平均，但利润分配就是它的科目，不该报
         mine = cell_n[(cell_n["act"].isin(info["buckets"]))
