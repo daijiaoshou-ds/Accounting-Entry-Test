@@ -294,42 +294,34 @@ check(data["columns"][:2] == ["制单日期", "凭证号"], f"导出列不对：
 check(data["name"] == "大账_异常线索.csv", f"导出文件名不对：{data['name']}")
 check(data["rows"][0][4] == 100.0, "导出该保留数字，不套千分位")
 
-# ⑥ 科目对：两端都要有最低样本量，否则「100% 主要来源」恒真
-def _edges(pairs):
-    return pd.DataFrame([{"借": borrow, "贷": lend, "金额": amount, "凭证号": vid}
-                         for borrow, lend, amount, vid in pairs])
+# ⑥ 罕见的科目组合：同现矩阵（无向、按凭证数、不记金额、红字不翻方向）
+def _rows(pairs):
+    return pd.DataFrame([{"vid": vid, "subject": subj} for vid, subj in pairs])
 
 
-# 假阳性：贷方端（在建工程）全年只作过 2 次贷方，两次都来自应付职工薪酬 → 100%
-fake = pd.concat([
-    _edges([("应付职工薪酬", "在建工程", 400_000.0, f"冲销-{i}") for i in range(2)]),
-    _edges([("应付职工薪酬", "管理费用", 200_000.0, f"常规-{i}") for i in range(118)]),
-], ignore_index=True)
-pair_doc = matrix.detect(fake)
-check(pair_doc["leads"] == [],
-      f"贷方全年只有 2 笔时不该报：{[x['主体'] for x in pair_doc['leads']]}")
+# 四张凭证：V-1/V-2 是原材料+应付账款，V-3 是原材料+应交税费，V-4 是原材料+预计负债
+mat = matrix.build_matrix(_rows([
+    ("V-1", "原材料"), ("V-1", "应付账款"), ("V-1", "应付账款"),   # 同一凭证重复出现只算一次
+    ("V-2", "原材料"), ("V-2", "应付账款"),
+    ("V-3", "原材料"), ("V-3", "应交税费"),
+    ("V-4", "原材料"), ("V-4", "预计负债"),
+    ("V-5", "应付账款"), ("V-5", "应交税费"),
+]), {"voucher_no": "vid", "subject": "subject"})
+check(mat.loc["原材料", "应付账款"] == 2, f"同现凭证数不对：{mat.loc['原材料','应付账款']}")
+check(bool((mat.values == mat.values.T).all()), "同现矩阵该对称：a 碰到 b 就是 b 碰到 a")
+check(mat.loc["原材料", "原材料"] == 0, "每张凭证里原材料只出现一次，自环该是 0")
+check(mat.loc["应付账款", "应付账款"] == 1, "V-1 里应付账款出现两次，自环该记 1")
+check(mat.loc["预计负债", "原材料"] == 1 and mat.loc["预计负债", "预计负债"] == 0,
+      "冷门科目那一行只该跟原材料连过，没有自环")
 
-# 真阳性：借方 200 笔里 4 笔（σ_row 2%）、贷方 12 笔里 4 笔（σ_col 33%）
-real = pd.concat([
-    _edges([("其他应付款", "长期应收款", 400_000.0, f"边-{i}") for i in range(4)]),
-    _edges([("其他应付款", "银行存款", 100_000.0, f"常-{i}") for i in range(196)]),
-    _edges([("应收账款", "长期应收款", 300_000.0, f"他-{i}") for i in range(8)]),
-], ignore_index=True)
-pair_doc = matrix.detect(real)
-check(len(pair_doc["leads"]) == 1, f"该只报 1 条：{[x['主体'] for x in pair_doc['leads']]}")
-check(pair_doc["leads"][0]["主体"] == "其他应付款 → 长期应收款",
-      f"主体不对：{pair_doc['leads'][0]['主体']}")
-
-# 边界：贷方全年 4 笔、2 笔来自同一借方（σ_col 50%）——4 是下限，该报。
-# 这正是全年那份账里「财务费用 → 资本公积」（股东借款利息，四个季度各一次）的形状。
-edge4 = pd.concat([
-    _edges([("财务费用", "资本公积", 300_000.0, f"息-{i}") for i in range(2)]),
-    _edges([("财务费用", "应付利息", 100_000.0, f"常-{i}") for i in range(198)]),
-    _edges([("银行存款", "资本公积", 200_000.0, f"资-{i}") for i in range(2)]),
-], ignore_index=True)
-pair_doc = matrix.detect(edge4)
-check(len(pair_doc["leads"]) == 1 and pair_doc["leads"][0]["主体"] == "财务费用 → 资本公积",
-      f"贷方 4 笔该留住：{[x['主体'] for x in pair_doc['leads']]}")
+share = matrix.column_share(mat)
+check(all(abs(share[col].sum() - 1.0) < 1e-9 for col in share.columns),
+      "列归一化后每列合计应为 1")
+check(abs(share.loc["原材料", "预计负债"] - 1.0) < 1e-9,
+      f"预计负债只跟原材料连过，归一化后应为 1：{share.loc['原材料','预计负债']}")
+check(abs(share.loc["原材料", "应付账款"] - 0.5) < 1e-9,
+      f"应付账款的连接里一半是原材料：{share.loc['原材料','应付账款']}")
+check(matrix.detect(mat)["leads"] == [], "矩阵这一版只出统计，判据还没定")
 
 # ⑦ 群 × 科目：同群的稀疏不报，跨对抗群才报
 act_rows = []

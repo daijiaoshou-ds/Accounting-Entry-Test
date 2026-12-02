@@ -116,8 +116,8 @@ def run_profile(ctx: Ctx) -> StageResult:
 # ④ detect（第 2 步）
 # ============================================================================
 
-def _contra_edges(ctx: Ctx, skip: set):
-    """上游「对方科目分析」的行表 → 边表。拿不到就返回 None（这一层不做）。"""
+def _contra_rows(ctx: Ctx, skip: set):
+    """上游「对方科目分析」的行表 → 科目连接矩阵。拿不到就返回 None（这一层不做）。"""
     path = ctx.path("link", "contra_rows.parquet")
     if not path.exists():
         return None, None, "没有上游对方科目行表（清洗那一棒没接「对方科目分析」）"
@@ -125,13 +125,11 @@ def _contra_edges(ctx: Ctx, skip: set):
     if skip:
         rows = rows[~rows["凭证编号"].astype(str).isin(skip)]
     mapping = ctx.journal.schema.legacy()
-    edges = matrix.build_edges(rows, {
+    table = matrix.build_matrix(rows, {
         "voucher_no": mapping.get("voucher_no") or "凭证编号",
         "subject": mapping.get("subject") or "一级科目",
-        "debit": mapping.get("debit") or "借方金额",
-        "credit": mapping.get("credit") or "贷方金额",
     })
-    return rows, edges, ""
+    return rows, table, ""
 
 
 def run_detect(ctx: Ctx) -> StageResult:
@@ -161,13 +159,12 @@ def run_detect(ctx: Ctx) -> StageResult:
                ("孤儿冲销", lambda: chains.detect(frame))]
 
     errors: Dict[str, str] = {}
-    rows, edges, why = _contra_edges(ctx, skip)
-    if edges is None:
+    rows, table, why = _contra_rows(ctx, skip)
+    if table is None:
         errors["科目对"] = why
         ctx.log(f"  科目对这一层没跑：{why}")
     else:
-        runners.insert(3, ("科目对", lambda: matrix.detect(
-            edges, rows, ctx.journal.schema.legacy())))
+        runners.insert(3, ("科目对", lambda: matrix.detect(table)))
         # 连接图谱不是异常层：它只出画像，leads 为空（逆向那几条将来才进清单）
         runners.append(("连接图谱", lambda: tree.detect(
             rows, ctx.journal.schema.legacy())))
