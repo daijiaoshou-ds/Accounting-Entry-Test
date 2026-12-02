@@ -49,6 +49,9 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
     线索带「限定科目」时只标这些科目的行：这类线索说的是"某个科目跑到别组去了"，
     问题在那个科目，不在整张凭证。不给 `subjects` 就退回"按凭证标全部行"。
 
+    **未达重要性水平的线索不标行**：它们在报告里只出现在折叠区，标到明细上会让
+    "是否异常 = 是"的行数与正文对不上。折叠区给凭证号，够回原账去查。
+
     纯函数：不碰磁盘、不认识 Journal，测试可以直接喂一串凭证号。
     """
     aim: Dict[str, set] = {}
@@ -60,6 +63,8 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
                     str(x).strip() for x in names)
     book: Dict[str, Dict[str, Any]] = {}
     for item in leads_doc.get("leads") or []:
+        if item.get("未达重要性水平"):
+            continue
         kind = str(item["类型"])
         for vid in item["凭证"]:
             key, owner = str(vid).strip(), str(item.get("主体") or "").strip()

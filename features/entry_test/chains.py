@@ -49,9 +49,6 @@ TOL_REL = 0.001
 # 摘要里点名的往年凭证（"冲销2024.12.31 记-1096号凭证"）：只写进证据，不做判定
 PRIOR_REF = re.compile(r"(20\d{2})[年./-]\s*(\d{1,2})[月./-]?\s*(\d{1,2})?.*?记[-—]?\s*(\d+)")
 
-# 优先级：冲销金额进前 10% 算高
-HIGH_QUANTILE = 0.90
-
 
 def _split_lines(group: pd.DataFrame) -> Tuple[Dict[Tuple[str, str], float], Dict[Tuple[str, str], float]]:
     """一张凭证拆成（负数行合计, 正数行合计），键是 (一级科目, 借/贷)。
@@ -99,8 +96,9 @@ def detect(frame: pd.DataFrame,
            level: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """跑一遍跨期冲销。返回 {leads, stats}。
 
-    低于重要性水平的不进线索清单，但仍算进 stats["orphan"]——报告要说清"一共有
-    几条、几条够大"，不能说"没有孤儿"。
+    低于重要性水平的**不删**，只标 `未达重要性水平` 进报告折叠区：金额 12 万与
+    16 万之间的差别，不该决定一条孤儿冲销存不存在。stats 里同时给出 kept / below，
+    报告要说清"一共几条、几条够大"。
     """
     if frame.empty:
         return {"leads": [], "stats": {"reversals": 0, "closed": 0, "orphan": 0}}
@@ -151,15 +149,15 @@ def detect(frame: pd.DataFrame,
             "lines": len(by_vid[vid]), "evidence": evidence,
         })
 
-    # 优先级按金额分档：冲销金额本身已经是"影响多大"的直接度量
+    # 分档：冲销金额是"影响多大"的直接度量，3 倍重要性以上算高
     level = level or materiality.level(frame)
     threshold = float(level.get("amount") or 0.0)
+    high = float(level.get("high") or threshold * materiality.HIGH_MULTIPLE)
     kept = [item for item in orphans if item["amount"] >= threshold]
-    amounts = sorted(item["amount"] for item in kept)
-    cut = amounts[int(len(amounts) * HIGH_QUANTILE)] if amounts else 0.0
 
     out: List[Dict[str, Any]] = []
-    for item in sorted(kept, key=lambda x: -x["amount"]):
+    for item in sorted(orphans, key=lambda x: -x["amount"]):
+        below = item["amount"] < threshold
         out.append(lead_mod.lead(
             layer=LAYER, kind=lead_mod.KIND_ORPHAN,
             subject=item["vid"],
@@ -168,7 +166,9 @@ def detect(frame: pd.DataFrame,
             vouchers=[item["vid"]],
             count=1,
             amount=item["amount"],
-            priority="高" if item["amount"] >= cut and item["amount"] > 0 else "中",
+            priority=("高" if item["amount"] >= high else ("低" if below else "中")),
+            below=below,
+            weight=materiality.weight(item["amount"], threshold),
         ))
 
     # 盲区写进统计：有负数金额但没有冲销关键词的凭证，本层看不到

@@ -19,10 +19,21 @@
 返回的不只是一个数，还把"依据什么、多少收入、几个点"一起带出去：报告要写
 「重要性水平 31.7 万（营业收入 6,348.5 万 × 0.5%）」，读者才能自己判断这个尺度
 合不合他的项目。
+
+**重要性水平不是一道闸门，是一条分界线。** 低于它的线索不删，收进报告的
+「未达重要性水平」折叠区：金额 9.9 万与 10 万之间的差别，是"差一点点"与"刚够"，
+不该决定一条线索存不存在。分界线只决定它出现在正文还是折叠区。
+
+**`weight()` 是给读报告的人看的，不是给判据用的。** 它把"够没够 M"这个二值判断
+翻译成"离 M 还有多远"：≥M 为 1，低于 M 按 `e^{k(x-1)}` 衰减。它只用于折叠区的
+排序与"金额权重"这一列，**不乘进任何模块的得分**——科目组合异常（§7）的判据是
+结构比例，乘金额权重等于把显微镜拆了；跨期冲销、活动不匹配的判据是"性质对不对"，
+金额只决定轻重，不决定有没有。
 """
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict
 
 import pandas as pd
@@ -37,6 +48,13 @@ REVENUE_SUBJECTS = ("主营业务收入", "其他业务收入")
 FALLBACK_AMOUNT = 50_000.0
 # 超过重要性这么多倍算"高优先级"。3 倍是工作习惯，不是准则
 HIGH_MULTIPLE = 3.0
+
+# 金额权重的两个业务锚点：金额降到重要性水平的 70% 时，权重仍保留 20%。
+# 70% 是"卡线"的位置（差三成就是差一点点），20% 是"还值得看一眼"的最低保留度。
+# k 由这两个锚点反解，不写死 5.36——改锚点，k 自己跟着变。
+P_ANCHOR = 0.70
+Q_ANCHOR = 0.20
+K = -math.log(Q_ANCHOR) / (1.0 - P_ANCHOR)
 
 
 def revenue(frame: pd.DataFrame) -> float:
@@ -69,3 +87,18 @@ def describe(info: Dict[str, Any]) -> str:
         return (f"{info['amount'] / 1e4:,.1f} 万"
                 f"（营业收入 {info['revenue'] / 1e4:,.1f} 万 × {info['rate']:.1%}{tail}）")
     return f"{info['amount'] / 1e4:,.1f} 万（{info.get('basis', '')}）"
+
+
+def weight(amount: float, m: float) -> float:
+    """金额权重 α：金额够 M 为 1，不够按 `e^{k(金额/M−1)}` 衰减。
+
+    只回答"离重要性水平还有多远"，不回答"这条线索要不要"。返回 0~1 之间的数：
+    99% 的金额拿 94.7%，70% 拿 20%（锚点），30% 拿 2.4%，几万块的杂账接近于 0。
+    """
+    m = float(m or 0.0)
+    amount = abs(float(amount or 0.0))
+    if m <= 0:
+        return 1.0
+    if amount >= m:
+        return 1.0
+    return math.exp(K * (amount / m - 1.0))

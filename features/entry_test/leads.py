@@ -42,8 +42,16 @@ PREVIEW_VOUCHERS = 3
 def lead(*, layer: str, kind: str, subject: str, evidence: str,
          vouchers: Optional[Iterable[str]] = None, count: int = 0,
          amount: float = 0.0, priority: str = "中",
-         scope: Optional[Iterable[str]] = None) -> Dict[str, Any]:
-    """造一条线索。凭证去重但保序（顺序就是发现顺序，方便按时间翻）。"""
+         scope: Optional[Iterable[str]] = None,
+         below: bool = False, weight: Optional[float] = None) -> Dict[str, Any]:
+    """造一条线索。凭证去重但保序（顺序就是发现顺序，方便按时间翻）。
+
+    `below` 标"未达重要性水平"：这类线索不删，报告里收进折叠区——金额 9.9 万与
+    10 万之间的差别，不该决定它存不存在。它们不标分录行，只在折叠区按线索列出。
+
+    `weight` 是金额权重 α（materiality.weight），只写进折叠区那一列给读者看
+    "离重要性水平还有多远"，不参与任何模块的得分。
+    """
     seen: List[str] = []
     for vid in vouchers or []:
         text = str(vid or "").strip()
@@ -64,15 +72,20 @@ def lead(*, layer: str, kind: str, subject: str, evidence: str,
     aim = [str(x).strip() for x in (scope or []) if str(x).strip()]
     if aim:
         out["限定科目"] = aim
+    if below:
+        out["未达重要性水平"] = True
+    if weight is not None and weight < 1.0:
+        out["金额权重"] = round(float(weight), 4)
     return out
 
 
 def sort_leads(leads: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """层内排序：优先级高的在前，同优先级按金额从大到小。"""
+    """层内排序：未达重要性水平的排本层最后，再看优先级，再看金额。"""
     weight = {"高": 0, "中": 1, "低": 2}
     order = {name: index for index, name in enumerate(LAYERS)}
     return sorted(leads, key=lambda item: (
-        order.get(item["层"], 9), weight.get(item["优先级"], 3),
+        order.get(item["层"], 9), bool(item.get("未达重要性水平")),
+        weight.get(item["优先级"], 3),
         -abs(float(item["金额"] or 0)), item["主体"]))
 
 

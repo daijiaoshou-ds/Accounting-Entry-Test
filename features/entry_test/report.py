@@ -82,6 +82,10 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
     activities = profile.get("activities") or []
     months = integrity.get("months") or []
     items = leads_doc.get("leads") or []
+    # 未达重要性水平的不进正文，只进 03 节的折叠区。正文的条数、凭证数、高优先级
+    # 都只算达标的——否则"线索 16 条"里有一半金额比门槛还小，读者没法判断先看谁。
+    below = [item for item in items if item.get("未达重要性水平")]
+    items = [item for item in items if not item.get("未达重要性水平")]
     errors = leads_doc.get("errors") or {}
     file_name = (state.get("input") or {}).get("filename") or ""
 
@@ -95,7 +99,14 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
     # 有问题的账别说"都平衡"：不平的那一项就在下面第三行，两句话自相矛盾
     if months and not problems:
         verdict += f" · {len(months)} 个月借贷都平衡"
-    verdict += f" · 线索 {len(items)} 条" if items else " · 各项检验没发现值得单列的线索"
+    if items:
+        verdict += f" · 线索 {len(items)} 条"
+        if below:
+            verdict += f"，另有 {len(below)} 条未达重要性水平"
+    elif below:
+        verdict += f" · 没有达重要性水平的线索，{len(below)} 条未达"
+    else:
+        verdict += " · 各项检验没发现值得单列的线索"
 
     hits = len(lead_mod.voucher_rows(items))
     high = sum(1 for item in items if item["优先级"] == "高")
@@ -105,7 +116,8 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
         {"label": "业务活动", "value": f"{len(activities)}",
          "note": "上游清洗判出的桶"},
         {"label": "线索", "value": f"{len(items)}",
-         "note": f"落在 {hits:,} 张凭证上"},
+         "note": (f"另有 {len(below)} 条未达" if below
+                  else f"落在 {hits:,} 张凭证上")},
         {"label": "高优先级", "value": f"{high}",
          "note": "先看这几条" if high else "没有",
          "tone": "bad" if high else ""},
@@ -129,7 +141,8 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
                                   leads_doc.get("whitewash") or {},
                                   (state.get("input") or {}).get("filename") or "",
                                   ((leads_doc.get("stats") or {}).get("活动科目") or {}
-                                   ).get("materiality") or {}),
+                                   ).get("materiality") or {},
+                                  below),
         ],
     }
 
@@ -307,7 +320,8 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
                          errors: Dict[str, str],
                          white: Dict[str, Any],
                          name: str = "",
-                         mat: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                         mat: Optional[Dict[str, Any]] = None,
+                         below: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
     """03 异常线索：**一张表**，不再分五块。
 
     以前按层拆成 3.1–3.5，一块只说「几条」、明细推给 Excel；读者要回答"到底哪几行
@@ -317,7 +331,12 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
 
     报告只在表里放前 200 行（几千行的表没人读，还把文件撑大）；全量随文件内嵌，
     点「导出 Excel」拿到 CSV。
+
+    **未达重要性水平的另起一块，默认收起。** 它们性质成立（家不在本群、孤儿冲销），
+    只是金额没到线：删掉就是"9.9 万消失"，摊进正文又会把"哪几条真该先看"搅浑。
+    所以单列一区、给金额权重（离 M 还有多远），要看的人展开，不看的人不影响正文。
     """
+    below = below or []
     columns = list(table.columns) if table is not None else list(detail_mod.TABLE_COLUMNS)
     total = int(len(table)) if table is not None else 0
     vids = int(table["凭证号"].nunique()) if total else 0
@@ -346,9 +365,15 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
                          f" × {mat['rate']:.1%}{tail}）")
             else:
                 basis = "（硬阈值）"
-            head += f"金额门槛 {mat['amount'] / 1e4:,.1f} 万{basis}"
+            head += f"重要性水平 {mat['amount'] / 1e4:,.1f} 万{basis}"
+    elif items:
+        # 有线索但没有分录行：只可能是全部未达（未达的不标行）
+        head = f"{len(items)} 条线索，均未达重要性水平。"
     else:
         head = "各项检验都没有发现值得单列的东西。"
+    if below:
+        head += (f" 另有 {len(below)} 条性质成立、金额未达重要性水平，"
+                 "收在下方折叠区。")
 
     stats = [
         {"label": "线索", "value": f"{len(items)}"},
@@ -356,6 +381,8 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
         {"label": "分录行", "value": f"{total:,}"},
         {"label": "高优先级", "value": f"{sum(1 for i in items if i['优先级'] == '高')}"},
     ]
+    if below:
+        stats.append({"label": "未达（折叠）", "value": f"{len(below)}"})
     if mat.get("amount"):
         stats.append({"label": "重要性水平",
                       "value": f"{mat['amount'] / 1e4:,.1f} 万"})
@@ -378,9 +405,40 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
                        else "异常线索.csv"},
         })
     else:
-        blocks.append({"placeholder":
-                       "没有哪一行被标成异常。这只说明「没有显性异常」——真正混在大流里的"
-                       "（高频、小额、规律化）要靠细节测试去函证、去盘点、去对合同。"})
+        if not items:
+            blocks.append({"placeholder":
+                           "没有哪一行被标成异常。这只说明「没有显性异常」——真正混在大流里的"
+                           "（高频、小额、规律化）要靠细节测试去函证、去盘点、去对合同。"})
+
+    if below:
+        m = float(mat.get("amount") or 0.0)
+        rows: List[List[str]] = []
+        for item in sorted(below, key=lambda x: -abs(float(x.get("金额") or 0))):
+            evidence = str(item.get("证据") or "").strip()
+            if len(evidence) > 72:
+                evidence = evidence[:71] + "…"
+            weight = item.get("金额权重")
+            rows.append([
+                str(item.get("类型") or ""),
+                str(item.get("主体") or ""),
+                f"{float(item.get('金额') or 0):,.2f}",
+                f"{float(weight):.1%}" if weight is not None else "—",
+                evidence,
+            ])
+        blocks.append({
+            "heading": f"未达重要性水平（{len(below)} 条，点开看）",
+            "collapsed": True,
+            "note": (f"这些线索的判据成立，只是金额低于重要性水平 "
+                     f"{m / 1e4:,.1f} 万，所以不占正文的位置、也不标分录行。"
+                     "「金额权重」是按 e^(k(金额/M−1)) 算的衰减系数（金额到 M 的 70% 时"
+                     "保 20%，99% 时保 94.7%）：它只说明离门槛还有多远，不是线索的"
+                     "可信度。要逐条核，按凭证号回原账查即可。"),
+            "table": {"columns": ["类型", "主体", "金额", "金额权重", "证据"],
+                      "rows": rows,
+                      "numeric": [2],
+                      "widths": ["16%", "22%", "11%", "8%", "43%"],
+                      "dense": True, "max_h": "420px", "min_w": "860px"},
+        })
 
     if errors:
         blocks.append({"placeholder":
@@ -987,12 +1045,17 @@ def _html_block(block: Dict[str, Any], sid: str = "", seq: int = 0) -> str:
     # 两张并排的图（1.2）在纸上要整块换页：只让它"别断开"不够——上面 1.1 占掉半页，
     # 两张图会被拆到两页、中间空一大块
     cls = "blk blk-charts" if block.get("charts") else "blk"
+    # 默认收起的块：未达重要性水平那张表，读者不点开就不占正文篇幅
+    folded = bool(block.get("collapsed"))
+    if folded:
+        cls += " closed"
     return (f"<div class='{cls}'{ident}><div class='blk-h'>"
             f"<h3 class='sub'>{html.escape(heading)}</h3>"
-            f"<button class='fold blk-toggle' type='button' aria-expanded='true' "
-            f"aria-controls='{body_id}' title='收起这一块'>"
+            f"<button class='fold blk-toggle' type='button' "
+            f"aria-expanded='{'false' if folded else 'true'}' "
+            f"aria-controls='{body_id}' title='{'展开这一块' if folded else '收起这一块'}'>"
             f"<span class='chev' aria-hidden='true'></span>"
-            f"<span class='lbl'>收起</span></button></div>"
+            f"<span class='lbl'>{'展开' if folded else '收起'}</span></button></div>"
             f"<div class='blk-body' id='{body_id}'>{''.join(pieces)}</div></div>")
 
 

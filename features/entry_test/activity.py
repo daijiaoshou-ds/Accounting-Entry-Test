@@ -33,8 +33,9 @@
 
 两条检测：
 
-- **纵向（稀疏大额）**：这个科目在群里各桶平均占比 ≤1%、金额 ≥100 万。不看它属于谁，
-  只看"这么少、这么大"——1,911 万的其他应收款只有 1 张凭证，就是这种形状。
+- **纵向（稀疏大额）**：这个科目在群里各桶平均占比 ≤1%。不看它属于谁，只看
+  "这么少"——1,911 万的其他应收款只有 1 张凭证，就是这种形状。金额不设门槛：
+  够不上重要性水平的进报告折叠区，不消失。
 - **横向（跨对抗群）**：它有家，家是别的群，而本群与那个群性质对抗（供应链↔销售，
   三者↔筹资）。跨对抗群的组合是结构性的错位，不看金额。
 
@@ -163,8 +164,9 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
            level: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """群 × 科目 → 稀疏大额 / 跨对抗群。`bucket_of` 是 {凭证号: 业务活动}。
 
-    `level` 是重要性水平（materiality.level），两条检测共用：横向以前完全不看金额，
-    2,360 元的科目错位也占一条；纵向以前写死 100 万。
+    `level` 是重要性水平（materiality.level）：**它不再决定线索存不存在，只决定
+    进正文还是折叠区**。横纵向两条判据都只看性质（家在不在别群、占比够不够低），
+    金额只用于分档与 `金额权重`。
     """
     groups = groups or config()
     if frame is None or frame.empty or not bucket_of or not groups:
@@ -246,11 +248,11 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
             continue
         info = groups[group]
         owner = home.get(subject)
-        big = float(item.金额) >= threshold
+        # 金额不是准入条件，只是轻重：跨群错位哪怕只有几千块，性质仍然是错的，
+        # 它进折叠区，不消失。
         crossed = (owner is not None and owner != group
                    and owner in info["rivals"]
-                   and subject not in info.get("exempt", ())
-                   and big)
+                   and subject not in info.get("exempt", ()))
         # 本群有某个桶把它当主力（≥50%），它就是这个群的科目：
         # 利润分配桶只有 2 张、够不上群平均，但利润分配就是它的科目，不该报
         mine = cell_n[(cell_n["act"].isin(info["buckets"]))
@@ -272,11 +274,12 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
                             & (~every["act"].isin(info["buckets"]))]["vid"].nunique())
         sparse = (not owned and owner != group
                   and hits > 0 and outside > 0
-                  and float(item.占比) <= RARE_SHARE
-                  and big)
+                  and float(item.占比) <= RARE_SHARE)
         if not crossed and not sparse:
             continue
 
+        amount = float(item.金额)
+        below = amount < threshold
         vids = (local[(local["group"] == group) & (local["subject"] == subject)]
                 .groupby("vid")["amount"].sum().sort_values(ascending=False).index.tolist())
         why: List[str] = []
@@ -284,16 +287,20 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
             why.append(f"「{subject}」的家在「{owner}」群，而{owner}与「{group}」性质对抗")
         if sparse:
             why.append(f"它在「{group}」里各桶平均只占 {item.占比:.2%}，"
-                       f"金额却有 {float(item.金额):,.0f} 元"
+                       f"金额却有 {amount:,.0f} 元"
                        f"（占该科目全账金额的 {item.金额占比:.0%}）")
 
-        flagged.setdefault(group, []).append(subject)
+        # 只有达重要性水平的才进画像表的"线索科目"：那一列要能在明细里筛到，
+        # 未达的线索不标行，列上去读者会找不到。
+        if not below:
+            flagged.setdefault(group, []).append(subject)
         out.append(lead_mod.lead(
             layer=LAYER, kind=lead_mod.KIND_ACTIVITY,
             subject=f"{group} · {subject}",
             evidence="；".join(why) + "。",
-            vouchers=vids, count=len(vids), amount=float(item.金额),
-            priority=("高" if float(item.金额) >= high else "中")))
+            vouchers=vids, count=len(vids), amount=amount,
+            priority=("高" if amount >= high else ("低" if below else "中")),
+            below=below, weight=materiality.weight(amount, threshold)))
 
     share_map = {(str(r.群), str(r.科目)): float(r.占比)
                  for r in share.itertuples(index=False)}
@@ -319,5 +326,7 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
         "prior": PRIOR,
         "rare_share": RARE_SHARE,
         "materiality": level,
+        "kept": sum(1 for item in out if not item.get("未达重要性水平")),
+        "below": sum(1 for item in out if item.get("未达重要性水平")),
     }
     return {"leads": out, "stats": stats}

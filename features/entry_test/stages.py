@@ -30,7 +30,7 @@ from core.ledger import expand_group_decisions, read_journal
 from jobflow.stage import Ctx, StageResult
 
 from . import activity, benford, cash, chains, detail, engine, fingerprint, integrity
-from . import leads, matrix, profile, report, tree, whitewash
+from . import leads, materiality, matrix, profile, report, tree, whitewash
 
 REQUIRES = engine.REQUIRES
 
@@ -159,11 +159,14 @@ def run_detect(ctx: Ctx) -> StageResult:
     skip = {item["凭证号"] for item in white["vouchers"]}
     vouchers = engine.vouchers(frame)
 
+    # 重要性水平只算一次，各块共用：同一份账里三个模块各算一遍，只要有一处口径
+    # 不同（比如有人拿未剔白名单的 frame 算），报告的"门槛 X 万"就对不上。
+    lv = materiality.level(frame)
     runners = [("本福特", lambda: benford.detect(frame, bucket_of)),
                ("金额孤立", lambda: fingerprint.detect(frame, vouchers)),
-               ("活动科目", lambda: activity.detect(frame, bucket_of)),
+               ("活动科目", lambda: activity.detect(frame, bucket_of, level=lv)),
                ("现金", lambda: cash.detect(frame)),
-               ("孤儿冲销", lambda: chains.detect(frame))]
+               ("孤儿冲销", lambda: chains.detect(frame, lv))]
 
     errors: Dict[str, str] = {}
     side = frame[["vid", "subject"]].copy()
@@ -195,11 +198,14 @@ def run_detect(ctx: Ctx) -> StageResult:
     doc = {"leads": ordered, "stats": stats, "errors": errors,
            "whitewash": white, "counts": _count_by_layer(ordered)}
     ctx.save_json("leads.json", doc)
-    ctx.log(f"  线索：{len(ordered)} 条"
+    below = sum(1 for item in ordered if item.get("未达重要性水平"))
+    ctx.log(f"  线索：{len(ordered) - below} 条"
+            + (f"（另有 {below} 条未达重要性水平）" if below else "")
             + (f"（{len(errors)} 层未跑成）" if errors else "")
             + (f"；白名单放过 {white['count']} 张" if white["count"] else ""))
     return StageResult(facts={
-        "leads": len(ordered),
+        "leads": len(ordered) - below,
+        "below": below,
         "by_layer": doc["counts"],
         "orphan_reversals": (stats.get("孤儿冲销") or {}).get("orphan", 0),
         # 用了上游对方科目的直接证据：任务详情里能看出这一层到底吃到了没有
@@ -217,8 +223,12 @@ def run_detect(ctx: Ctx) -> StageResult:
 
 
 def _count_by_layer(items) -> Dict[str, int]:
+    """按层计数，**只算达重要性水平的**：报告 KPI 与各节的"几条"都以此为准，
+    未达的单独在折叠区报数。"""
     out: Dict[str, int] = {}
     for item in items:
+        if item.get("未达重要性水平"):
+            continue
         out[item["层"]] = out.get(item["层"], 0) + 1
     return out
 
@@ -253,6 +263,8 @@ def run_export(ctx: Ctx) -> StageResult:
     activities = report_profile.get("activities") or []
     top = activities[0] if activities else {}
     lead_items = report_leads.get("leads") or []
+    main_items = [item for item in lead_items if not item.get("未达重要性水平")]
+    below_n = len(lead_items) - len(main_items)
 
     stem = ctx.job.state["input"]["filename"].rsplit(".", 1)[0]
     out_dir = ctx.job.dir / "out" / "export"
@@ -268,8 +280,9 @@ def run_export(ctx: Ctx) -> StageResult:
         f"画像：{len(activities)} 个业务活动"
         + (f"，金额最大的是「{top.get('业务活动')}」（占 {top.get('金额占比')}）"
            if top else ""),
-        (f"线索：{len(lead_items)} 条（" + "、".join(f"{k} {v}" for k, v in layers.items()) + "）"
-         if lead_items else "线索：三层都没发现"),
+        (f"线索：{len(main_items)} 条（" + "、".join(f"{k} {v}" for k, v in layers.items()) + "）"
+         + (f"，另有 {below_n} 条未达重要性水平" if below_n else "")
+         if main_items else "线索：三层都没发现"),
         f"异常线索表：{len(table):,} 行分录（报告显示前 200 行，可导出全量）",
     ]
 
@@ -282,10 +295,11 @@ def run_export(ctx: Ctx) -> StageResult:
             "activities": len(activities),
             "problems": report_integrity.get("problems", 0),
             "warnings": report_integrity.get("warnings", 0),
-            "leads": len(lead_items),
+            "leads": len(main_items),
+            "below": below_n,
             "by_layer": layers,
             # 有多少张凭证被标了：一眼看出问题落在多少张凭证上
-            "flagged_vouchers": len({vid for item in lead_items for vid in item["凭证"]}),
+            "flagged_vouchers": len({vid for item in main_items for vid in item["凭证"]}),
             "bytes": html_path.stat().st_size,
             "summary": summary,
             "files": artifacts,
