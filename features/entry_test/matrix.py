@@ -355,7 +355,9 @@ def detect(matrix: Optional[pd.DataFrame],
     values = matrix.to_numpy()
     names = list(matrix.index)
     cells = int((values > 0).sum())
-    off = int(cells - len(names))
+    # 对角线是自环，不一定非零；拿 "cells - 科目数" 当非对角格数会把自环也算进去
+    diag_hits = int((np.diag(values) > 0).sum())
+    off = int(cells - diag_hits)
     column_total = matrix.sum(axis=0)
     share = column_share(matrix)
     peak = share.max(axis=0)
@@ -363,8 +365,10 @@ def detect(matrix: Optional[pd.DataFrame],
     stats: Dict[str, Any] = {
         "subjects": int(len(names)),
         "cells": cells,
+        "diagonal": diag_hits,
         "off_diagonal": off,
-        "density": round(off / max(len(names) * (len(names) - 1), 1), 3),
+        "edges": off // 2,
+        "density": round((off / 2) / max(len(names) * (len(names) - 1) / 2, 1), 3),
         "connections": int(values.sum()),
         "column_total": int(column_total.sum()),
         "peak": {name: round(float(peak[name]), 3) for name in names[:10]},
