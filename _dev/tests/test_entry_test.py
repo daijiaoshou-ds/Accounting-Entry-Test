@@ -294,7 +294,7 @@ check(data["columns"][:2] == ["制单日期", "凭证号"], f"导出列不对：
 check(data["name"] == "大账_异常线索.csv", f"导出文件名不对：{data['name']}")
 check(data["rows"][0][4] == 100.0, "导出该保留数字，不套千分位")
 
-# ⑥ 罕见的科目组合：同现矩阵（无向、按凭证数、不记金额、红字不翻方向）
+# ⑥ 科目组合异常：同现矩阵（无向、按凭证数、不记金额）+ 分组占比判据
 def _rows(pairs):
     return pd.DataFrame([{"vid": vid, "subject": subj} for vid, subj in pairs])
 
@@ -321,7 +321,25 @@ check(abs(share.loc["原材料", "预计负债"] - 1.0) < 1e-9,
       f"预计负债只跟原材料连过，归一化后应为 1：{share.loc['原材料','预计负债']}")
 check(abs(share.loc["原材料", "应付账款"] - 0.5) < 1e-9,
       f"应付账款的连接里一半是原材料：{share.loc['原材料','应付账款']}")
-check(matrix.detect(mat)["leads"] == [], "矩阵这一版只出统计，判据还没定")
+# 判据：一个科目有多大比例的凭证跑到别的组。营业外收入 6 张全在采购凭证里 → 报；
+# 应付账款也有 6 张跟营业外收入同现，但它一共 20 张（30%）→ 不报。
+# 银行存款—应收账款跨组，但管道↔经营 0.1 低于风险门槛 → 不报。
+_v = ([(f"P-{i}", "原材料") for i in range(14)]
+      + [(f"P-{i}", "应付账款") for i in range(14)]
+      + [(f"N-{i}", "营业外收入") for i in range(6)]
+      + [(f"N-{i}", "应付账款") for i in range(6)]
+      + [(f"B-{i}", "银行存款") for i in range(10)]
+      + [(f"B-{i}", "应收账款") for i in range(10)])
+_side = pd.DataFrame(_v, columns=["vid", "subject"])
+_m = matrix.build_matrix(_side, {"voucher_no": "vid", "subject": "subject"})
+_doc = matrix.detect(_m, _side, {"voucher_no": "vid", "subject": "subject"})
+_subjects = [x["主体"] for x in _doc["leads"]]
+check(_subjects == ["营业外收入 · 混进采购"], f"只该报营业外收入：{_subjects}")
+check(_doc["leads"][0]["笔数"] == 6, f"该带 6 张凭证：{_doc['leads'][0]['笔数']}")
+check(_doc["leads"][0]["优先级"] == "高", "经营↔非经常该是高优先级")
+check("100%" in _doc["leads"][0]["证据"], f"证据里要有占比：{_doc['leads'][0]['证据']}")
+# 只给矩阵不给凭证级明细 → 出不了线索（判定需要"这张凭证里有哪几组"）
+check(matrix.detect(_m)["leads"] == [], "没有凭证级明细时不该硬报")
 
 # ⑦ 群 × 科目：同群的稀疏不报，跨对抗群才报
 act_rows = []

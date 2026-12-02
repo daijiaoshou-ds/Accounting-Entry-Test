@@ -43,7 +43,7 @@ def build() -> Feature:
     return Feature(
         id="entry_test",
         name="会计分录测试",
-        description="完整性（含金额首位分布背景）→ 业务活动画像 → 分块检验（金额特征孤立 / 科目与业务活动不匹配 / 罕见的科目组合 / 大额库存现金收付 / 跨期冲销），出一份报告",
+        description="完整性（含金额首位分布背景）→ 业务活动画像 → 分块检验（金额特征孤立 / 科目与业务活动不匹配 / 科目组合异常 / 大额库存现金收付 / 跨期冲销），出一份报告",
         requires=s.REQUIRES,
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
         accepts_upstream=("cleaning",),

@@ -116,19 +116,26 @@ def run_profile(ctx: Ctx) -> StageResult:
 # ④ detect（第 2 步）
 # ============================================================================
 
-def _contra_rows(ctx: Ctx, skip: set):
-    """上游「对方科目分析」的行表 → 科目连接矩阵。拿不到就返回 None（这一层不做）。"""
+def _contra_rows(ctx: Ctx, skip: set, side: pd.DataFrame):
+    """连接矩阵的原料。
+
+    两样东西分开取：
+    · **矩阵**只需要"凭证号 + 一级科目"，从 `side`（清洗后的凭证级明细）建，任何账
+      都建得出来；
+    · **画像 2.4 的流向矩阵**要"对方科目-一级"，只有上游「对方科目分析」跑过才有。
+
+    以前两样都从 contra_rows 取，于是没接对方科目分析的账连"科目组合异常"一起没了——
+    判据根本不需要那个列。
+    """
+    mapping = ctx.journal.schema.legacy()
+    table = matrix.build_matrix(side, {"voucher_no": "vid", "subject": "subject"})
+
     path = ctx.path("link", "contra_rows.parquet")
     if not path.exists():
-        return None, None, "没有上游对方科目行表（清洗那一棒没接「对方科目分析」）"
+        return None, table, "没有上游对方科目行表，2.4 流向矩阵不出"
     rows = pd.read_parquet(path)
     if skip:
         rows = rows[~rows["凭证编号"].astype(str).isin(skip)]
-    mapping = ctx.journal.schema.legacy()
-    table = matrix.build_matrix(rows, {
-        "voucher_no": mapping.get("voucher_no") or "凭证编号",
-        "subject": mapping.get("subject") or "一级科目",
-    })
     return rows, table, ""
 
 
@@ -159,16 +166,19 @@ def run_detect(ctx: Ctx) -> StageResult:
                ("孤儿冲销", lambda: chains.detect(frame))]
 
     errors: Dict[str, str] = {}
-    rows, table, why = _contra_rows(ctx, skip)
-    if table is None:
-        errors["科目对"] = why
-        ctx.log(f"  科目对这一层没跑：{why}")
+    side = frame[["vid", "subject"]].copy()
+    rows, table, why = _contra_rows(ctx, skip, side)
+    if table is None or table.empty:
+        errors["科目对"] = "没有可用的科目连接"
     else:
         runners.insert(3, ("科目对", lambda: matrix.detect(
-            table, rows, ctx.journal.schema.legacy())))
-        # 连接图谱不是异常层：它只出画像，leads 为空（逆向那几条将来才进清单）
-        runners.append(("连接图谱", lambda: tree.detect(
-            rows, ctx.journal.schema.legacy())))
+            table, rows, ctx.journal.schema.legacy(), side)))
+        if rows is not None:
+            # 连接图谱不是异常层：它只出画像，leads 为空
+            runners.append(("连接图谱", lambda: tree.detect(
+                rows, ctx.journal.schema.legacy())))
+        else:
+            ctx.log(f"  2.4 连接图谱没跑：{why}")
 
     found = []
     stats: Dict[str, Dict] = {}
