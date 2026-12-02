@@ -164,7 +164,8 @@ def run_detect(ctx: Ctx) -> StageResult:
         errors["科目对"] = why
         ctx.log(f"  科目对这一层没跑：{why}")
     else:
-        runners.insert(3, ("科目对", lambda: matrix.detect(table)))
+        runners.insert(3, ("科目对", lambda: matrix.detect(
+            table, rows, ctx.journal.schema.legacy())))
         # 连接图谱不是异常层：它只出画像，leads 为空（逆向那几条将来才进清单）
         runners.append(("连接图谱", lambda: tree.detect(
             rows, ctx.journal.schema.legacy())))

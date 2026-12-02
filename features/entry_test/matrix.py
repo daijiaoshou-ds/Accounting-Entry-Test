@@ -186,15 +186,28 @@ def _grid(rows: pd.DataFrame, mapping: Dict[str, str]) -> Dict[str, Any]:
             "col_sum": _sums(col_sum), "row_sum": _sums(row_sum)}
 
 
-def detect(matrix: Optional[pd.DataFrame]) -> Dict[str, Any]:
-    """连接矩阵 → 统计。
+def detect(matrix: Optional[pd.DataFrame],
+           rows: Optional[pd.DataFrame] = None,
+           mapping: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """连接矩阵 → 统计；顺带把画像 2.4 的**科目流向矩阵**算出来。
 
-    **这一版只把矩阵建出来、把它的形状报出来，不产线索。**判据还没定：对称矩阵上
-    "罕见"该怎么量（连接的稀有？归一化后的孤立？两个方向的比值？）是下一个问题，
-    先不拿旧判据套新数据——旧判据的方向感来自有向边和金额，换到这里就变味了。
+    这两张表没有关系，别混：
+    · **连接矩阵**（`matrix`）服务于"罕见科目组合"：无向、按凭证数、不记金额；
+    · **流向矩阵**（`_grid`）服务于画像 2.4：有向、按金额，回答"钱从哪个科目流到
+      哪个科目"，是给人看这份账长什么样的，不参与任何判定。
+    所以这里的 `rows` 只喂给 `_grid`，跟判定无关；不给就不出 2.4。
+
+    **线索这一版还是空的。**判据还没定：对称矩阵上"罕见"该怎么量（连接的稀有？
+    归一化后的孤立？两个方向的比值？）是下一个问题，先不拿旧判据套新数据——
+    旧判据的方向感来自有向边和金额，换到这里就变味了。
     """
+    grid = _grid(rows, mapping or {}) if rows is not None else {}
+
     if matrix is None or matrix.empty:
-        return {"leads": [], "stats": {"subjects": 0, "cells": 0, "connections": 0}}
+        stats = {"subjects": 0, "cells": 0, "connections": 0}
+        if grid:
+            stats["grid"] = grid
+        return {"leads": [], "stats": stats}
 
     values = matrix.to_numpy()
     column_total = matrix.sum(axis=0)
@@ -222,5 +235,6 @@ def detect(matrix: Optional[pd.DataFrame]) -> Dict[str, Any]:
             "peak": {name: round(float(peak[name]), 3) for name in matrix.index[:10]},
             "top": top,
             "judged": "矩阵已建好，判据待定",
+            **({"grid": grid} if grid else {}),
         },
     }
