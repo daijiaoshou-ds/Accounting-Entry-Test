@@ -474,7 +474,7 @@ def detect(matrix: Optional[pd.DataFrame],
         peer_text = "、".join(f"{p} {n} 张（{g}）" for p, n, g, _sc in peers[:6])
         host_degree = int(degree.get(host, 0))
         evidence = (
-            f"这个科目全年 {host_degree} 张凭证，其中 {round(host_share * host_degree)} 张"
+            f"这个科目在矩阵里 {host_degree} 张凭证，其中 {round(host_share * host_degree)} 张"
             f"（{host_share:.0%}）跟别的组一起出现：{peer_text}。"
             + (f"归组「{host_group}」，但它在自己组里的凭证只占 {1 - host_share:.0%}。"
                if host_share >= 0.5 else ""))
