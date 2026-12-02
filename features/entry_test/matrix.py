@@ -125,7 +125,7 @@ _RISK_PAIRS: Tuple[Tuple[str, str, float, str], ...] = (
     ("管道", "资产", 0.1, "买设备、收处置款"),
     ("管道", "债务筹资", 0.1, "借款到账、还款、付息"),
     ("管道", "权益", 0.1, "股东出资到账、分红"),
-    ("管道", "非经常", 1.0, "钱直接进出营业外：罚款、捐赠、赞助"),
+    ("管道", "非经常", 0.5, "钱直接进出非经常：手续费返还、补贴（正常）与罚款、捐赠（可疑）都在这里"),
     ("采购", "存货", 0.2, "进料入库"),
     ("存货", "生产", 0.1, "生产领料、完工入库"),
     ("存货", "销售", 0.1, "结转销售成本"),
@@ -133,8 +133,8 @@ _RISK_PAIRS: Tuple[Tuple[str, str, float, str], ...] = (
     ("采购", "生产", 0.5, "采购直接进生产成本（委外加工）"),
     ("采购", "销售", 1.0, "销售业务里出现采购科目"),
     ("采购", "费用", 0.3, "预付的广告费、服务费转销"),
-    ("存货", "费用", 0.6, "研发领料、样品领用"),
-    ("销售", "费用", 0.6, "销售费用与收入同张凭证"),
+    ("存货", "费用", 0.4, "研发领料、样品领用"),
+    ("销售", "费用", 0.2, "出口收汇的手续费与汇兑损益计入财务费用、费用分摊"),
     ("生产", "费用", 0.0, "工资、折旧在制造费用与管理费用之间分摊，本账最常见的动作"),
     ("采购", "资产", 0.3, "买设备挂应付账款"),
     ("存货", "资产", 0.3, "存货跌价、工程领料"),
@@ -420,13 +420,16 @@ def detect(matrix: Optional[pd.DataFrame],
     sh_i = n_edge / np.maximum(d_i, 1)
     sh_j = n_edge / np.maximum(d_j, 1)
     risk = np.array([RISK[GROUP[a]][GROUP[b]] for a, b in zip(left, right)])
-    score = risk * np.abs(sh_i - sh_j) * (n_edge / (n_edge + SMOOTH_K))
+    # 形态分：这条边"多像寄生"，与 R 无关，落在 [0,1]
+    form = np.abs(sh_i - sh_j) * (n_edge / (n_edge + SMOOTH_K))
+    score = risk * form
 
     frame = pd.DataFrame({"a": left, "b": right, "n": n_edge.astype(int),
                           "ga": [GROUP[a] for a in left], "gb": [GROUP[b] for b in right],
                           "dis": [degree.get(s, 0) for s in left],
                           "djs": [degree.get(s, 0) for s in right],
-                          "shi": sh_i, "shj": sh_j, "risk": risk, "score": score})
+                          "shi": sh_i, "shj": sh_j, "risk": risk,
+                          "form": form, "score": score})
     # S=0 的边不进候选：两端占比一样（说明它们本来就同一类），没有"谁寄生谁"
     frame = frame[frame["score"] > 0]
     if frame.empty:
@@ -453,8 +456,13 @@ def detect(matrix: Optional[pd.DataFrame],
         peers.sort(key=lambda x: -x[3])
         # 主线索引取的对方组：折叠组里得分最高那条的另一端
         main_group = peers[0][2] if peers else ""
-        top_score = float(first["score"])
-        priority = "高" if top_score >= 1.5 else "中" if top_score >= 0.5 else "低"
+        # 分档看"形态分"，不看 S 的绝对值：S = R × 形态，而后两项都 ≤1，所以 S < R。
+        # 按 S 切 1.5 / 0.5，等于让 R 一个人决定谁能进"高"——R=1.0 的边（销售用了
+        # 应付账款那类）永远进不去。分档只看"多像寄生"，R 只做"够不够格"的门槛。
+        top_form = float(first["form"])
+        top_risk = float(first["risk"])
+        priority = ("高" if (top_risk >= 1.0 and top_form >= 0.5)
+                    else "中" if (top_risk >= 1.0 and top_form >= 0.3) else "低")
 
         # 凭证：含主角、且至少含一个对方科目（"它跑到别人地盘上"的那些）
         host_vids = set(work.loc[work["subject"] == host, "vid"])
