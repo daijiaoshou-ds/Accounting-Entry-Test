@@ -42,11 +42,22 @@ import journal_io
 _WEIGHT = {"高": 0, "中": 1, "低": 2}
 
 
-def marks(leads_doc: Dict[str, Any], keys: Iterable[Any]) -> Dict[str, pd.Series]:
-    """按凭证号算出四列标记（与传入的凭证号序列等长、同序）。
+def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
+          subjects: Optional[Iterable[Any]] = None) -> Dict[str, pd.Series]:
+    """按凭证号（和可选的科目列）算出四列标记，与传入序列等长、同序。
+
+    线索带「限定科目」时只标这些科目的行：这类线索说的是"某个科目跑到别组去了"，
+    问题在那个科目，不在整张凭证。不给 `subjects` 就退回"按凭证标全部行"。
 
     纯函数：不碰磁盘、不认识 Journal，测试可以直接喂一串凭证号。
     """
+    aim: Dict[str, set] = {}
+    for item in leads_doc.get("leads") or []:
+        names = item.get("限定科目") or []
+        if names:
+            for vid in item["凭证"]:
+                aim.setdefault(str(vid).strip(), set()).update(
+                    str(x).strip() for x in names)
     book: Dict[str, Dict[str, Any]] = {}
     for item in leads_doc.get("leads") or []:
         kind = str(item["类型"])
@@ -66,16 +77,29 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any]) -> Dict[str, pd.Series
              for row in (leads_doc.get("whitewash") or {}).get("vouchers") or []}
 
     series = pd.Series([str(key).strip() for key in keys])
+    subj_series = (pd.Series([str(x).strip() for x in subjects])
+                   if subjects is not None else None)
 
-    def kinds_of(vid: str) -> str:
-        slot = book.get(vid)
-        return "；".join(slot["kinds"]) if slot else ""
+    def passes(vid: str, index: int) -> bool:
+        if vid not in book:
+            return False
+        names = aim.get(vid)
+        if not names or subj_series is None:
+            return True
+        return str(subj_series.iat[index]) in names
 
+    def per_row(vid_of, keep) -> list:
+        return [keep(vid, i) for i, vid in enumerate(series)]
+
+    hit = per_row(series, passes)
+    idx = series.index
     return {
-        "是否异常": series.map(lambda vid: "是" if vid in book else ""),
-        "异常原因": series.map(kinds_of),
-        "最高优先级": series.map(lambda vid: book[vid]["priority"] if vid in book else ""),
-        "白名单放行": series.map(lambda vid: white.get(vid, "")),
+        "是否异常": pd.Series(["是" if flag else "" for flag in hit], index=idx),
+        "异常原因": pd.Series(["；".join(book[v]["kinds"]) if flag else ""
+                               for v, flag in zip(series, hit)], index=idx),
+        "最高优先级": pd.Series([book[v]["priority"] if flag else ""
+                                for v, flag in zip(series, hit)], index=idx),
+        "白名单放行": pd.Series([white.get(v, "") for v in series], index=idx),
     }
 
 
@@ -94,7 +118,13 @@ def build(journal, leads_doc: Dict[str, Any],
         raise ValueError(f"序时账里找不到凭证号列：{v_col}")
 
     keys = journal.typed[v_col]
-    extra: Dict[str, Any] = dict(marks(leads_doc, keys))
+    subjects = None
+    for field in ("subject_l1", "subject"):
+        col = mapping.get(field)
+        if col and col in journal.typed.columns:
+            subjects = journal.typed[col]
+            break
+    extra: Dict[str, Any] = dict(marks(leads_doc, keys, subjects))
     if biz:
         book = {str(key).strip(): value for key, value in biz.items()}
         series = pd.Series([str(key).strip() for key in keys])
@@ -132,7 +162,11 @@ def leads_table(journal, leads_doc: Dict[str, Any],
     if not v_col or v_col not in src.columns:
         raise ValueError(f"序时账里找不到凭证号列：{v_col}")
 
-    flags = marks(leads_doc, src[v_col])
+    # 带上科目列：带「限定科目」的线索只标主角科目的行。一张 85 行的分摊凭证，
+    # 标整张就是 85 行噪声，而要看的只是"长期应付款"那一行。
+    s_col = mapping.get("subject") or ""
+    flags = marks(leads_doc, src[v_col],
+                  src[s_col] if s_col and s_col in src.columns else None)
     keep = (flags["是否异常"] == "是").to_numpy()
     if not keep.any():
         return pd.DataFrame(columns=TABLE_COLUMNS)

@@ -41,14 +41,15 @@ PREVIEW_VOUCHERS = 3
 
 def lead(*, layer: str, kind: str, subject: str, evidence: str,
          vouchers: Optional[Iterable[str]] = None, count: int = 0,
-         amount: float = 0.0, priority: str = "中") -> Dict[str, Any]:
+         amount: float = 0.0, priority: str = "中",
+         scope: Optional[Iterable[str]] = None) -> Dict[str, Any]:
     """造一条线索。凭证去重但保序（顺序就是发现顺序，方便按时间翻）。"""
     seen: List[str] = []
     for vid in vouchers or []:
         text = str(vid or "").strip()
         if text and text not in seen:
             seen.append(text)
-    return {
+    out = {
         "层": layer,
         "类型": kind,
         "主体": subject,
@@ -58,6 +59,12 @@ def lead(*, layer: str, kind: str, subject: str, evidence: str,
         "凭证": seen,
         "优先级": priority,
     }
+    # 只标这些科目的行。用在"某个科目跑到别组去了"这一类：问题在那个科目，
+    # 不在整张凭证——一张 85 行的分摊凭证，标整张就是 85 行噪声。
+    aim = [str(x).strip() for x in (scope or []) if str(x).strip()]
+    if aim:
+        out["限定科目"] = aim
+    return out
 
 
 def sort_leads(leads: List[Dict[str, Any]]) -> List[Dict[str, Any]]:

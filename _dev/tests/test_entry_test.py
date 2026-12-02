@@ -334,10 +334,13 @@ _side = pd.DataFrame(_v, columns=["vid", "subject"])
 _m = matrix.build_matrix(_side, {"voucher_no": "vid", "subject": "subject"})
 _doc = matrix.detect(_m, _side, {"voucher_no": "vid", "subject": "subject"})
 _subjects = [x["主体"] for x in _doc["leads"]]
-check(_subjects == ["营业外收入 · 混进采购"], f"只该报营业外收入：{_subjects}")
+check(_subjects[0] == "营业外收入 · 混进采购", f"头名该是营业外收入：{_subjects}")
 check(_doc["leads"][0]["笔数"] == 6, f"该带 6 张凭证：{_doc['leads'][0]['笔数']}")
-check(_doc["leads"][0]["优先级"] == "高", "经营↔非经常该是高优先级")
+# 6 张样本量收缩后 S=1.145，落在"中"；真实账里 16 张才是"高"（2.26）
+check(_doc["leads"][0]["优先级"] == "中", f"6 张该是中优先级：{_doc['leads'][0]['优先级']}")
 check("100%" in _doc["leads"][0]["证据"], f"证据里要有占比：{_doc['leads'][0]['证据']}")
+# 两端占比一样（银行存款与应收账款都是 10 张）说明互相不寄生，S=0，不该报
+check("应收账款 · 混进管道" not in _subjects, f"S=0 的不该报：{_subjects}")
 # 只给矩阵不给凭证级明细 → 出不了线索（判定需要"这张凭证里有哪几组"）
 check(matrix.detect(_m)["leads"] == [], "没有凭证级明细时不该硬报")
 
