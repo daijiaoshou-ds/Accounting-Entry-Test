@@ -377,18 +377,73 @@ check(act_doc["stats"]["flagged"].get("供应链") == ["实收资本"],
       f"进 Excel 的科目该只有实收资本：{act_doc['stats']['flagged']}")
 check(act_doc["stats"]["feature_min"] == activity.FEATURE_MIN, "阈值该进 stats 供报告引用")
 
-# ⑦′ 重要性水平：营业收入 × 0.5%；取不到收入退回全账分位，不能把阈值当 0
+# ⑦″ 稀疏还要"真罕见"：占比低但每月都在用的领料，不是"混进来的东西"
+# 费用群 1,722 张（费用 1,500 / 薪酬 150 / 折旧摊销 72）。原材料 30 张进费用群：
+# 各桶平均占比只有 0.75%，可 30/1,722 = 1.74% 的凭证用到它——常态领料，不报。
+# 发出商品只 1 张进费用群：占比 0.02%、密度 0.06%，那才是错位，要报。
+dense_rows = []
+for index in range(1, 1001):
+    dense_rows.append((f"采-{index:04d}", "原材料", 1000.0, 0.0, "采购", "2025-01"))
+for index in range(1, 6):              # 发出商品在全账别处也用过（采购 5 张）
+    dense_rows.append((f"采-9{index:03d}", "发出商品", 2000.0, 0.0, "采购", "2025-01"))
+for index in range(1, 1501):
+    dense_rows.append((f"费-{index:04d}", "管理费用", 1000.0, 0.0, "费用", "2025-01"))
+for index in range(1, 151):
+    dense_rows.append((f"薪-{index:04d}", "应付职工薪酬", 1000.0, 0.0, "薪酬", "2025-01"))
+for index in range(1, 73):
+    dense_rows.append((f"折-{index:04d}", "累计折旧", 1000.0, 0.0, "折旧摊销", "2025-01"))
+for index in range(1, 31):             # 30 张领料，混在费用桶里
+    dense_rows.append((f"费-{index:04d}", "原材料", 4000.0, 0.0, "费用", "2025-01"))
+dense_rows.append(("费-9001", "发出商品", 20_000_000.0, 0.0, "费用", "2025-01"))
+dense_buckets = {row[0]: row[4] for row in dense_rows}
+dense_frame = frame_of([{"vid": v, "subject": s, "debit": d, "credit": c,
+                         "summary": m, "period": p}
+                        for v, s, d, c, m, p in dense_rows])
+dense_doc = activity.detect(dense_frame, dense_buckets)
+dense_hit = [x["主体"] for x in dense_doc["leads"]]
+check("费用 · 发出商品" in dense_hit, f"只 1 张的发出商品该报：{dense_hit}")
+check("费用 · 原材料" not in dense_hit,
+      f"30 张常态领料不该报（占比低但密度 1.74%）：{dense_hit}")
+check(all(x["主体"] != "费用 · 管理费用" for x in dense_doc["leads"]), "本群的科目不该报")
+
+# ⑦′ 重要性水平：月均营业收入 × 0.5% × 50%；算不出来或不足 5 万，退回 5 万地板
 mf = frame_of([
-    {"vid": "R-1", "subject": "主营业务收入", "debit": 0.0, "credit": 10_000_000.0},
-    {"vid": "R-1", "subject": "银行存款", "debit": 10_000_000.0, "credit": 0.0},
-    {"vid": "R-2", "subject": "其他业务收入", "debit": 0.0, "credit": 2_000_000.0},
-    {"vid": "R-2", "subject": "银行存款", "debit": 2_000_000.0, "credit": 0.0},
+    {"vid": "R-1", "subject": "主营业务收入", "debit": 0.0, "credit": 60_000_000.0,
+     "period": "2025-01"},
+    {"vid": "R-1", "subject": "银行存款", "debit": 60_000_000.0, "credit": 0.0,
+     "period": "2025-01"},
+    {"vid": "R-2", "subject": "其他业务收入", "debit": 0.0, "credit": 60_000_000.0,
+     "period": "2025-02"},
+    {"vid": "R-2", "subject": "银行存款", "debit": 60_000_000.0, "credit": 0.0,
+     "period": "2025-02"},
 ])
 lv = materiality.level(mf)
-check(abs(lv["revenue"] - 12_000_000) < 1, f"营业收入应为主营+其他贷方：{lv['revenue']}")
-check(abs(lv["amount"] - 30_000) < 1,
-      f"重要性应为营业收入 0.5% × 50%：{lv['amount']}")
-check(abs(lv["high"] - 90_000) < 1, f"高优先级线应为重要性的 3 倍：{lv['high']}")
+check(abs(lv["revenue"] - 120_000_000) < 1, f"营业收入应为主营+其他贷方：{lv['revenue']}")
+check(lv["months"] == 2, f"这段账该认成 2 个月：{lv['months']}")
+check(abs(lv["monthly"] - 60_000_000) < 1, f"月均营业收入该是总额÷月数：{lv['monthly']}")
+check(abs(lv["amount"] - 150_000) < 1,
+      f"重要性应为月均营业收入 0.5% × 50%：{lv['amount']}")
+check(abs(lv["high"] - 450_000) < 1, f"高优先级线应为重要性的 3 倍：{lv['high']}")
+
+# 同一家公司导 4 个月还是 2 个月，月均口径下门槛不变；全期间口径会翻倍
+mf4 = frame_of([{"vid": f"R-{i}", "subject": "主营业务收入", "debit": 0.0,
+                 "credit": 60_000_000.0, "period": f"2025-0{i}"} for i in range(1, 5)]
+               + [{"vid": f"R-{i}", "subject": "银行存款", "debit": 60_000_000.0,
+                   "credit": 0.0, "period": f"2025-0{i}"} for i in range(1, 5)])
+lv4 = materiality.level(mf4)
+check(abs(lv4["amount"] - lv["amount"]) < 1,
+      f"月均口径应与你导几个月无关：2 个月 {lv['amount']} vs 4 个月 {lv4['amount']}")
+
+# 月均收入很小：算出来只有 1,250，抬到 5 万地板，并标明是被地板抬上来的
+small = frame_of([
+    {"vid": "S-1", "subject": "主营业务收入", "debit": 0.0, "credit": 500_000.0,
+     "period": "2025-01"},
+    {"vid": "S-2", "subject": "主营业务收入", "debit": 0.0, "credit": 500_000.0,
+     "period": "2025-02"},
+])
+lvs = materiality.level(small)
+check(lvs["amount"] == 50_000 and lvs["floored"],
+      f"月均算出来不足 5 万时该抬到地板：{lvs}")
 
 nr = frame_of([{"vid": f"X-{i}", "subject": "原材料", "debit": 1000.0 * (i + 1),
                 "credit": 0.0} for i in range(100)])

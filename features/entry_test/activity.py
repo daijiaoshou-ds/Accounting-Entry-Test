@@ -33,14 +33,21 @@
 
 两条检测：
 
-- **纵向（稀疏大额）**：这个科目在群里各桶平均占比 ≤1%。不看它属于谁，只看
-  "这么少"——1,911 万的其他应收款只有 1 张凭证，就是这种形状。金额不设门槛：
-  够不上重要性水平的照样进表，「是否超过重要性水平」记「否」。
+- **纵向（稀疏大额）**：这个科目在群里各桶平均占比 ≤1%，**且用到它的凭证不超过
+  本群的 1%**。不看它属于谁，只看"这么少"——1,911 万的其他应收款只有 1 张凭证，
+  就是这种形状。金额不设门槛：够不上重要性水平的照样进表，「是否超过重要性水平」
+  记「否」。
 - **横向（跨对抗群）**：它有家，家是别的群，而本群与那个群性质对抗（供应链↔销售，
   三者↔筹资）。跨对抗群的组合是结构性的错位，不看金额。
 
+**"稀疏"要两条一起看。** 只看各桶平均占比，群越大越容易被判稀疏：费用群 1,722 张
+凭证里 26 张领料（每张 5 千），平均占比 0.5%，看着"极少"，其实是每月都在发生的
+常态业务。加一条笔数密度——每 100 张凭证里最多 1 张用到它——才是"混进来了一个
+不属于这里的东西"的形状：费用群里的发出商品只有 1 张、2,034 万。
+
 费用群天然模糊（群内第一名只占 51%，其他群都在 82% 以上），它允许出现供应链、销售
-的科目——费用部门领料、低值易耗品摊销都是这种形状。所以横向只在"对抗群"之间成立。
+的科目——费用部门领料、低值易耗品摊销都是这种形状。所以横向只在"对抗群"之间成立；
+纵向那一条由笔数密度把常态借用挡在外面。
 """
 
 from __future__ import annotations
@@ -244,6 +251,11 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
     subject_money = local.groupby("subject")["amount"].sum().to_dict()
     share["金额占比"] = [float(a) / float(subject_money.get(s, 0) or 1)
                          for a, s in zip(share["金额"], share["科目"])]
+    # 群 × 科目 → 用到它的凭证张数。稀疏要"真罕见"，光看占比不够：
+    # 一个 1,700 张的群里 26 张领料，各桶平均占比只有 0.5%，但它是常态业务。
+    cell_vids = local.groupby(["group", "subject"])["vid"].nunique().to_dict()
+    group_size = {group: int(sum(bucket_n.get(b, 0) for b in info["buckets"]))
+                  for group, info in groups.items()}
 
     out: List[Dict[str, Any]] = []
     # 这个群里真正进了线索（也就是 Excel 里标了「是」）的科目。
@@ -270,12 +282,16 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
                       & (cell_n["subject"] == subject)]
         owned = bool(((mine["n"] >= 1) & (mine["n"] / mine["N"] >= 0.50)).any())
 
-        # 稀疏还得站得住，两个前提缺一不可：
+        # 稀疏还得站得住，三个前提缺一不可：
         #  · 它在本群真的落进过计入平均的桶（hits > 0）。如果全落在不到 10 张的
         #    小桶里、那些桶被排除在平均之外，"群内平均占比"就会算成 0.00%——
         #    那不是稀疏，是没算到（累计折旧 2 张全在 6 张的折旧摊销桶里就是这样）。
         #  · 别的群至少也用过它一次（outside > 0）。全账只有这两张、都在本群，
         #    说明这是它唯一的落点，谈不上"本群不该用它"（存货跌价准备就是这样）。
+        #  · 它在本群**真的罕见**：用到它的凭证占本群凭证 ≤1%。只卡"各桶平均占比"
+        #    不够——那是金额份额，群越大越容易小。费用群里 26 张领料（每张 5 千）
+        #    平均只占 0.5%，可它是每月都发生的常态业务。而"每 100 张凭证里最多
+        #    1 张用到它"才是"混进来了一个不属于这里的东西"的形状。
         members = [b for b in info["buckets"]
                    if b in bucket_n.index and bucket_n[b] >= MEMBER_MIN]
         counted = cell_n[(cell_n["act"].isin(members))
@@ -283,9 +299,12 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
         hits = int(len(counted[counted["n"] > 0]))
         outside = int(every[(every["subject"] == subject)
                             & (~every["act"].isin(info["buckets"]))]["vid"].nunique())
+        used = int(cell_vids.get((group, subject), 0))
+        density = used / group_size[group] if group_size.get(group) else 1.0
         sparse = (not owned and owner != group
                   and hits > 0 and outside > 0
-                  and float(item.占比) <= RARE_SHARE)
+                  and float(item.占比) <= RARE_SHARE
+                  and density <= RARE_SHARE)
         if not crossed and not sparse:
             continue
 
@@ -298,6 +317,7 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
             why.append(f"「{subject}」的家在「{owner}」群，而{owner}与「{group}」性质对抗")
         if sparse:
             why.append(f"它在「{group}」里各桶平均只占 {item.占比:.2%}，"
+                       f"{used} 张凭证占本群 {density:.2%}，"
                        f"金额却有 {amount:,.0f} 元"
                        f"（占该科目全账金额的 {item.金额占比:.0%}）")
 
@@ -332,8 +352,7 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
         "flagged": {group: list(names) for group, names in flagged.items()},
         "feature_min": FEATURE_MIN,
         "homes": dict(sorted(home.items())),
-        "sizes": {group: int(sum(bucket_n.get(b, 0) for b in groups[group]["buckets"]))
-                  for group in groups},
+        "sizes": group_size,
         "prior": PRIOR,
         "rare_share": RARE_SHARE,
         "materiality": level,

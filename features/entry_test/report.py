@@ -386,10 +386,14 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
         head = (f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
                 "表中「是否超过重要性水平」为否的，是性质成立但金额没到线的。")
         if mat.get("amount"):
-            if mat.get("revenue"):
+            if mat.get("monthly"):
                 tail = (f" × {mat['execution']:.0%}" if mat.get("execution") else "")
-                basis = (f"（营业收入 {mat['revenue'] / 1e4:,.1f} 万"
-                         f" × {mat['rate']:.1%}{tail}）")
+                basis = (f"（月均营业收入 {mat['monthly'] / 1e4:,.1f} 万"
+                         f" = {mat['revenue'] / 1e4:,.1f} 万 ÷ {mat['months']} 个月，"
+                         f"× {mat['rate']:.1%}{tail}")
+                if mat.get("floored"):
+                    basis += "；不足 5 万按下限"
+                basis += "）"
             else:
                 basis = "（硬阈值）"
             head += f"重要性水平 {mat['amount'] / 1e4:,.1f} 万{basis}"
