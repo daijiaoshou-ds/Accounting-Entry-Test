@@ -199,12 +199,12 @@ def run_detect(ctx: Ctx) -> StageResult:
            "whitewash": white, "counts": _count_by_layer(ordered)}
     ctx.save_json("leads.json", doc)
     below = sum(1 for item in ordered if item.get("未达重要性水平"))
-    ctx.log(f"  线索：{len(ordered) - below} 条"
-            + (f"（另有 {below} 条未达重要性水平）" if below else "")
+    ctx.log(f"  线索：{len(ordered)} 条"
+            + (f"（其中 {below} 条未达重要性水平）" if below else "")
             + (f"（{len(errors)} 层未跑成）" if errors else "")
             + (f"；白名单放过 {white['count']} 张" if white["count"] else ""))
     return StageResult(facts={
-        "leads": len(ordered) - below,
+        "leads": len(ordered),
         "below": below,
         "by_layer": doc["counts"],
         "orphan_reversals": (stats.get("孤儿冲销") or {}).get("orphan", 0),
@@ -223,12 +223,9 @@ def run_detect(ctx: Ctx) -> StageResult:
 
 
 def _count_by_layer(items) -> Dict[str, int]:
-    """按层计数，**只算达重要性水平的**：报告 KPI 与各节的"几条"都以此为准，
-    未达的单独在折叠区报数。"""
+    """按层计数。未达的也计入——它们在报告里与达标线索同表，不再单独报数。"""
     out: Dict[str, int] = {}
     for item in items:
-        if item.get("未达重要性水平"):
-            continue
         out[item["层"]] = out.get(item["层"], 0) + 1
     return out
 
@@ -263,8 +260,7 @@ def run_export(ctx: Ctx) -> StageResult:
     activities = report_profile.get("activities") or []
     top = activities[0] if activities else {}
     lead_items = report_leads.get("leads") or []
-    main_items = [item for item in lead_items if not item.get("未达重要性水平")]
-    below_n = len(lead_items) - len(main_items)
+    below_n = sum(1 for item in lead_items if item.get("未达重要性水平"))
 
     stem = ctx.job.state["input"]["filename"].rsplit(".", 1)[0]
     out_dir = ctx.job.dir / "out" / "export"
@@ -280,9 +276,9 @@ def run_export(ctx: Ctx) -> StageResult:
         f"画像：{len(activities)} 个业务活动"
         + (f"，金额最大的是「{top.get('业务活动')}」（占 {top.get('金额占比')}）"
            if top else ""),
-        (f"线索：{len(main_items)} 条（" + "、".join(f"{k} {v}" for k, v in layers.items()) + "）"
-         + (f"，另有 {below_n} 条未达重要性水平" if below_n else "")
-         if main_items else "线索：三层都没发现"),
+        (f"线索：{len(lead_items)} 条（" + "、".join(f"{k} {v}" for k, v in layers.items()) + "）"
+         + (f"，其中 {below_n} 条未达重要性水平" if below_n else "")
+         if lead_items else "线索：三层都没发现"),
         f"异常线索表：{len(table):,} 行分录（报告显示前 200 行，可导出全量）",
     ]
 
@@ -295,11 +291,11 @@ def run_export(ctx: Ctx) -> StageResult:
             "activities": len(activities),
             "problems": report_integrity.get("problems", 0),
             "warnings": report_integrity.get("warnings", 0),
-            "leads": len(main_items),
+            "leads": len(lead_items),
             "below": below_n,
             "by_layer": layers,
             # 有多少张凭证被标了：一眼看出问题落在多少张凭证上
-            "flagged_vouchers": len({vid for item in main_items for vid in item["凭证"]}),
+            "flagged_vouchers": len({vid for item in lead_items for vid in item["凭证"]}),
             "bytes": html_path.stat().st_size,
             "summary": summary,
             "files": artifacts,

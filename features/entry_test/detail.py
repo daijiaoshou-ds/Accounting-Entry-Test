@@ -44,13 +44,13 @@ _WEIGHT = {"高": 0, "中": 1, "低": 2}
 
 def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
           subjects: Optional[Iterable[Any]] = None) -> Dict[str, pd.Series]:
-    """按凭证号（和可选的科目列）算出四列标记，与传入序列等长、同序。
+    """按凭证号（和可选的科目列）算出五列标记，与传入序列等长、同序。
 
     线索带「限定科目」时只标这些科目的行：这类线索说的是"某个科目跑到别组去了"，
     问题在那个科目，不在整张凭证。不给 `subjects` 就退回"按凭证标全部行"。
 
-    **未达重要性水平的线索不标行**：它们在报告里只出现在折叠区，标到明细上会让
-    "是否异常 = 是"的行数与正文对不上。折叠区给凭证号，够回原账去查。
+    **未达重要性水平的线索也标行**，只是「是否超过重要性水平」记「否」。报告把它们
+    与正文放在同一张表里，靠这一列区分——不折叠、不删行，读者自己筛。
 
     纯函数：不碰磁盘、不认识 Journal，测试可以直接喂一串凭证号。
     """
@@ -63,12 +63,10 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
                     str(x).strip() for x in names)
     book: Dict[str, Dict[str, Any]] = {}
     for item in leads_doc.get("leads") or []:
-        if item.get("未达重要性水平"):
-            continue
         kind = str(item["类型"])
         for vid in item["凭证"]:
             key, owner = str(vid).strip(), str(item.get("主体") or "").strip()
-            slot = book.setdefault(key, {"kinds": [], "priority": "低"})
+            slot = book.setdefault(key, {"kinds": [], "priority": "低", "over": False})
             # 写「类型（主体）」：只写类型的话，报告里说「科目与业务活动不匹配 6 条」，
             # Excel 里 106 行都叫同一个名字，读者没法知道哪一行属于哪一条。
             # 主体本身就是凭证号时（现金收付、跨期冲销）没有额外信息，不重复抄。
@@ -77,6 +75,10 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
                 slot["kinds"].append(label)
             if _WEIGHT.get(item["优先级"], 3) < _WEIGHT.get(slot["priority"], 3):
                 slot["priority"] = item["优先级"]
+            # 一张凭证上有任意一条达标的线索，这张凭证就算"超过重要性水平"——
+            # 读者筛这一列是想找"值得先看的那批"，不是想看"每一行自己的金额"
+            if not item.get("未达重要性水平"):
+                slot["over"] = True
 
     white = {str(row.get("凭证号", "")).strip(): str(row.get("放行原因", ""))
              for row in (leads_doc.get("whitewash") or {}).get("vouchers") or []}
@@ -100,6 +102,9 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
     idx = series.index
     return {
         "是否异常": pd.Series(["是" if flag else "" for flag in hit], index=idx),
+        "是否超过重要性水平": pd.Series(
+            [("是" if book[v]["over"] else "否") if flag else ""
+             for v, flag in zip(series, hit)], index=idx),
         "异常原因": pd.Series(["；".join(book[v]["kinds"]) if flag else ""
                                for v, flag in zip(series, hit)], index=idx),
         "最高优先级": pd.Series([book[v]["priority"] if flag else ""
@@ -146,20 +151,28 @@ def build(journal, leads_doc: Dict[str, Any],
     return {"序时账": frame}
 
 
-# 报告里那张「异常线索」表的列。名字是通用的（不跟原账的列名走），因为这张表要
-# 直接给人读：原账叫「凭证字号」还是「凭证编号」，在这里统一成「凭证号」。
-TABLE_COLUMNS = ["制单日期", "凭证号", "摘要", "会计科目",
-                 "借方金额", "贷方金额", "业务活动", "异常原因"]
+# 报告里那张「异常线索」表的列：**原账的全部列 + 标记列**，所以不再固定。
+# 这个常量只作为"一行都没命中"时的空表列定义。
+TABLE_COLUMNS: List[str] = []
 
 
 def leads_table(journal, leads_doc: Dict[str, Any],
                 biz: Optional[Dict[str, Any]] = None) -> pd.DataFrame:
-    """被标了「是」的分录行，报告直接渲染成一张表（前 200 行）+ 导出用全量。
+    """被标了「是」的分录行，**原账的全部列** + 标记列。
 
-    与 `build` 的区别：`build` 是**原账**加了标记列，行数不变、列序不变，用来动手；
-    这里是**只取问题行**，列是挑出来的九列，用来读。报告以前把线索拆成五块、每块
-    只说"几条"，读者得自己在 Excel 里拼；一张表把"哪张凭证、哪个科目、什么原因"
-    放在同一行，不用来回对。
+    以前只挑九列（日期/凭证号/摘要/科目/借贷/业务活动/异常原因），读者想核对
+    "制单人是谁""审核了吗""部门是哪个"就得回原表搜。现在原样搬过来，宽就横向滚。
+
+    标记列四列，接在最后：
+
+        业务群              供应链 / 销售 / 费用 / 筹资，不属于任何群为空
+        是否异常            是
+        是否超过重要性水平  是 / 否（这张凭证上有任意一条达标的线索就算"是"）
+        异常原因            类型（主体），多条用「；」连
+        最高优先级          高 / 中 / 低
+
+    **整列都空的字段不摆**：原账常有一半列（备注、项目名称、业务员）整列是空的，
+    留着只会把表撑宽，读者还得一路横滑过去找有内容的列。
     """
     mapping = journal.schema.legacy()
     src = journal.typed
@@ -176,40 +189,46 @@ def leads_table(journal, leads_doc: Dict[str, Any],
     if not keep.any():
         return pd.DataFrame(columns=TABLE_COLUMNS)
 
-    def column(key: str) -> pd.Series:
-        name = mapping.get(key)
-        if name and name in src.columns:
-            return src[name].reset_index(drop=True)
-        return pd.Series([""] * len(src))
+    extra: Dict[str, Any] = {}
+    if biz:
+        book = {str(key).strip(): value for key, value in biz.items()}
+        vids = src[v_col].astype(str).str.strip()
+        extra["业务群"] = vids.map(lambda vid: (book.get(vid) or ("", ""))[1])
+    extra.update(flags)
 
-    total = len(src)
-    vids = src[v_col].astype(str).str.strip().reset_index(drop=True)
+    frame = journal.write_back(extra)
+    out = frame[keep].reset_index(drop=True)
 
     # 日期能解析就写成 2025-01-31，解析不了原样留着（有的账这里是文本期间）。
     # 用 journal_io 的解析器而不是裸 to_datetime：有的账把日期存成 Excel 序列号，
     # 裸解析会得到 1970-01-01，表里就会出现"45114"和"2023-07-07"混排。
-    dates = journal_io.parse_dates(column("date"))
-    day_text = dates.dt.strftime("%Y-%m-%d")
-    day_text = day_text.where(dates.notna(), column("date").astype(str).str.strip())
+    d_col = mapping.get("date")
+    if d_col and d_col in out.columns:
+        dates = journal_io.parse_dates(out[d_col])
+        out[d_col] = dates.dt.strftime("%Y-%m-%d").where(
+            dates.notna(), out[d_col].astype(str).str.strip()).values
 
-    def text(key: str) -> pd.Series:
-        return column(key).astype(str).str.strip().where(lambda s: s != "nan", "")
+    # 其余日期列（审核日期、记账日期…）也要转成字符串：交付物的 CSV 走 json 内嵌，
+    # Timestamp 不能序列化，整份报告会在这里炸掉
+    for col in out.columns:
+        if pd.api.types.is_datetime64_any_dtype(out[col]):
+            out[col] = out[col].dt.strftime("%Y-%m-%d").fillna("")
 
-    book = {str(key).strip(): value for key, value in (biz or {}).items()}
+    # 其余单元格：NaN / NaT / None 一律留空，别在表里出现 "nan"
+    out = out.astype(object).where(pd.notna(out), "")
 
-    out = pd.DataFrame({
-        "制单日期": day_text,
-        "凭证号": vids,
-        "摘要": text("summary"),
-        # 只留一列科目：`subject` 与 `subject_name` 在多数账里指向同一列
-        # （都映射到「科目名称」），并排摆两列一模一样的内容，读者第一反应是"列错了"
-        "会计科目": text("subject"),
-        "借方金额": pd.to_numeric(column("debit"), errors="coerce").fillna(0.0).round(2),
-        "贷方金额": pd.to_numeric(column("credit"), errors="coerce").fillna(0.0).round(2),
-        "业务活动": [str((book.get(vid) or ("", ""))[0]) for vid in vids],
-        "异常原因": flags["异常原因"].to_numpy(),
-    })
-    if len(out) != total:          # 理论上等长；不等长宁可报错，也不要错位交付
-        raise ValueError(f"标记行数 {len(out)} 与原账 {total} 行不一致")
+    # 整列都空的字段不摆（原账常有一半列是空的）
+    blank = out.apply(lambda col: bool(col.astype(str).str.strip()
+                                       .isin(["", "nan", "NaT", "None"]).all()))
+    out = out.loc[:, ~blank]
 
-    return out[keep].reset_index(drop=True)
+    # 「是否异常」恒为「是」（这张表只装异常行），留着是噪声——只留另外三列标记
+    for name in ("是否异常", "白名单放行"):
+        if name in out.columns:
+            out = out.drop(columns=[name])
+
+    # 标记列挪到最前：原账三十几列、三千多像素宽，把「异常原因」放在最右等于让读者
+    # 每次横滚到底。第一眼要读的是"为什么异常、重不重要"，凭证细节往右翻。
+    front = [c for c in ("异常原因", "是否超过重要性水平", "最高优先级", "业务群")
+             if c in out.columns]
+    return out[front + [c for c in out.columns if c not in front]]

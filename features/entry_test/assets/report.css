@@ -314,9 +314,17 @@ figure svg{display:block;width:100%;height:auto}
 .blk.closed .blk-h .chev{transform:rotate(-90deg)}
 @media print{.blk.closed .blk-body{display:block}}
 
-/* ── 表工具条：导出在表上方 + 表内搜索 ────────────────────────────── */
+/* ── 表工具条：导出在表上方 + 表内搜索 + 重要性水平开关 ────────────── */
 .tblbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 10px;
   padding:9px 11px;border:1px solid #e7e0d3;border-radius:14px;background:#fdfbf5}
+/* 分段开关：全部 / 仅超重要性水平。整组一个胶囊，选中的那块浮起来 */
+.seg{display:inline-flex;gap:2px;flex:0 0 auto;padding:3px;
+  border:1px solid #e7e0d3;border-radius:10px;background:#f7f3ea}
+.sbtn{border:0;background:transparent;color:#8b8373;cursor:pointer;font:inherit;
+  font-size:13px;line-height:1.4;padding:4px 11px;border-radius:7px;
+  transition:background .15s,color .15s}
+.sbtn:hover{color:var(--ink)}
+.sbtn.on{background:#fffefa;color:var(--ink);box-shadow:0 1px 3px rgba(38,49,43,.12)}
 .tblbar .exp{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;
   border:1px solid #cfdccf;background:#fff;color:var(--green);border-radius:9px;
   padding:7px 14px;font:inherit;font-size:13.5px;font-weight:650;cursor:pointer;

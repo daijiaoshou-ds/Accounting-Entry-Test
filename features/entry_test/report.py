@@ -45,7 +45,37 @@ from . import leads as lead_mod
 
 # 结果词 → 语气
 TONE = {"通过": "ok", "信息": "mute", "跳过": "mute", "警告": "warn", "问题": "bad",
-        "高": "bad", "中": "warn", "低": "mute"}
+        "高": "bad", "中": "warn", "低": "mute",
+        # 03 表「是否超过重要性水平」：是=该先看，否=性质成立但金额没到线
+        "是": "warn", "否": "mute"}
+
+# 03 表的列宽（px）。原账三十几列，等比分配会让"金额"和"备注"一样宽；
+# 给每个常见列一个按内容定的宽，认不出来的按名字猜，再兜底 96px。
+_COLUMN_WIDTH = {
+    "制单日期": 100, "月份": 58, "凭证编号": 160, "凭证号": 120, "凭证字号": 150,
+    "摘要": 320, "科目编码": 110, "一级科目": 130, "科目名称": 160, "会计科目": 150,
+    "借方金额": 118, "贷方金额": 118, "原币金额": 118,
+    "业务群": 86, "业务分类": 100, "异常原因": 280,
+    "是否超过重要性水平": 116, "最高优先级": 86,
+    "制单人": 80, "审核人": 80, "记账人": 80, "主管签字人": 92, "出纳签字人": 92,
+    "审核日期": 100, "系统名": 100, "年度": 62, "币种": 58, "备注": 160,
+    "部门名称": 100, "职员名称": 90, "客户名称": 150, "供应商名称": 150,
+    "项目名称": 120, "业务员": 76, "会计分录特征": 200, "置信度": 70, "判定来源": 80,
+}
+
+
+def _col_width(name: str) -> int:
+    if name in _COLUMN_WIDTH:
+        return _COLUMN_WIDTH[name]
+    if "日期" in name:
+        return 100
+    if "金额" in name:
+        return 118
+    if "摘要" in name or "备注" in name:
+        return 240
+    if "科目" in name:
+        return 150
+    return 96
 
 # 异常线索表在报告里最多显示这么多行；全量随文件内嵌，供「导出 Excel」
 LEAD_TABLE_LIMIT = 200
@@ -82,10 +112,9 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
     activities = profile.get("activities") or []
     months = integrity.get("months") or []
     items = leads_doc.get("leads") or []
-    # 未达重要性水平的不进正文，只进 03 节的折叠区。正文的条数、凭证数、高优先级
-    # 都只算达标的——否则"线索 16 条"里有一半金额比门槛还小，读者没法判断先看谁。
+    # 全部线索都进 03 节同一张表，靠「是否超过重要性水平」一列区分。KPI 的"线索"
+    # 也报全部——筛不筛是读者的事，报告不预先替他分两拨。
     below = [item for item in items if item.get("未达重要性水平")]
-    items = [item for item in items if not item.get("未达重要性水平")]
     errors = leads_doc.get("errors") or {}
     file_name = (state.get("input") or {}).get("filename") or ""
 
@@ -102,9 +131,7 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
     if items:
         verdict += f" · 线索 {len(items)} 条"
         if below:
-            verdict += f"，另有 {len(below)} 条未达重要性水平"
-    elif below:
-        verdict += f" · 没有达重要性水平的线索，{len(below)} 条未达"
+            verdict += f"（{len(below)} 条未达重要性水平）"
     else:
         verdict += " · 各项检验没发现值得单列的线索"
 
@@ -116,7 +143,7 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
         {"label": "业务活动", "value": f"{len(activities)}",
          "note": "上游清洗判出的桶"},
         {"label": "线索", "value": f"{len(items)}",
-         "note": (f"另有 {len(below)} 条未达" if below
+         "note": (f"{len(below)} 条未达" if below
                   else f"落在 {hits:,} 张凭证上")},
         {"label": "高优先级", "value": f"{high}",
          "note": "先看这几条" if high else "没有",
@@ -141,8 +168,7 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
                                   leads_doc.get("whitewash") or {},
                                   (state.get("input") or {}).get("filename") or "",
                                   ((leads_doc.get("stats") or {}).get("活动科目") or {}
-                                   ).get("materiality") or {},
-                                  below),
+                                   ).get("materiality") or {}),
         ],
     }
 
@@ -320,26 +346,27 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
                          errors: Dict[str, str],
                          white: Dict[str, Any],
                          name: str = "",
-                         mat: Optional[Dict[str, Any]] = None,
-                         below: Optional[List[Dict[str, Any]]] = None) -> Dict[str, Any]:
-    """03 异常线索：**一张表**，不再分五块。
+                         mat: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """03 异常线索：**一张表，原账的全部列**。
 
-    以前按层拆成 3.1–3.5，一块只说「几条」、明细推给 Excel；读者要回答"到底哪几行
-    有问题"，得在报告和表格之间来回对。现在把命中的**分录行**直接铺出来：
-    制单日期、凭证号、摘要、会计科目、借贷金额、业务活动、异常原因。
-    一张表能从头读到尾，也能按列筛。
+    **不挑列。** 以前只留九列（日期/凭证号/摘要/科目/借贷/业务活动/异常原因），
+    读者想核"制单人是谁""审核了吗""哪个部门"就得回原表搜。现在原样搬过来，
+    宽了就横向滚——审计员核对一笔分录时看的就是这些列。
+
+    **不分区。** 达重要性水平的与未达的都在同一张表里，只多一列「是否超过重要性
+    水平」。预先分成两拨等于替读者做了判断：他可能就想看那 19 条差一点的，也可能
+    只想看大的。表上方给一个「全部 / 仅超重要性水平」的开关，剩下的交给搜索框。
 
     报告只在表里放前 200 行（几千行的表没人读，还把文件撑大）；全量随文件内嵌，
     点「导出 Excel」拿到 CSV。
-
-    **未达重要性水平的另起一块，默认收起。** 它们性质成立（家不在本群、孤儿冲销），
-    只是金额没到线：删掉就是"9.9 万消失"，摊进正文又会把"哪几条真该先看"搅浑。
-    所以单列一区、给「金额 ÷ M」这个比值，要看的人展开，不看的人不影响正文。
     """
-    below = below or []
     columns = list(table.columns) if table is not None else list(detail_mod.TABLE_COLUMNS)
     total = int(len(table)) if table is not None else 0
-    vids = int(table["凭证号"].nunique()) if total else 0
+
+    # 凭证列按名字找：原账里可能叫「凭证编号」「凭证号」「凭证字号」，不写死
+    v_col = next((c for c in columns if "凭证" in str(c)), "")
+    vids = int(table[v_col].nunique()) if total and v_col else 0
+    over_col = "是否超过重要性水平"
 
     def cell(value: Any) -> str:
         if isinstance(value, float):
@@ -354,50 +381,59 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
         raw = [[(value if not isinstance(value, float) else round(float(value), 2))
                 for value in row] for row in table.itertuples(index=False)]
 
-    # 金额门槛要说出来：读者得知道"低于多少没进来"，否则没法判断这份清单全不全
     mat = mat or {}
     if total:
-        head = f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
+        head = (f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
+                "表中「是否超过重要性水平」为否的，是性质成立但金额没到线的。")
         if mat.get("amount"):
             if mat.get("revenue"):
                 tail = (f" × {mat['execution']:.0%}" if mat.get("execution") else "")
-                basis = (f"（重要性水平 = 营业收入 {mat['revenue'] / 1e4:,.1f} 万"
+                basis = (f"（营业收入 {mat['revenue'] / 1e4:,.1f} 万"
                          f" × {mat['rate']:.1%}{tail}）")
             else:
                 basis = "（硬阈值）"
             head += f"重要性水平 {mat['amount'] / 1e4:,.1f} 万{basis}"
     elif items:
-        # 有线索但没有分录行：只可能是全部未达（未达的不标行）
-        head = f"{len(items)} 条线索，均未达重要性水平。"
+        head = f"{len(items)} 条线索，但都没有落在分录行上。"
     else:
         head = "各项检验都没有发现值得单列的东西。"
-    if below:
-        head += (f" 另有 {len(below)} 条性质成立、金额未达重要性水平，"
-                 "收在下方折叠区。")
+
+    over_rows = 0
+    if total and over_col in columns:
+        idx = columns.index(over_col)
+        # 统计全量，不是前 200 行：表只显示前 200 行，但数字卡要说实话
+        over_rows = sum(1 for row in raw if str(row[idx]).strip() == "是")
 
     stats = [
         {"label": "线索", "value": f"{len(items)}"},
         {"label": "凭证", "value": f"{vids:,}"},
         {"label": "分录行", "value": f"{total:,}"},
-        {"label": "高优先级", "value": f"{sum(1 for i in items if i['优先级'] == '高')}"},
+        {"label": "超重要性水平", "value": f"{over_rows:,} 行"},
     ]
-    if below:
-        stats.append({"label": "未达（折叠）", "value": f"{len(below)}"})
     if mat.get("amount"):
         stats.append({"label": "重要性水平",
                       "value": f"{mat['amount'] / 1e4:,.1f} 万"})
 
+    # 列宽按名字给：原账三十几列，等比分配会让"金额"和"备注"一样宽
+    widths = [f"{_col_width(str(c))}px" for c in columns]
+    numeric = [i for i, c in enumerate(columns) if "金额" in str(c)]
+    badges = [columns.index(over_col)] if over_col in columns else []
+
     blocks: List[Dict[str, Any]] = []
     if total:
         blocks.append({
+            "segments": [
+                {"label": "全部", "value": "all", "on": True},
+                {"label": "仅超重要性水平", "value": "over"},
+            ],
             # 这张表是"逐行读"的，不是"扫一眼"的：行高压到 30px、表头吸顶、
             # 框高封顶 520px（约 16 行），剩下的在框内滚——200 行铺开有 6000px，
             # 谁都不会一路滚到底再滚回来找导出按钮
-            "table": {"columns": columns, "rows": shown,
-                      # 金额是第 5、6 列（从 0 数），科目只剩一列之后序号跟着前移
-                      "numeric": [4, 5],
-                      "widths": ["10.5%", "8%", "18%", "11%", "12.5%", "12.5%", "7.5%", "20%"],
-                      "dense": True, "max_h": "520px", "min_w": "980px",
+            "table": {"id": "leads-table", "columns": columns, "rows": shown,
+                      "numeric": numeric, "badges": badges,
+                      "widths": widths,
+                      "dense": True, "max_h": "520px",
+                      "min_w": f"{sum(_col_width(str(c)) for c in columns) + 24}px",
                       "filter": {"placeholder": "搜摘要 / 科目 / 凭证号"}},
             "export": {"columns": columns, "rows": raw, "total": total,
                        "shown": len(shown),
@@ -409,36 +445,6 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
             blocks.append({"placeholder":
                            "没有哪一行被标成异常。这只说明「没有显性异常」——真正混在大流里的"
                            "（高频、小额、规律化）要靠细节测试去函证、去盘点、去对合同。"})
-
-    if below:
-        m = float(mat.get("amount") or 0.0)
-        rows: List[List[str]] = []
-        for item in sorted(below, key=lambda x: -abs(float(x.get("金额") or 0))):
-            evidence = str(item.get("证据") or "").strip()
-            if len(evidence) > 72:
-                evidence = evidence[:71] + "…"
-            amount = abs(float(item.get("金额") or 0))
-            rows.append([
-                str(item.get("类型") or ""),
-                str(item.get("主体") or ""),
-                f"{amount:,.2f}",
-                f"{amount / m:.0%}" if m else "—",
-                evidence,
-            ])
-        blocks.append({
-            "heading": f"未达重要性水平（{len(below)} 条，点开看）",
-            "collapsed": True,
-            "note": (f"这些线索的判据成立，只是金额低于重要性水平 "
-                     f"{m / 1e4:,.1f} 万，所以不占正文的位置、也不标分录行。"
-                     "「占重要性水平」就是金额 ÷ 上面这个数：九成意味着只差一成，"
-                     "百分之几意味着分量很轻。它不折算任何分数——这一版每条线索只有"
-                     "有与没有，没有可打折的分。要逐条核，按凭证号回原账查即可。"),
-            "table": {"columns": ["类型", "主体", "金额", "占重要性水平", "证据"],
-                      "rows": rows,
-                      "numeric": [2],
-                      "widths": ["16%", "22%", "11%", "9%", "42%"],
-                      "dense": True, "max_h": "420px", "min_w": "860px"},
-        })
 
     if errors:
         blocks.append({"placeholder":
@@ -607,10 +613,11 @@ def _html_table(table: Dict[str, Any]) -> str:
         for row in rows)
     classes = [name for name, on in (("fixed", widths), ("dense", dense)) if on]
     klass = f" class='{' '.join(classes)}'" if classes else ""
+    ident = f" id='{table['id']}'" if table.get("id") else ""
     style = f" style='min-width:{min_w}'" if min_w else ""
     wrap = "tablewrap" + (" scroll" if max_h else "")
     wrap_style = f" style='max-height:{max_h}'" if max_h else ""
-    block = (f"<div class='{wrap}'{wrap_style}><table{klass}{style}>{colgroup}"
+    block = (f"<div class='{wrap}'{wrap_style}><table{ident}{klass}{style}>{colgroup}"
              f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")
     if max_h:
         # 溢出提示放在框外：放框里会被滚动条与圆角切掉（矩阵/树那两处踩过）
@@ -1019,6 +1026,8 @@ def _html_block(block: Dict[str, Any], sid: str = "", seq: int = 0) -> str:
         pieces.append(_html_composition(block["composition"]))
     # 导出按钮和搜索框放在表**上方**：表有几百行，按钮压到表底等于让人先滚到底
     bar: List[str] = []
+    if block.get("segments"):
+        bar.append(_html_segments(block["segments"]))
     if block.get("export"):
         bar.append(_html_export(block["export"]))
     if (block.get("table") or {}).get("filter"):
@@ -1057,6 +1066,17 @@ def _html_block(block: Dict[str, Any], sid: str = "", seq: int = 0) -> str:
             f"<span class='chev' aria-hidden='true'></span>"
             f"<span class='lbl'>{'展开' if folded else '收起'}</span></button></div>"
             f"<div class='blk-body' id='{body_id}'>{''.join(pieces)}</div></div>")
+
+
+def _html_segments(items: List[Dict[str, Any]]) -> str:
+    """表上方的小开关：全部 / 仅超重要性水平。默认「全部」，先给全貌再让人收窄。"""
+    buttons = "".join(
+        f"<button class='sbtn{' on' if item.get('on') else ''}' type='button' "
+        f"data-leads-filter='{html.escape(str(item.get('value') or ''))}' "
+        f"aria-pressed='{'true' if item.get('on') else 'false'}'>"
+        f"{html.escape(str(item.get('label') or ''))}</button>"
+        for item in items)
+    return f"<div class='seg' role='group' aria-label='按重要性水平筛选'>{buttons}</div>"
 
 
 def _html_export(data: Dict[str, Any]) -> str:

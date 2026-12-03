@@ -80,24 +80,45 @@
   window.addEventListener('resize',syncHints);
   syncHints();
 
-  // ── 表内搜索：200 行靠滚动条找「预付账款」，等于没找
+  // ── 异常线索表：搜索 + 「全部 / 仅超重要性水平」共用一个可见性状态
+  // 两件事都改「这一行显不显示」，各自写 tr.hidden 会互相覆盖：先筛"仅超重要性"，
+  // 再搜一个词，搜索那一遍会把被筛掉的行又放出来。所以合并到一个 apply 里。
   var search=document.getElementById('lead-search');
-  if(search){
-    var rows=[].slice.call(document.querySelectorAll('.tablewrap.scroll tbody tr'));
+  var leadsTable=document.getElementById('leads-table');
+  var segBtns=document.querySelectorAll('.sbtn[data-leads-filter]');
+  if(search&&leadsTable){
+    var rows=[].slice.call(leadsTable.tBodies[0].rows);
     var counter=document.getElementById('lead-count');
-    var total=rows.length;
+    var over=-1;
+    [].forEach.call(leadsTable.tHead.rows[0].cells,function(th,i){
+      if(th.textContent.trim()==='是否超过重要性水平'){over=i;}
+    });
+    var mode='all';
     var apply=function(){
       var q=search.value.trim().toLowerCase();
       var shown=0;
       rows.forEach(function(tr){
         var hit=!q||tr.textContent.toLowerCase().indexOf(q)>=0;
-        tr.hidden=!hit;
-        if(hit){shown++;}
+        var big=mode==='all'||(over>-1&&tr.cells[over]
+                               &&tr.cells[over].textContent.trim()==='是');
+        var on=hit&&big;
+        tr.hidden=!on;
+        if(on){shown++;}
       });
-      if(counter){counter.textContent=q?('显示 '+shown+' / '+total+' 行'):(total+' 行');}
+      if(counter){
+        counter.textContent=(q||mode!=='all')
+          ?('显示 '+shown+' / '+rows.length+' 行'):(rows.length+' 行');
+      }
       syncHints();
     };
     search.addEventListener('input',apply);
+    [].forEach.call(segBtns,function(b){
+      b.addEventListener('click',function(){
+        mode=b.getAttribute('data-leads-filter')||'all';
+        [].forEach.call(segBtns,function(x){x.classList.toggle('on',x===b);});
+        apply();
+      });
+    });
     apply();
   }
 

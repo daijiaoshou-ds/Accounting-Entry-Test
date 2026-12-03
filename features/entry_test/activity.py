@@ -35,7 +35,7 @@
 
 - **纵向（稀疏大额）**：这个科目在群里各桶平均占比 ≤1%。不看它属于谁，只看
   "这么少"——1,911 万的其他应收款只有 1 张凭证，就是这种形状。金额不设门槛：
-  够不上重要性水平的进报告折叠区，不消失。
+  够不上重要性水平的照样进表，「是否超过重要性水平」记「否」。
 - **横向（跨对抗群）**：它有家，家是别的群，而本群与那个群性质对抗（供应链↔销售，
   三者↔筹资）。跨对抗群的组合是结构性的错位，不看金额。
 
@@ -165,7 +165,7 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
     """群 × 科目 → 稀疏大额 / 跨对抗群。`bucket_of` 是 {凭证号: 业务活动}。
 
     `level` 是重要性水平（materiality.level）：**它不再决定线索存不存在，只决定
-    进正文还是折叠区**。横纵向两条判据都只看性质（家在不在别群、占比够不够低），
+    「是否超过重要性水平」**。横纵向两条判据都只看性质（家在不在别群、占比够不够低），
     金额只用于分档。
     """
     groups = groups or config()
@@ -249,7 +249,7 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
         info = groups[group]
         owner = home.get(subject)
         # 金额不是准入条件，只是轻重：跨群错位哪怕只有几千块，性质仍然是错的，
-        # 它进折叠区，不消失。
+        # 它照样进表，只是「是否超过重要性水平」记「否」。
         crossed = (owner is not None and owner != group
                    and owner in info["rivals"]
                    and subject not in info.get("exempt", ()))

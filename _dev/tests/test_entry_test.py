@@ -490,11 +490,11 @@ else:
         for key in ("业务活动", "凭证", "金额", "金额HHI", "对手方HHI", "判读"):
             check(key in act, f"画像行缺「{key}」")
 
-    # 标记表：原表列序一个不动，只在末尾加四列；行数与账一致
+    # 标记表：原表列序一个不动，只在末尾加标记列；行数与账一致
     marked = detail.build(journal, {"leads": [], "whitewash": {}})["序时账"]
     baseline = journal.write_back()
     check(list(marked.columns) == list(baseline.columns)
-          + ["是否异常", "异常原因", "最高优先级", "白名单放行"],
+          + ["是否异常", "是否超过重要性水平", "异常原因", "最高优先级", "白名单放行"],
           f"标记表列不对：{list(marked.columns)}")
     check(len(marked) == len(baseline) == 11604, f"行数该与原账一致：{len(marked)}")
     check((marked["是否异常"] == "").all(), "没有线索时不该有任何行被标异常")
@@ -505,7 +505,8 @@ else:
     marked = detail.build(journal, {"leads": [], "whitewash": {}},
                           {sample_vid: ("采购", "供应链")})["序时账"]
     check(list(marked.columns) == list(baseline.columns)
-          + ["业务活动", "业务群", "是否异常", "异常原因", "最高优先级", "白名单放行"],
+          + ["业务活动", "业务群", "是否异常", "是否超过重要性水平", "异常原因",
+             "最高优先级", "白名单放行"],
           f"带业务维度时列序不对：{list(marked.columns)}")
     first = journal.typed[v_col].astype(str).str.strip() == sample_vid
     check((marked.loc[first.values, "业务活动"] == "采购").all(), "业务活动没铺到行上")

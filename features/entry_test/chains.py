@@ -96,7 +96,7 @@ def detect(frame: pd.DataFrame,
            level: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """跑一遍跨期冲销。返回 {leads, stats}。
 
-    低于重要性水平的**不删**，只标 `未达重要性水平` 进报告折叠区：金额 12 万与
+    低于重要性水平的**不删**，只标 `未达重要性水平`（表里记「是否超过」= 否）：12 万与
     16 万之间的差别，不该决定一条孤儿冲销存不存在。stats 里同时给出 kept / below，
     报告要说清"一共几条、几条够大"。
     """
