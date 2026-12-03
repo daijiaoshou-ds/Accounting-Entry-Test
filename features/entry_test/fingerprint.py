@@ -167,7 +167,6 @@ def detect(frame: pd.DataFrame, vouchers: pd.DataFrame,
     stats = {"fingerprints": len(groups), "jumps": 0, "singletons": 0, "skipped": []}
 
     for key, items in groups.items():
-        label, _, subjects = key.partition("｜")
         if len(items) == 1:
             stats["singletons"] += 1
             continue
@@ -192,8 +191,11 @@ def detect(frame: pd.DataFrame, vouchers: pd.DataFrame,
         named = next((item["summary"] for item in items if item["summary"]), "")
         out.append(lead_mod.lead(
             layer=LAYER, kind=lead_mod.KIND_AMOUNT,
-            subject=named[:40] or label or "（无摘要）",
-            evidence=(f"同类 {len(items)} 张、金额中位数 {median:,.2f}；"
+            # 主体用凭证号而不是摘要：摘要动辄二三十字，报告「异常原因」列会变成
+            # "金额特征孤立（[冲销2024.12.31 记-1105号凭证]计提中利劳务外包…）"。
+            # 摘要本来就在表里那一列，理由写在证据里。
+            subject=str(worst["vid"]),
+            evidence=(f"{named[:24]}：同类 {len(items)} 张、金额中位数 {median:,.2f}；"
                       f"{worst['period'] or '某一期'} 这张 {worst['amount']:,.2f}，"
                       f"是中位数的 {worst['amount'] / median:.1f} 倍。"),
             vouchers=[worst["vid"]],

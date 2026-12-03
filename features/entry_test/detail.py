@@ -43,11 +43,16 @@ _WEIGHT = {"高": 0, "中": 1, "低": 2}
 
 
 def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
-          subjects: Optional[Iterable[Any]] = None) -> Dict[str, pd.Series]:
+          subjects: Optional[Iterable[Any]] = None,
+          whole_voucher: bool = False) -> Dict[str, pd.Series]:
     """按凭证号（和可选的科目列）算出五列标记，与传入序列等长、同序。
 
     线索带「限定科目」时只标这些科目的行：这类线索说的是"某个科目跑到别组去了"，
     问题在那个科目，不在整张凭证。不给 `subjects` 就退回"按凭证标全部行"。
+
+    `whole_voucher=True` 时忽略「限定科目」，凭证里所有行都标成异常——报告那张
+    表要的是**完整凭证**（借方在、贷方不在，读者看不出这笔业务是什么），哪一行是
+    主角由「异常原因」里的科目名指认。
 
     **未达重要性水平的线索也标行**，只是「是否超过重要性水平」记「否」。报告把它们
     与正文放在同一张表里，靠这一列区分——不折叠、不删行，读者自己筛。
@@ -90,6 +95,8 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
     def passes(vid: str, index: int) -> bool:
         if vid not in book:
             return False
+        if whole_voucher:
+            return True
         names = aim.get(vid)
         if not names or subj_series is None:
             return True
@@ -182,9 +189,12 @@ def leads_table(journal, leads_doc: Dict[str, Any],
 
     # 带上科目列：带「限定科目」的线索只标主角科目的行。一张 85 行的分摊凭证，
     # 标整张就是 85 行噪声，而要看的只是"长期应付款"那一行。
+    # 报告那张表例外：它要整张凭证（whole_voucher=True），否则读者看到的永远是
+    # 半张——借方在、贷方不在，判不了这笔业务是什么。
     s_col = mapping.get("subject") or ""
     flags = marks(leads_doc, src[v_col],
-                  src[s_col] if s_col and s_col in src.columns else None)
+                  src[s_col] if s_col and s_col in src.columns else None,
+                  whole_voucher=True)
     keep = (flags["是否异常"] == "是").to_numpy()
     if not keep.any():
         return pd.DataFrame(columns=TABLE_COLUMNS)

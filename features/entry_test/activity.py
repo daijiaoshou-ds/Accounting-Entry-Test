@@ -64,6 +64,11 @@ MEMBER_MIN = 10
 HOME_EFFECTIVE = 2.0
 # 这三类桶是机械凭证，科目构成由记账规则决定，不进点乘矩阵
 EXCLUDE = ("资金内部往来", "期末结转", "汇兑损益")
+# 这些科目在每个业务群都会出现，它们的"家"没有业务含义，不能拿来判"跑到别的活动"。
+# 应交税费是唯一确定的一类：采购有进项、销售有销项、薪酬有个税。C 账里它被点乘矩阵
+# 判给了供应链（采购凭证多），于是销售凭证里的销项税被报成"跨群错位" 2,405 万——纯误报。
+# 应付账款**不在**此列：它在销售群出现确实是采购与销售的边界没划清（B 账 41 张 974 万）。
+UNIVERSAL = ("应交税费",)
 # 群内占比低于它算"稀疏"
 RARE_SHARE = 0.01
 # 画像（"这个群靠什么科目认出来"）的最低份额：5% 约等于"这个群平均每 20 张凭证
@@ -149,6 +154,10 @@ def homes_of(rows: pd.DataFrame,
 
     out: Dict[str, str] = {}
     for subject in share.columns:
+        # 税费这类"每个群都有"的科目没有家，不进 home —— 否则横向检测会把它判给
+        # 凭证量最大的群，再从别的群里把它报出来
+        if str(subject).strip() in UNIVERSAL:
+            continue
         values = share[subject]
         hhi = float((values ** 2).sum())
         if hhi <= 0 or 1.0 / hhi > HOME_EFFECTIVE:
@@ -245,6 +254,8 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
     for item in share.itertuples(index=False):
         group, subject = str(item.群), str(item.科目)
         if float(item.金额) <= 0:          # 群里没发生过，谈不上稀疏或外来
+            continue
+        if subject.strip() in UNIVERSAL:   # 每个群都有的科目，没有"错位"可言
             continue
         info = groups[group]
         owner = home.get(subject)
