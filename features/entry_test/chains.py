@@ -168,7 +168,6 @@ def detect(frame: pd.DataFrame,
             amount=item["amount"],
             priority=("高" if item["amount"] >= high else ("低" if below else "中")),
             below=below,
-            weight=materiality.weight(item["amount"], threshold),
         ))
 
     # 盲区写进统计：有负数金额但没有冲销关键词的凭证，本层看不到

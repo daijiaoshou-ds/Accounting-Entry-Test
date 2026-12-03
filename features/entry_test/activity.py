@@ -166,7 +166,7 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
 
     `level` 是重要性水平（materiality.level）：**它不再决定线索存不存在，只决定
     进正文还是折叠区**。横纵向两条判据都只看性质（家在不在别群、占比够不够低），
-    金额只用于分档与 `金额权重`。
+    金额只用于分档。
     """
     groups = groups or config()
     if frame is None or frame.empty or not bucket_of or not groups:
@@ -300,7 +300,7 @@ def detect(frame: pd.DataFrame, bucket_of: Optional[Dict[str, str]] = None,
             evidence="；".join(why) + "。",
             vouchers=vids, count=len(vids), amount=amount,
             priority=("高" if amount >= high else ("低" if below else "中")),
-            below=below, weight=materiality.weight(amount, threshold)))
+            below=below))
 
     share_map = {(str(r.群), str(r.科目)): float(r.占比)
                  for r in share.itertuples(index=False)}

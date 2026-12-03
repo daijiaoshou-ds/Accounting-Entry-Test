@@ -43,14 +43,12 @@ def lead(*, layer: str, kind: str, subject: str, evidence: str,
          vouchers: Optional[Iterable[str]] = None, count: int = 0,
          amount: float = 0.0, priority: str = "中",
          scope: Optional[Iterable[str]] = None,
-         below: bool = False, weight: Optional[float] = None) -> Dict[str, Any]:
+         below: bool = False) -> Dict[str, Any]:
     """造一条线索。凭证去重但保序（顺序就是发现顺序，方便按时间翻）。
 
     `below` 标"未达重要性水平"：这类线索不删，报告里收进折叠区——金额 9.9 万与
-    10 万之间的差别，不该决定它存不存在。它们不标分录行，只在折叠区按线索列出。
-
-    `weight` 是金额权重 α（materiality.weight），只写进折叠区那一列给读者看
-    "离重要性水平还有多远"，不参与任何模块的得分。
+    10 万之间的差别，不该决定它存不存在。它们不标分录行，只在折叠区按线索列出，
+    折叠区写的是「金额 ÷ M」的比值，不是任何形式的分数。
     """
     seen: List[str] = []
     for vid in vouchers or []:
@@ -74,8 +72,6 @@ def lead(*, layer: str, kind: str, subject: str, evidence: str,
         out["限定科目"] = aim
     if below:
         out["未达重要性水平"] = True
-    if weight is not None and weight < 1.0:
-        out["金额权重"] = round(float(weight), 4)
     return out
 
 

@@ -334,7 +334,7 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
 
     **未达重要性水平的另起一块，默认收起。** 它们性质成立（家不在本群、孤儿冲销），
     只是金额没到线：删掉就是"9.9 万消失"，摊进正文又会把"哪几条真该先看"搅浑。
-    所以单列一区、给金额权重（离 M 还有多远），要看的人展开，不看的人不影响正文。
+    所以单列一区、给「金额 ÷ M」这个比值，要看的人展开，不看的人不影响正文。
     """
     below = below or []
     columns = list(table.columns) if table is not None else list(detail_mod.TABLE_COLUMNS)
@@ -417,12 +417,12 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
             evidence = str(item.get("证据") or "").strip()
             if len(evidence) > 72:
                 evidence = evidence[:71] + "…"
-            weight = item.get("金额权重")
+            amount = abs(float(item.get("金额") or 0))
             rows.append([
                 str(item.get("类型") or ""),
                 str(item.get("主体") or ""),
-                f"{float(item.get('金额') or 0):,.2f}",
-                f"{float(weight):.1%}" if weight is not None else "—",
+                f"{amount:,.2f}",
+                f"{amount / m:.0%}" if m else "—",
                 evidence,
             ])
         blocks.append({
@@ -430,13 +430,13 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
             "collapsed": True,
             "note": (f"这些线索的判据成立，只是金额低于重要性水平 "
                      f"{m / 1e4:,.1f} 万，所以不占正文的位置、也不标分录行。"
-                     "「金额权重」是按 e^(k(金额/M−1)) 算的衰减系数（金额到 M 的 70% 时"
-                     "保 20%，99% 时保 94.7%）：它只说明离门槛还有多远，不是线索的"
-                     "可信度。要逐条核，按凭证号回原账查即可。"),
-            "table": {"columns": ["类型", "主体", "金额", "金额权重", "证据"],
+                     "「占重要性水平」就是金额 ÷ 上面这个数：九成意味着只差一成，"
+                     "百分之几意味着分量很轻。它不折算任何分数——这一版每条线索只有"
+                     "有与没有，没有可打折的分。要逐条核，按凭证号回原账查即可。"),
+            "table": {"columns": ["类型", "主体", "金额", "占重要性水平", "证据"],
                       "rows": rows,
                       "numeric": [2],
-                      "widths": ["16%", "22%", "11%", "8%", "43%"],
+                      "widths": ["16%", "22%", "11%", "9%", "42%"],
                       "dense": True, "max_h": "420px", "min_w": "860px"},
         })
 
