@@ -521,6 +521,7 @@ table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:var(--car
   margin-right:6px;vertical-align:-1px}
 .lg-open{background:#3f7a61}.lg-stop{background:#b9b3a5}
 .lg-cycle{background:#c9b183}.lg-rev{background:#a8564a}.lg-sum{background:#dcd6c8}
+.lg-neg{background:#a8564a}
 @media print{
   body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .sheet{box-shadow:none;max-width:none;background:#fffdf8}

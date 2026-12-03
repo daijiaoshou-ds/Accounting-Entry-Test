@@ -150,6 +150,9 @@ def run_detect(ctx: Ctx) -> StageResult:
     的背景判断，归报告 1.2，不进异常清单、不标凭证行。
     """
     frame = engine.view(ctx.journal)
+    # 白名单之前留一份：期末结转凭证会被剔掉，而「利润从哪里来」那棵树要从
+    # 本年利润的结转行出发——它只能从原始视图取
+    raw = frame
     bucket_of = activity_of(ctx)
 
     # 白名单先剔：汇兑损益、结转期末损益、资金内部往来这类凭证的金额和科目组合
@@ -176,12 +179,13 @@ def run_detect(ctx: Ctx) -> StageResult:
     else:
         runners.insert(3, ("科目对", lambda: matrix.detect(
             table, rows, ctx.journal.schema.legacy(), side)))
-        if rows is not None:
-            # 连接图谱不是异常层：它只出画像，leads 为空
-            runners.append(("连接图谱", lambda: tree.detect(
-                rows, ctx.journal.schema.legacy())))
-        else:
-            ctx.log(f"  2.4 连接图谱没跑：{why}")
+
+    # 连接图谱不是异常层：它只出画像，leads 为空。没有对方科目行表时也跑——
+    # 「利润从哪里来」的第一层只需要期末结转凭证，不依赖上游。
+    runners.append(("连接图谱", lambda: tree.detect(
+        rows, ctx.journal.schema.legacy(), raw, bucket_of)))
+    if rows is None:
+        ctx.log(f"  2.4/2.5 缺对方科目行表：只出利润树的第一层（{why}）")
 
     found = []
     stats: Dict[str, Dict] = {}

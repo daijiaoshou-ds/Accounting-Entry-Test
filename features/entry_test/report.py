@@ -1210,6 +1210,8 @@ TREE_STYLE = {
     "cycle": ("#c9b183", "#fdf9ef"),
     "again": ("#b6b0a2", "#fbf9f4"),
     "sum":   ("#dcd6c8", "#ffffff"),
+    # 利润树里"转出去的成本费用"：与逆向同色，但语义是负号，不是方向冲突
+    "neg":   ("#a8564a", "#fdf3f1"),
 }
 
 
@@ -1259,8 +1261,9 @@ def _svg_tree(tree: Dict[str, Any]) -> str:
             f"<text x='{x + 11:.1f}' y='{float(node['y']):.1f}' class='{name_cls}' "
             f"font-weight='{weight}'>{html.escape(str(node['name']))}</text>")
         if node["flag"] != "root":
-            share = float(node["share"])
-            text = f"{round(share * 100)}%" if share >= 0.005 else "<1%"
+            # 利润树的成本费用是负数：百分比带符号，读者一眼看出"这是花出去的"
+            value = float(node["share"]) * 100
+            text = "≈0%" if abs(value) < 0.5 else f"{value:.0f}%"
             parts.append(
                 f"<text x='{x + box_w - 11:.1f}' y='{float(node['y']):.1f}' "
                 f"class='tr-pct' text-anchor='end'>{text}</text>")
@@ -1287,16 +1290,20 @@ def _html_tree(trees: List[Dict[str, Any]], labels: Dict[str, Any]) -> str:
             f"<div class='tr-cap'>{html.escape(str(tree['title']))} · "
             f"{html.escape(str(tree['root']))}</div>"
             f"{_svg_tree(tree)}</div>")
+    # 图例按实际出现的标记给：利润树才有"成本费用（负）"那一项
+    flags = {str(node.get("flag")) for tree in trees for node in tree.get("nodes") or []}
+    legend = ["<span><i class='lg-open'></i>继续展开</span>",
+              "<span><i class='lg-stop'></i>止（清晰科目 / 损益）</span>",
+              "<span><i class='lg-cycle'></i>环（回到路径上方）</span>",
+              "<span><i class='lg-rev'></i>逆向往来</span>",
+              "<span><i class='lg-sum'></i>其余科目合并</span>"]
+    if "neg" in flags:
+        legend.insert(1, "<span><i class='lg-neg'></i>成本费用（负）</span>")
     return (
         "<div class='tr-tabs'>" + "".join(tabs) + "</div>"
         + "<div class='tr-wrap'><div class='tr-panes'>" + "".join(panes) + "</div>"
         + "<div class='tr-more'>↕ 这一棵分支较多，框内可上下滚动</div></div>"
-        + "<div class='tr-legend'>"
-        + "<span><i class='lg-open'></i>继续展开</span>"
-        + "<span><i class='lg-stop'></i>止（清晰科目 / 损益）</span>"
-        + "<span><i class='lg-cycle'></i>环（回到路径上方）</span>"
-        + "<span><i class='lg-rev'></i>逆向往来</span>"
-        + "<span><i class='lg-sum'></i>其余科目合并</span></div>")
+        + "<div class='tr-legend'>" + "".join(legend) + "</div>")
 
 
 def _section_html(section: Dict[str, Any]) -> str:
