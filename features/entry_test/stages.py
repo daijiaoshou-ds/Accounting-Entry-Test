@@ -163,7 +163,7 @@ def run_detect(ctx: Ctx) -> StageResult:
     # 不同（比如有人拿未剔白名单的 frame 算），报告的"门槛 X 万"就对不上。
     lv = materiality.level(frame)
     runners = [("本福特", lambda: benford.detect(frame, bucket_of)),
-               ("金额孤立", lambda: fingerprint.detect(frame, vouchers)),
+               ("金额孤立", lambda: fingerprint.detect(frame, vouchers, bucket_of)),
                ("活动科目", lambda: activity.detect(frame, bucket_of, level=lv)),
                ("现金", lambda: cash.detect(frame)),
                ("孤儿冲销", lambda: chains.detect(frame, lv))]

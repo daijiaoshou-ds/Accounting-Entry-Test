@@ -9,6 +9,14 @@
 不用均值/标准差：一条 96.8 万就能把均值和方差一起拉走，把一个离群点变成
 "正常波动"。
 
+**只在"金额由政策/合同决定"的业务里看**（`PERIODIC`）：薪酬、折旧摊销、期间费用、
+利息支出。这四类的金额不是"这一单卖了多少"，而是"这个月该提多少、该付多少"。
+
+采购、销售、生产制造、研发、长期资产购建不看：多数企业以销定产、以销定购，同一个
+供应商每个月的采购额本来就随订单走，一年的发票金额跨十几倍是常态——那不是"跳变"，
+是"这个月买得多"。对这类业务做金额离群检测，一份全年账能报出近百条，全是噪声
+（实测：11,456 张凭证里 96 条跳变，84 条在采购）。
+
 **这一层只报金额孤立**。指纹本来能出三个信号（跳变 / 断档 / 新增），另外两个不做：
 
 - **新增指纹**（以前从没出现过的科目组合）在「科目对」那一块已经报了——
@@ -20,7 +28,7 @@
   核对计提表。
 
 样本量闸门：跳变要求该指纹 ≥6 张、覆盖其头尾月份的 60%——偶发的供应商入库单里
-出现一笔大额不是"跳"，那只是两笔不同的货。金额下限 5 万、与中位数的差 ≥5 万，
+出现一笔大额不是"跳"，那只是两笔不同的货。金额下限 5,000、与中位数的差 ≥5 万，
 几十块的波动在任何账上都有。
 """
 
@@ -28,7 +36,7 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 import pandas as pd
@@ -49,6 +57,13 @@ MIN_JUMP_PRESENCE = 0.60
 MIN_JUMP_SPAN = 4
 # 金额进全账前这么多名才叫"高优先级"
 HIGH_QUANTILE = 0.99
+
+# 只在"金额由政策或合同定"的业务里做跳变。桶名取自 bucket_taxonomy_v10：
+# 费用（父级，含能源场地/办公行政/市场销售/中介/治理五个子类）、薪酬、折旧摊销、
+# 利息支出。税费不在内：增值税与附加随销售额走，报"这个月税是平时 3 倍"没有意义。
+# 采购/销售/生产制造/成本结转/研发/长期资产购建/投资/筹资/往来，金额随单随项目，
+# 不做。
+PERIODIC = ("费用", "薪酬", "折旧摊销", "利息支出")
 
 _DIGITS = re.compile(r"\d+")
 
@@ -104,10 +119,23 @@ def robust_z(values: List[float], target: float) -> float:
     return 0.6745 * (target - median) / mad
 
 
-def detect(frame: pd.DataFrame, vouchers: pd.DataFrame) -> Dict[str, Any]:
-    """跑金额孤立。返回 {leads, stats}。"""
+def detect(frame: pd.DataFrame, vouchers: pd.DataFrame,
+           bucket_of: Optional[Dict[str, str]] = None) -> Dict[str, Any]:
+    """跑金额孤立。返回 {leads, stats}。
+
+    `bucket_of` 是 {凭证号: 业务活动}。给了就只在 `PERIODIC` 那几类里做——采购、
+    销售按月随订单走，金额本来就没有"常态"，进去只会制造噪声。不给（老调用、
+    测试）就跑全量，行为与以前一致。
+    """
     if frame.empty or vouchers.empty:
         return {"leads": [], "stats": {"fingerprints": 0, "jumps": 0}}
+
+    # 白名单内的凭证号。用集合而不是在循环里查 dict：11,456 张凭证要过一遍
+    scope = None
+    if bucket_of:
+        scope = {str(vid).strip() for vid, act in bucket_of.items()
+                 if str(act or "").strip() in PERIODIC}
+    skipped_scope = 0
 
     signatures = {str(vid): _subject_signature(group)
                   for vid, group in frame.groupby("vid", sort=False)}
@@ -115,6 +143,9 @@ def detect(frame: pd.DataFrame, vouchers: pd.DataFrame) -> Dict[str, Any]:
     missing_summary = 0
     for row in vouchers.itertuples(index=False):
         vid = str(getattr(row, "vid"))
+        if scope is not None and vid not in scope:
+            skipped_scope += 1
+            continue
         summary = str(getattr(row, "摘要") or "")
         if not summary.strip():
             missing_summary += 1
@@ -175,4 +206,7 @@ def detect(frame: pd.DataFrame, vouchers: pd.DataFrame) -> Dict[str, Any]:
             f"{missing_summary} 张凭证没有摘要，算不出指纹，这一层看不到它们")
     stats["pairs_checked"] = sum(1 for items in groups.values()
                                  if len(items) >= MIN_JUMP_SAMPLES)
+    # 口径写进统计：看了哪几类、因此放掉多少张——报告与复核都要能追溯
+    stats["scope"] = list(PERIODIC)
+    stats["skipped_scope"] = skipped_scope
     return {"leads": out, "stats": stats}
