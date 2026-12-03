@@ -317,7 +317,7 @@ figure svg{display:block;width:100%;height:auto}
 /* ── 表工具条：导出在表上方 + 表内搜索 + 重要性水平开关 ────────────── */
 .tblbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:20px 0 10px;
   padding:9px 11px;border:1px solid #e7e0d3;border-radius:14px;background:#fdfbf5}
-/* 分段开关：全部 / 仅超重要性水平。整组一个胶囊，选中的那块浮起来 */
+/* 分段开关：全部 / 仅超重要性水平 / 仅最终异常。整组一个胶囊，选中的那块浮起来 */
 .seg{display:inline-flex;gap:2px;flex:0 0 auto;padding:3px;
   border:1px solid #e7e0d3;border-radius:10px;background:#f7f3ea}
 .sbtn{border:0;background:transparent;color:#8b8373;cursor:pointer;font:inherit;

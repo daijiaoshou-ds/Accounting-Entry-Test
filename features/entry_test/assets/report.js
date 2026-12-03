@@ -80,7 +80,7 @@
   window.addEventListener('resize',syncHints);
   syncHints();
 
-  // ── 异常线索表：搜索 + 「全部 / 仅超重要性水平」共用一个可见性状态
+  // ── 异常线索表：搜索 + 「全部 / 仅超重要性水平 / 仅最终异常」共用一个可见性状态
   // 两件事都改「这一行显不显示」，各自写 tr.hidden 会互相覆盖：先筛"仅超重要性"，
   // 再搜一个词，搜索那一遍会把被筛掉的行又放出来。所以合并到一个 apply 里。
   var search=document.getElementById('lead-search');
@@ -89,9 +89,11 @@
   if(search&&leadsTable){
     var rows=[].slice.call(leadsTable.tBodies[0].rows);
     var counter=document.getElementById('lead-count');
-    var over=-1;
+    var over=-1,finalCol=-1;
     [].forEach.call(leadsTable.tHead.rows[0].cells,function(th,i){
-      if(th.textContent.trim()==='是否超过重要性水平'){over=i;}
+      var name=th.textContent.trim();
+      if(name==='是否超过重要性水平'){over=i;}
+      if(name==='最终异常凭证'){finalCol=i;}
     });
     var mode='all';
     var apply=function(){
@@ -99,8 +101,11 @@
       var shown=0;
       rows.forEach(function(tr){
         var hit=!q||tr.textContent.toLowerCase().indexOf(q)>=0;
-        var big=mode==='all'||(over>-1&&tr.cells[over]
-                               &&tr.cells[over].textContent.trim()==='是');
+        var big=mode==='all'
+          ||(mode==='over'&&over>-1&&tr.cells[over]
+             &&tr.cells[over].textContent.trim()==='是')
+          ||(mode==='final'&&finalCol>-1&&tr.cells[finalCol]
+             &&tr.cells[finalCol].textContent.trim()==='是');
         var on=hit&&big;
         tr.hidden=!on;
         if(on){shown++;}

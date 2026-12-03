@@ -109,7 +109,8 @@ review-guide.md  AI 复核口径
 ### 会计分录测试（`features/entry_test/`）
 
 阶段链：`link → read → integrity → profile → detect → review_leads → export`。
-`review_leads` 只把两类关系线索交给 AI（科目组合 / 活动科目），误报拒掉、保留汇入；
+`review_leads` 只把两类关系线索交给 AI（科目组合 / 活动科目），两类全部送（含未达
+重要性水平）；误报不删，留在 03 表里标「AI复核后修改=是」「最终异常凭证=否」。
 金额孤立 / 跨期冲销 / 现金收付是程序直出。
 
 文件全在自己目录里（`report.py` 的样式与脚本在 `assets/`），只从 `core.ledger`

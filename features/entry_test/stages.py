@@ -9,7 +9,7 @@
     detect     程序   第 2 步：分层检验（金额孤立 / 活动内科目 / 科目对 /
                        孤儿冲销）→ 线索；开跑前先按白名单剔掉机械凭证
     review_leads AI   只复核两类关系线索（科目组合 / 活动科目）：是不是误报
-    export     程序   误报移出、保留的继续列；报告 04 节逐条列复核
+    export     程序   误报留在 03 表里标 AI复核后修改=是、最终异常=否，不另开一节
 
 为什么 AI 只复核两类：这两类判的是"关系"（科目出现在哪个活动、和谁配对），
 业务上正不正常要读摘要和分录；金额孤立 / 跨期冲销 / 现金收付判的是"数量"，
@@ -249,9 +249,11 @@ REVIEW_VALUES = ("误报", "保留")
 
 REVIEW_HELP = (
     "只回答一个问题：这条线索是不是误报。\n"
-    "  · 业务上正常（例行结转、正常计提/调整、正常收付）→ 误报：从最终报告里移出\n"
-    "  · 不是误报 → 保留：留在最终报告里\n"
+    "  · 业务上正常（例行结转、正常计提/调整、正常收付）→ 误报：报告里标\n"
+    "    「AI复核后修改=是」「最终异常凭证=否」，仍留在 03 表里，不删除\n"
+    "  · 不是误报 → 保留：最终异常按重要性水平判定\n"
     "  · 拿不准 → 保留，note 以「疑似：」开头\n"
+    "队列是两类线索的全部，未达重要性水平的也送；重要性由程序标，不用你筛。\n"
     "只看凭证本身（成员 + 样张）：不用管业务分类，不用改桶，不写审计程序。\n"
     "整批处理完还有没判的 → journal submit <job> --empty --stage review_leads"
     "（弃权 = 未复核，线索仍留在报告里）。"
@@ -262,7 +264,8 @@ def review_leads(ctx: Ctx) -> ReviewRequest:
     """两类关系线索的复核面：科目组合异常、科目与业务活动不匹配。
 
     **只把这两类交给 AI**：金额孤立 / 跨期冲销 / 现金收付是数量判断，程序直出。
-    已交过结论的 key 不再出现；全交完这个阶段自动结束。
+    这两类里**全部**线索都送，包括未达重要性水平的——AI 只判"是不是误报"，
+    重不重要由程序在报告里标。已交过结论的 key 不再出现；全交完自动结束。
     """
     doc = ctx.load_json("leads.json", "detect") or {}
     frame = engine.view(ctx.journal)
@@ -286,8 +289,8 @@ def review_leads(ctx: Ctx) -> ReviewRequest:
 def run_export(ctx: Ctx) -> StageResult:
     """一份 HTML。**不再出 Excel。**
 
-    AI 复核的结论在这里落地：误报从 03 的异常表里移出，进 04 节逐条列；保留的继续
-    列；程序直出的三类原样列。误报不是删除——04 节带 note，不静默消失。
+    AI 复核的结论在这里落地：**不另开一节**，全部线索（含误报）都进 03 表；
+    误报标「AI复核后修改=是」「最终异常凭证=否」，读者按列筛，不静默删除。
     """
     report_integrity = ctx.load_json("integrity.json", "integrity") or {}
     report_profile = ctx.load_json("profile.json", "profile") or {}
@@ -298,13 +301,12 @@ def run_export(ctx: Ctx) -> StageResult:
     notes = {str(key): str((value or {}).get("note") or "")
              for key, value in (decision_doc.get("items") or {}).items()
              if isinstance(value, dict)}
-    kept, rejected, review_stats = cards_mod.apply(
+    marked, _rejected, review_stats = cards_mod.apply(
         raw_leads.get("leads") or [], decisions, notes)
     report_leads = dict(raw_leads)
-    report_leads["leads"] = kept
-    report_leads["counts"] = _count_by_layer(kept)
+    report_leads["leads"] = marked
+    report_leads["counts"] = _count_by_layer(marked)
     review = dict(review_stats)
-    review["rejected_items"] = rejected
 
     # 业务活动：报告里"业务活动"那列要它；拿不到就留空，不影响其余各列
     try:
@@ -322,6 +324,11 @@ def run_export(ctx: Ctx) -> StageResult:
     top = activities[0] if activities else {}
     lead_items = report_leads.get("leads") or []
     below_n = sum(1 for item in lead_items if item.get("未达重要性水平"))
+    final_items = [item for item in lead_items
+                   if not item.get("未达重要性水平")
+                   and str(item.get("复核") or "") != "误报"]
+    final_vouchers = len({str(vid) for item in final_items
+                          for vid in (item.get("凭证") or [])})
 
     stem = ctx.job.state["input"]["filename"].rsplit(".", 1)[0]
     out_dir = ctx.job.dir / "out" / "export"
@@ -331,7 +338,7 @@ def run_export(ctx: Ctx) -> StageResult:
 
     layers = report_leads.get("counts") or {}
     review_line = (f"复核：AI 复核 {review_stats['reviewed']} 条"
-                   f"（误报 {review_stats['rejected']} / 保留 {review_stats['kept']}"
+                   f"（改判 {review_stats['rejected']} / 保留 {review_stats['kept']}"
                    + (f"，其中疑似 {review_stats['suspicious']}"
                       if review_stats["suspicious"] else "")
                    + f"）；程序直出 {review_stats['direct']} 条"
@@ -346,6 +353,7 @@ def run_export(ctx: Ctx) -> StageResult:
            if top else ""),
         (f"线索：{len(lead_items)} 条（" + "、".join(f"{k} {v}" for k, v in layers.items()) + "）"
          + (f"，其中 {below_n} 条未达重要性水平" if below_n else "")
+         + f"；最终异常 {final_vouchers} 张凭证"
          if lead_items else "线索：三层都没发现"),
         review_line,
         f"异常线索表：{len(table):,} 行分录（报告显示前 200 行，可导出全量）",

@@ -46,7 +46,7 @@ from . import leads as lead_mod
 # 结果词 → 语气
 TONE = {"通过": "ok", "信息": "mute", "跳过": "mute", "警告": "warn", "问题": "bad",
         "高": "bad", "中": "warn", "低": "mute",
-        # 03 表「是否超过重要性水平」：是=该先看，否=性质成立但金额没到线
+        # 03 表的三列是/否：是=该先看 / 被 AI 改过 / 最终异常，否=没到线或没改
         "是": "warn", "否": "mute"}
 
 # 03 表的列宽（px）。原账三十几列，等比分配会让"金额"和"备注"一样宽；
@@ -56,7 +56,7 @@ _COLUMN_WIDTH = {
     "摘要": 320, "科目编码": 110, "一级科目": 130, "科目名称": 160, "会计科目": 150,
     "借方金额": 118, "贷方金额": 118, "原币金额": 118,
     "业务群": 86, "业务分类": 100, "异常原因": 280,
-    "是否超过重要性水平": 116, "最高优先级": 86, "复核": 84,
+    "是否超过重要性水平": 116, "AI复核后修改": 116, "最终异常凭证": 116,
     "制单人": 80, "审核人": 80, "记账人": 80, "主管签字人": 92, "出纳签字人": 92,
     "审核日期": 100, "系统名": 100, "年度": 62, "币种": 58, "备注": 160,
     "部门名称": 100, "职员名称": 90, "客户名称": 150, "供应商名称": 150,
@@ -109,8 +109,9 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
           generated_at: Optional[str] = None) -> Dict[str, Any]:
     """把各阶段的结果拼成报告模型。渲染器只认这个结构。
 
-    `review` 是 AI 复核摘要（`cards.apply` 的 stats + rejected_items）。传了就在
-    03 节后加 04「AI 复核」，并把 KPI/结论里的线索数解释成"复核后"的口径。
+    `review` 是 AI 复核统计（`cards.apply` 的 stats）。传了就把复核并进 03 节：
+    03 表用「AI复核后修改」「最终异常凭证」两列标出改判与最终结果，KPI/结论
+    按"复核后"的口径解释——不再单独开一节。
     """
     leads_doc = leads_doc or {}
     quality = integrity.get("quality") or {}
@@ -133,31 +134,38 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
     # 有问题的账别说"都平衡"：不平的那一项就在下面第三行，两句话自相矛盾
     if months and not problems:
         verdict += f" · {len(months)} 个月借贷都平衡"
+    # 最终异常：超过重要性水平、且没被 AI 拒。程序直出 / 未复核的线索 AI 没拒，
+    # 按原判算；误报不参与。一张凭证上任意一条达标就算这张凭证最终异常。
+    final_items = [item for item in items
+                   if not item.get("未达重要性水平")
+                   and str(item.get("复核") or "") != "误报"]
+    final_vouchers = len({str(vid) for item in final_items
+                          for vid in (item.get("凭证") or [])})
     if items:
         verdict += f" · 线索 {len(items)} 条"
-        if below:
-            verdict += f"（{len(below)} 条未达重要性水平）"
         if review and review.get("rejected"):
-            verdict += f"（AI 复核误报 {review['rejected']} 条已移出）"
+            verdict += f"（AI 改判 {review['rejected']} 条）"
+        verdict += f" · 最终异常 {final_vouchers} 张凭证"
     else:
         verdict += " · 各项检验没发现值得单列的线索"
 
     hits = len(lead_mod.voucher_rows(items))
-    high = sum(1 for item in items if item["优先级"] == "高")
     lead_note = (f"{len(below)} 条未达" if below
                  else f"落在 {hits:,} 张凭证上")
     if review and review.get("ai_total"):
         lead_note = (f"AI 复核 {review.get('reviewed', 0)} 条 · "
-                     f"误报 {review.get('rejected', 0)} 条已移出")
+                     f"改判 {review.get('rejected', 0)} 条")
+        if review.get("unreviewed"):
+            lead_note += f" · 未复核 {review['unreviewed']} 条"
     kpis = [
         {"label": "凭证", "value": f"{quality.get('vouchers', 0):,}",
          "note": f"{quality.get('rows', 0):,} 行分录"},
         {"label": "业务活动", "value": f"{len(activities)}",
          "note": "上游清洗判出的桶"},
         {"label": "线索", "value": f"{len(items)}", "note": lead_note},
-        {"label": "高优先级", "value": f"{high}",
-         "note": "先看这几条" if high else "没有",
-         "tone": "bad" if high else ""},
+        {"label": "最终异常", "value": f"{final_vouchers}",
+         "note": "超过重要性且未被 AI 拒",
+         "tone": "bad" if final_vouchers else ""},
     ]
 
     return {
@@ -180,8 +188,7 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
                                   ((leads_doc.get("stats") or {}).get("活动科目") or {}
                                    ).get("materiality") or {},
                                   review),
-        ] + ([_review_section(review)]
-             if review and review.get("ai_total") else []),
+        ],
     }
 
 
@@ -366,9 +373,9 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
     读者想核"制单人是谁""审核了吗""哪个部门"就得回原表搜。现在原样搬过来，
     宽了就横向滚——审计员核对一笔分录时看的就是这些列。
 
-    **不分区。** 达重要性水平的与未达的都在同一张表里，只多一列「是否超过重要性
-    水平」。预先分成两拨等于替读者做了判断：他可能就想看那 19 条差一点的，也可能
-    只想看大的。表上方给一个「全部 / 仅超重要性水平」的开关，剩下的交给搜索框。
+    **不分区、不另开复核节。** 达重要性水平的与未达的、AI 改判的与保留的都在同一
+    张表里：`是否超过重要性水平`、`AI复核后修改`、`最终异常凭证` 三列各自回答一个
+    问题，表上方给「全部 / 仅超重要性水平 / 仅最终异常」三个开关，读者自己收窄。
 
     报告只在表里放前 200 行（几千行的表没人读，还把文件撑大）；全量随文件内嵌，
     点「导出 Excel」拿到 CSV。
@@ -396,8 +403,17 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
 
     mat = mat or {}
     if total:
-        head = (f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
-                "表中「是否超过重要性水平」为否的，是性质成立但金额没到线的。")
+        head = f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
+        if review and review.get("ai_total"):
+            head += (f"AI 队列 {review.get('ai_total', 0)} 条，已复核 "
+                     f"{review.get('reviewed', 0)} 条，改判 {review.get('rejected', 0)} 条；"
+                     "改判的仍列在表里（AI复核后修改=是、最终异常凭证=否），"
+                     "不静默删除。最终异常 = 超过重要性水平且未被 AI 拒掉。")
+            if review.get("unreviewed"):
+                head += f"另有 {review['unreviewed']} 条未复核（保持原判）。"
+        else:
+            head += "本次没有 AI 复核结论；最终异常按重要性水平判定。"
+        head += "表中「是否超过重要性水平」为否的，是性质成立但金额没到线的。"
         if mat.get("amount"):
             if mat.get("monthly"):
                 tail = (f" × {mat['execution']:.0%}" if mat.get("execution") else "")
@@ -415,17 +431,22 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
     else:
         head = "各项检验都没有发现值得单列的东西。"
 
-    over_rows = 0
-    if total and over_col in columns:
-        idx = columns.index(over_col)
-        # 统计全量，不是前 200 行：表只显示前 200 行，但数字卡要说实话
-        over_rows = sum(1 for row in raw if str(row[idx]).strip() == "是")
+    def yes_rows(column: str) -> int:
+        """全量里这一列值为「是」的行数。统计全量，不是前 200 行。"""
+        if not total or column not in columns:
+            return 0
+        idx = columns.index(column)
+        return sum(1 for row in raw if str(row[idx]).strip() == "是")
+
+    over_rows = yes_rows(over_col)
+    final_rows = yes_rows("最终异常凭证")
 
     stats = [
         {"label": "线索", "value": f"{len(items)}"},
         {"label": "凭证", "value": f"{vids:,}"},
-        {"label": "分录行", "value": f"{total:,}"},
         {"label": "超重要性水平", "value": f"{over_rows:,} 行"},
+        {"label": "AI 改判", "value": f"{int((review or {}).get('rejected') or 0)} 条"},
+        {"label": "最终异常", "value": f"{final_rows:,} 行"},
     ]
     if mat.get("amount"):
         stats.append({"label": "重要性水平",
@@ -434,7 +455,8 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
     # 列宽按名字给：原账三十几列，等比分配会让"金额"和"备注"一样宽
     widths = [f"{_col_width(str(c))}px" for c in columns]
     numeric = [i for i, c in enumerate(columns) if "金额" in str(c)]
-    badges = [columns.index(over_col)] if over_col in columns else []
+    badges = [columns.index(c) for c in (over_col, "最终异常凭证")
+              if c in columns]
 
     blocks: List[Dict[str, Any]] = []
     if total:
@@ -442,6 +464,7 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
             "segments": [
                 {"label": "全部", "value": "all", "on": True},
                 {"label": "仅超重要性水平", "value": "over"},
+                {"label": "仅最终异常", "value": "final"},
             ],
             # 这张表是"逐行读"的，不是"扫一眼"的：行高压到 30px、表头吸顶、
             # 框高封顶 520px（约 16 行），剩下的在框内滚——200 行铺开有 6000px，
@@ -474,90 +497,31 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
                                  (white.get("by_reason") or {}).items())
                      + "。这些凭证的金额与科目组合由记账规则决定，不携带判断信息。")
     if review and review.get("ai_total"):
-        notes.append(f"AI 复核（04 节）只回答「是不是误报」："
-                     f"{review.get('reviewed', 0)} 条里拒掉 {review.get('rejected', 0)} 条，"
-                     "明细在 04；金额孤立、跨期冲销、现金收付为程序直出，未经 AI 复核。")
+        note = (f"AI 复核只回答「是不是误报」：已复核 {review.get('reviewed', 0)} 条，"
+                f"改判 {review.get('rejected', 0)} 条、保留 {review.get('kept', 0)} 条")
+        if review.get("suspicious"):
+            note += f"（其中疑似 {review['suspicious']} 条）"
+        note += (f"；程序直出 {review.get('direct', 0)} 条。改判的仍列在表里，"
+                 "没有从异常表里删掉；金额孤立、跨期冲销、现金收付本身就不进 AI 复核。")
+        notes.append(note)
+    else:
+        notes.append("本次没有 AI 复核结论：「AI复核后修改」均为否，"
+                     "「最终异常凭证」按重要性水平判定。")
 
     return {
         "id": "leads",
         "no": "03",
         "title": "异常线索",
-        "kicker": "命中的分录行，按行列出",
-        "note": "",
+        "kicker": "命中的分录行；AI 复核结果并进本表",
+        "note": ("最终异常 = 超过重要性水平且未被 AI 拒；AI 改判的线索保留在表里，"
+                 "标「AI复核后修改=是」「最终异常凭证=否」。一张凭证有多条线索时，"
+                 "任一条被改判就记「AI复核后修改=是」，最终异常仍看有没有没被拒的"
+                 "达标线索。"),
         "headline": head,
         "stats": stats,
         "blocks": blocks,
         "count": None,
         "footnotes": notes,
-    }
-
-
-def _review_section(review: Dict[str, Any]) -> Dict[str, Any]:
-    """04 AI 复核：只回答「是不是误报」。
-
-    AI 只判两类关系线索（科目组合、活动里的异常科目）；金额孤立 / 跨期冲销 / 现金
-    收付是程序直出。误报从 03 移出，但在这一节逐条列出——不静默消失。
-    """
-    rows: List[List[str]] = []
-    for item in review.get("rejected_items") or []:
-        amount = float(item.get("金额") or 0.0)
-        rows.append([
-            str(item.get("类型") or ""),
-            str(item.get("科目") or ""),
-            f"{int(item.get('张数') or 0)}",
-            f"{amount:,.2f}" if amount else "—",
-            str(item.get("复核依据") or ""),
-        ])
-
-    reviewed = int(review.get("reviewed") or 0)
-    rejected = int(review.get("rejected") or 0)
-    kept = int(review.get("kept") or 0)
-    suspicious = int(review.get("suspicious") or 0)
-    direct = int(review.get("direct") or 0)
-    unreviewed = int(review.get("unreviewed") or 0)
-
-    headline = (f"AI 复核 {reviewed} 条：误报 {rejected} 条移出异常表，保留 {kept} 条"
-                + (f"（其中疑似 {suspicious} 条）" if suspicious else "")
-                + f"；其余 {direct} 条为程序直出。")
-    if unreviewed:
-        headline += f" 还有 {unreviewed} 条未复核（保持原判）。"
-
-    stats = [
-        {"label": "AI 复核", "value": f"{reviewed}"},
-        {"label": "误报", "value": f"{rejected}"},
-        {"label": "保留", "value": f"{kept}"},
-        {"label": "疑似", "value": f"{suspicious}"},
-        {"label": "程序直出", "value": f"{direct}"},
-    ]
-
-    blocks: List[Dict[str, Any]] = []
-    if rows:
-        blocks.append({
-            "heading": "4.1 复核为误报的线索",
-            "note": "这些线索被 AI 判定为业务上正常，已从 03 的异常表移出；"
-                    "逐条列出，不静默消失。",
-            "table": {"columns": ["类型", "科目", "张数", "金额", "复核依据"],
-                      "rows": rows, "numeric": [3],
-                      "widths": ["22%", "18%", "7%", "13%", "40%"]},
-        })
-    else:
-        blocks.append({"placeholder": "AI 没有拒掉任何线索。"})
-
-    return {
-        "id": "review",
-        "no": "04",
-        "title": "AI 复核",
-        "kicker": "只回答「是不是误报」",
-        "note": "AI 只判两类关系线索（科目组合、活动里的异常科目）：业务上正常就拒，"
-                "不是误报就保留。它不评价业务分类、不改桶、不写审计程序。"
-                "金额孤立、跨期冲销、现金收付是程序直出，不在这一节。",
-        "headline": headline,
-        "stats": stats,
-        "blocks": blocks,
-        "footnotes": [
-            "误报不是删除：明细在这一节，03 的异常表里不再重复。",
-            "拿不准的条目保留并标「疑似」，仍进 03；「未复核」的条目也留在 03。",
-        ],
     }
 
 
@@ -1162,14 +1126,14 @@ def _html_block(block: Dict[str, Any], sid: str = "", seq: int = 0) -> str:
 
 
 def _html_segments(items: List[Dict[str, Any]]) -> str:
-    """表上方的小开关：全部 / 仅超重要性水平。默认「全部」，先给全貌再让人收窄。"""
+    """表上方的小开关：全部 / 仅超重要性水平 / 仅最终异常。默认「全部」，先给全貌再让人收窄。"""
     buttons = "".join(
         f"<button class='sbtn{' on' if item.get('on') else ''}' type='button' "
         f"data-leads-filter='{html.escape(str(item.get('value') or ''))}' "
         f"aria-pressed='{'true' if item.get('on') else 'false'}'>"
         f"{html.escape(str(item.get('label') or ''))}</button>"
         for item in items)
-    return f"<div class='seg' role='group' aria-label='按重要性水平筛选'>{buttons}</div>"
+    return f"<div class='seg' role='group' aria-label='按重要性与最终异常筛选'>{buttons}</div>"
 
 
 def _html_export(data: Dict[str, Any]) -> str:

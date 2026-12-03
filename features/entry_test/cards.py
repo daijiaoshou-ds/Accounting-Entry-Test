@@ -78,6 +78,9 @@ def keyed(leads: Sequence[Dict[str, Any]]
     同一科目可能在两条活动科目线索里出现（C 账的发出商品就在两条：供应链 8 张、
     费用 1 张）。key 不带群名，所以用序号区分；序号按线索在 leads.json 里的顺序，
     同一份输入重跑得到同一组 key。其余三类不编 key（不给 AI 看）。
+
+    **未达重要性水平的线索也编 key、也送复核**：AI 判的是"是不是误报"，不是
+    "重不重要"；金额有没有过线由程序在报告里标，AI 不需要先替它筛一遍。
     """
     picked = [(index, lead) for index, lead in enumerate(leads or [])
               if str(lead.get("类型") or "") in AI_TYPES]
@@ -306,7 +309,11 @@ def card_of(lead: Dict[str, Any], key: str,
 
 def build(frame: pd.DataFrame, leads: Sequence[Dict[str, Any]],
           skip: Optional[Iterable[str]] = None) -> List[Dict[str, Any]]:
-    """把两类线索做成卡片；`skip` 是已经交过结论的 key。"""
+    """把两类线索做成卡片；`skip` 是已经交过结论的 key。
+
+    队列是这两类的**全部**线索，包括未达重要性水平的：报告里再按重要性筛，
+    不在这里替 AI 筛。
+    """
     pairs = keyed(leads)
     if not pairs:
         return []
@@ -337,18 +344,20 @@ def apply(leads: Sequence[Dict[str, Any]],
           ) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], Dict[str, int]]:
     """把两档结论铺回线索清单。
 
-    - ``误报``：从 kept 里移出，进 rejected（报告 04 节逐条列，不静默消失）；
-    - ``保留``：留下，标 ``复核=保留``；note 以「疑似」开头时标 ``疑似``；
+    - ``误报``：**不删除**，标 ``复核=误报``，仍留在清单里——报告 03 表用
+      「AI复核后修改=是」「最终异常凭证=否」把它标出来；
+    - ``保留``：标 ``复核=保留``；note 以「疑似」开头时标 ``疑似``；
     - 没交：标 ``未复核``（保持原判，不当成确认）；
     - 程序直出的三类：标 ``程序直出``，不参与 AI 复核。
 
-    返回 (kept, rejected, stats)。stats 进报告 KPI 与 04 节。
+    返回 (marked, rejected, stats)。`marked` 是**全部**线索（含误报），
+    报告和明细都从它铺；`rejected` 只用于计数与排查，不再单独成节。
     """
     decisions = {str(k): str(v or "").strip()
                  for k, v in (decisions or {}).items()}
     notes = {str(k): str(v or "").strip() for k, v in (notes or {}).items()}
 
-    kept: List[Dict[str, Any]] = []
+    marked: List[Dict[str, Any]] = []
     rejected: List[Dict[str, Any]] = []
     stats = {"ai_total": 0, "reviewed": 0, "rejected": 0, "kept": 0,
              "suspicious": 0, "unreviewed": 0, "direct": 0}
@@ -361,20 +370,21 @@ def apply(leads: Sequence[Dict[str, Any]],
         if key is None:
             item["复核"] = "程序直出"
             stats["direct"] += 1
-            kept.append(item)
+            marked.append(item)
             continue
 
         stats["ai_total"] += 1
         if key not in decisions:
             item["复核"] = "未复核"
             stats["unreviewed"] += 1
-            kept.append(item)
+            marked.append(item)
             continue
 
         stats["reviewed"] += 1
         note = notes.get(key, "")
         if decisions[key] == "误报":
             stats["rejected"] += 1
+            item["复核"] = "误报"
             rejected.append({
                 "类型": kind,
                 "科目": subject_of(lead),
@@ -383,6 +393,7 @@ def apply(leads: Sequence[Dict[str, Any]],
                          if kind == lead_mod.KIND_ACTIVITY else 0.0),
                 "复核依据": note,
             })
+            marked.append(item)
             continue
 
         status = "疑似" if note.startswith("疑似") else "保留"
@@ -390,6 +401,6 @@ def apply(leads: Sequence[Dict[str, Any]],
         stats["kept"] += 1
         if status == "疑似":
             stats["suspicious"] += 1
-        kept.append(item)
+        marked.append(item)
 
-    return kept, rejected, stats
+    return marked, rejected, stats

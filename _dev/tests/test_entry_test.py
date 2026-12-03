@@ -263,7 +263,10 @@ check(list(mk["是否异常"]) == ["是", "是", ""], f"是否异常列不对：
 check(list(mk["异常原因"]) == ["金额特征孤立（付尾牙奖金）；跨期冲销",
                              "科目与业务活动不匹配（供应链 · 发出商品）", ""],
       f"异常原因该写清是哪一条：{list(mk['异常原因'])}")
-check(list(mk["最高优先级"]) == ["高", "低", ""], f"优先级该取最高：{list(mk['最高优先级'])}")
+check(list(mk["AI复核后修改"]) == ["否", "否", ""],
+      f"没交复核时 AI复核后修改该是「否」：{list(mk['AI复核后修改'])}")
+check(list(mk["最终异常凭证"]) == ["是", "是", ""],
+      f"超过重要性且没被 AI 拒，该是最终异常：{list(mk['最终异常凭证'])}")
 check(list(mk["白名单放行"]) == ["", "", "汇兑损益"], "白名单没标到行上")
 
 # ⑤′ 异常线索表：只显示前 200 行，全量随文件内嵌（导出按钮拿它拼 CSV）
@@ -549,8 +552,8 @@ else:
     marked = detail.build(journal, {"leads": [], "whitewash": {}})["序时账"]
     baseline = journal.write_back()
     check(list(marked.columns) == list(baseline.columns)
-          + ["是否异常", "是否超过重要性水平", "异常原因", "最高优先级", "复核",
-             "白名单放行"],
+          + ["是否异常", "是否超过重要性水平", "异常原因", "AI复核后修改",
+             "最终异常凭证", "白名单放行"],
           f"标记表列不对：{list(marked.columns)}")
     check(len(marked) == len(baseline) == 11604, f"行数该与原账一致：{len(marked)}")
     check((marked["是否异常"] == "").all(), "没有线索时不该有任何行被标异常")
@@ -562,7 +565,7 @@ else:
                           {sample_vid: ("采购", "供应链")})["序时账"]
     check(list(marked.columns) == list(baseline.columns)
           + ["业务活动", "业务群", "是否异常", "是否超过重要性水平", "异常原因",
-             "最高优先级", "复核", "白名单放行"],
+             "AI复核后修改", "最终异常凭证", "白名单放行"],
           f"带业务维度时列序不对：{list(marked.columns)}")
     first = journal.typed[v_col].astype(str).str.strip() == sample_vid
     check((marked.loc[first.values, "业务活动"] == "采购").all(), "业务活动没铺到行上")
@@ -632,7 +635,7 @@ check(activity_card["样张"] == ["A-1", "A-2"],
 check(any("主营业务成本 借 100.00" in line for line in activity_card["分录"]),
       f"样张没有分录：{activity_card['分录']}")
 
-kept, rejected, review_stats = cards_mod.apply(
+marked, rejected, review_stats = cards_mod.apply(
     review_leads,
     {"科目与业务活动不匹配/发出商品#1": "误报",
      "科目组合异常/资本公积": "保留"},
@@ -643,29 +646,55 @@ check(review_stats == {"ai_total": 3, "reviewed": 2, "rejected": 1, "kept": 1,
       f"复核统计不对：{review_stats}")
 check(len(rejected) == 1 and rejected[0]["科目"] == "发出商品",
       f"误报该进 rejected：{rejected}")
-check(all(item.get("复核") != "误报" for item in kept), "误报不该留在 kept")
-check(any(item.get("复核") == "疑似" for item in kept), "保留的疑似没标出来")
-check(any(item.get("复核") == "未复核" for item in kept), "没交的该标未复核")
-check(any(item.get("复核") == "程序直出" for item in kept), "跨期冲销该标程序直出")
+check(len(marked) == len(review_leads) == 4, "误报不该从清单里删掉")
+check(any(item.get("复核") == "误报" for item in marked), "误报该标出来")
+check(any(item.get("复核") == "疑似" for item in marked), "保留的疑似没标出来")
+check(any(item.get("复核") == "未复核" for item in marked), "没交的该标未复核")
+check(any(item.get("复核") == "程序直出" for item in marked), "跨期冲销该标程序直出")
 
-# 03 表：复核列跟着线索走（A-1 随误报一起移出，表里只剩 A-2/B-1/C-1）
-review_doc = {"leads": kept, "whitewash": {}}
-marked = detail.marks(review_doc, ["A-2", "B-1", "C-1"], None)
-check(list(marked["复核"]) == ["未复核", "疑似", "程序直出"],
-      f"复核列铺错了：{list(marked['复核'])}")
+# 03 表：误报留在表里，AI复核后修改=是、最终异常=否；
+# A-2 上还有一条未复核的达标线索，所以最终异常仍是「是」。
+review_doc = {"leads": marked, "whitewash": {}}
+marked_cols = detail.marks(review_doc, ["A-1", "A-2", "B-1", "C-1"], None)
+check(list(marked_cols["AI复核后修改"]) == ["是", "是", "否", "否"],
+      f"AI复核后修改列铺错了：{list(marked_cols['AI复核后修改'])}")
+check(list(marked_cols["最终异常凭证"]) == ["否", "是", "是", "是"],
+      f"最终异常列铺错了：{list(marked_cols['最终异常凭证'])}")
 
-# 报告 04 节：误报逐条列出，不静默消失
+# 未达重要性水平：即使 AI 保留，也不进最终异常
+below_doc = {"leads": [{"类型": "科目组合异常", "主体": "资本公积 · 混进费用",
+                        "凭证": ["D-1"], "未达重要性水平": True,
+                        "复核": "保留"}], "whitewash": {}}
+below_cols = detail.marks(below_doc, ["D-1"], None)
+check(list(below_cols["AI复核后修改"]) == ["否"], "未达重要性水平不该被算成 AI 修改")
+check(list(below_cols["最终异常凭证"]) == ["否"], "未达重要性水平不该进最终异常")
+
+# 报告 03 节：AI 复核并进表里，不再单独开 04 节
+review_table = pd.DataFrame({
+    "凭证号": ["A-1", "A-2", "B-1", "C-1"],
+    "摘要": ["结转成本", "结转成本", "股份支付", "冲销"],
+    "会计科目": ["发出商品", "发出商品", "资本公积", "其他应付款"],
+    "异常原因": ["科目与业务活动不匹配（供应链 · 发出商品）"] * 2
+                + ["科目组合异常（资本公积 · 混进费用）", "跨期冲销"],
+    "是否超过重要性水平": ["是", "是", "是", "是"],
+    "AI复核后修改": ["是", "是", "否", "否"],
+    "最终异常凭证": ["否", "是", "是", "是"],
+})
 review = dict(review_stats)
-review["rejected_items"] = rejected
 review_model = report_mod.build(
     {"feature_name": "会计分录测试", "input": {"filename": "小账.xlsx"}},
-    integrity.check(gap), doc, review_doc, None, review=review)
+    integrity.check(gap), doc, review_doc, review_table, review=review)
 review_html = report_mod.to_html(review_model)
-check(re.search(r"id=['\"]review['\"]", review_html), "报告缺 04 AI 复核一节")
-check("复核为误报的线索" in review_html, "04 节没列误报明细")
-check("结转成本" in review_html or rejected[0]["科目"] in review_html,
-      "04 节没带误报依据/科目")
-check("AI 复核 2 条" in review_html, "04 节统计不对")
+check(not re.search(r"id=['\"]review['\"]", review_html), "不该再开 04 AI 复核一节")
+check("复核为误报的线索" not in review_html, "不该再有误报明细表")
+check("AI复核后修改" in review_html and "最终异常凭证" in review_html,
+      "03 表缺 AI 复核两列")
+check("最高优先级" not in review_html, "03 表不该再显示最高优先级")
+check("仅最终异常" in review_html, "表上方缺「仅最终异常」开关")
+check("AI 队列 3 条" in review_html and "已复核 2 条" in review_html
+      and "改判 1 条" in review_html, "03 节头的复核统计不对")
+lead_stats = {s["label"]: s["value"] for s in review_model["sections"][2]["stats"]}
+check(lead_stats.get("最终异常") == "3 行", f"03 节统计缺最终异常行数：{lead_stats}")
 
 
 # ============================================================================
