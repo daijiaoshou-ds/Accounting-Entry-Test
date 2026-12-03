@@ -328,7 +328,7 @@ journal export  <job_id> --dest 输出目录
 │   ├── contra/                 #   对方科目分析（穷举 + 奥卡姆排序）
 │   ├── cleaning/               #   接对方科目 → 读表/分类/复核桶 → 写回
 │   ├── cashflow/               #   接上游 → 编表 → 复核 → 导出（含映射表 assets/cf）
-│   ├── entry_test/             #   会计分录测试（完整性 / 画像 / 检验）
+│   ├── entry_test/             #   会计分录测试（完整性 / 画像 / 检验 / AI 复核）
 │   └── cost/                   #   成本计算（占位，未接入）
 │
 ├── core/                       # 运行时内核：各功能共用，只有一份
@@ -483,4 +483,3 @@ pip install -r requirements-nn.txt -i https://mirrors.aliyun.com/pypi/simple/
 ## 📄 许可证
 
 MIT License
-

@@ -149,7 +149,7 @@ def cmd_env(args) -> Dict[str, Any]:
 
     repo = Path(jobflow_config.REPO_ROOT)
     features_dir = repo / "features"
-    # 复核口径跟功能目录一起走：有 `review-guide.md` 的功能才有（现在两个）
+    # 复核口径跟功能目录一起走：有 `review-guide.md` 的功能才有（现在三个）
     guides = {p.parent.name: str(p)
               for p in sorted(features_dir.glob("*/review-guide.md"))}
     return {

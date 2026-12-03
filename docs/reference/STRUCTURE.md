@@ -108,11 +108,17 @@ review-guide.md  AI 复核口径
 
 ### 会计分录测试（`features/entry_test/`）
 
+阶段链：`link → read → integrity → profile → detect → review_leads → export`。
+`review_leads` 只把两类关系线索交给 AI（科目组合 / 活动科目），误报拒掉、保留汇入；
+金额孤立 / 跨期冲销 / 现金收付是程序直出。
+
 文件全在自己目录里（`report.py` 的样式与脚本在 `assets/`），只从 `core.ledger`
 取读表与改桶结论：
 
 ```
 stages.py        阶段链 + 各步之间的数据交接
+cards.py         AI 复核卡片（只这两类：成员 / 样张 / 无桶）
+review-guide.md  AI 复核指导（流程 + 积累，不写判据）
 integrity.py     第 0 步 总体完整性（凭证号连续 / 按月借贷平衡 / 数据质量）
 profile.py       第 1 步 画像（业务活动 + 集中度）
 benford.py       本福特

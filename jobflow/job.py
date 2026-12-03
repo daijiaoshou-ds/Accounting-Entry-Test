@@ -470,13 +470,17 @@ class Job:
         })
 
         if waive:
+            # 有已有结论时别写"无改动"：前几批交过"误报/保留"，这一批只是把剩下的
+            # 弃权；报告里那些结论仍然生效，剩下的条目记「未复核」（entry_test）。
+            note = ("本批没有要改的（弃权）" if not existing
+                    else f"剩余未交，弃权（已有结论 {len(existing)} 条）")
             self.state.setdefault("stages", {})[sid] = {
                 "status": "done", "upstream": self._upstream(sid),
                 "hash": self.decision_hash(sid), "title": st.title,
                 "facts": {"count": len(existing)},
-                "note": "本批复核无改动（弃权）", "finished_at": _now()}
+                "note": note, "finished_at": _now()}
             self.save()
-            log(f"✔ {st.title}：这批没有要改的（{len(existing)} 条已有结论）")
+            log(f"✔ {st.title}：{note}")
         else:
             log(f"✔ {st.title}：采纳 {accepted} 条"
                 + (f"，驳回 {len(rejected)} 条" if rejected else ""))

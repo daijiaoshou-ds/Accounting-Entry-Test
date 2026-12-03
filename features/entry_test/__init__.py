@@ -43,7 +43,8 @@ def build() -> Feature:
     return Feature(
         id="entry_test",
         name="会计分录测试",
-        description="完整性（含金额首位分布背景）→ 业务活动画像 → 分块检验（金额特征孤立 / 科目与业务活动不匹配 / 科目组合异常 / 大额库存现金收付 / 跨期冲销），出一份报告",
+        description="完整性（含金额首位分布背景）→ 业务活动画像 → 分块检验（金额特征孤立 / 科目与业务活动不匹配 / 科目组合异常 / 大额库存现金收付 / 跨期冲销）；"
+                    "科目组合与活动科目由 AI 复核误报，其余程序直出",
         requires=s.REQUIRES,
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
         accepts_upstream=("cleaning",),
@@ -62,8 +63,11 @@ def build() -> Feature:
                   depends_on=("integrity",), run=s.run_profile),
             Stage(id="detect", title="分层检验：金额 / 科目组合 / 跨期冲销", actor="program",
                   depends_on=("profile",), run=s.run_detect),
+            Stage(id="review_leads", title="复核异常线索（科目组合 / 活动科目）",
+                  actor="ai", depends_on=("detect",),
+                  review=s.review_leads, help=s.REVIEW_HELP),
             Stage(id="export", title="出报告", actor="program",
-                  depends_on=("detect",), run=s.run_export),
+                  depends_on=("detect", "review_leads"), run=s.run_export),
         ),
         exports=(
             {"key": "result", "label": "会计分录测试报告（HTML）", "stage": "export"},

@@ -56,7 +56,7 @@ _COLUMN_WIDTH = {
     "摘要": 320, "科目编码": 110, "一级科目": 130, "科目名称": 160, "会计科目": 150,
     "借方金额": 118, "贷方金额": 118, "原币金额": 118,
     "业务群": 86, "业务分类": 100, "异常原因": 280,
-    "是否超过重要性水平": 116, "最高优先级": 86,
+    "是否超过重要性水平": 116, "最高优先级": 86, "复核": 84,
     "制单人": 80, "审核人": 80, "记账人": 80, "主管签字人": 92, "出纳签字人": 92,
     "审核日期": 100, "系统名": 100, "年度": 62, "币种": 58, "备注": 160,
     "部门名称": 100, "职员名称": 90, "客户名称": 150, "供应商名称": 150,
@@ -105,8 +105,13 @@ def _wan(value: Any) -> str:
 def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, Any],
           leads_doc: Optional[Dict[str, Any]] = None,
           table=None,
+          review: Optional[Dict[str, Any]] = None,
           generated_at: Optional[str] = None) -> Dict[str, Any]:
-    """把四个阶段的结果拼成报告模型。渲染器只认这个结构。"""
+    """把各阶段的结果拼成报告模型。渲染器只认这个结构。
+
+    `review` 是 AI 复核摘要（`cards.apply` 的 stats + rejected_items）。传了就在
+    03 节后加 04「AI 复核」，并把 KPI/结论里的线索数解释成"复核后"的口径。
+    """
     leads_doc = leads_doc or {}
     quality = integrity.get("quality") or {}
     activities = profile.get("activities") or []
@@ -132,19 +137,24 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
         verdict += f" · 线索 {len(items)} 条"
         if below:
             verdict += f"（{len(below)} 条未达重要性水平）"
+        if review and review.get("rejected"):
+            verdict += f"（AI 复核误报 {review['rejected']} 条已移出）"
     else:
         verdict += " · 各项检验没发现值得单列的线索"
 
     hits = len(lead_mod.voucher_rows(items))
     high = sum(1 for item in items if item["优先级"] == "高")
+    lead_note = (f"{len(below)} 条未达" if below
+                 else f"落在 {hits:,} 张凭证上")
+    if review and review.get("ai_total"):
+        lead_note = (f"AI 复核 {review.get('reviewed', 0)} 条 · "
+                     f"误报 {review.get('rejected', 0)} 条已移出")
     kpis = [
         {"label": "凭证", "value": f"{quality.get('vouchers', 0):,}",
          "note": f"{quality.get('rows', 0):,} 行分录"},
         {"label": "业务活动", "value": f"{len(activities)}",
          "note": "上游清洗判出的桶"},
-        {"label": "线索", "value": f"{len(items)}",
-         "note": (f"{len(below)} 条未达" if below
-                  else f"落在 {hits:,} 张凭证上")},
+        {"label": "线索", "value": f"{len(items)}", "note": lead_note},
         {"label": "高优先级", "value": f"{high}",
          "note": "先看这几条" if high else "没有",
          "tone": "bad" if high else ""},
@@ -168,8 +178,10 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
                                   leads_doc.get("whitewash") or {},
                                   (state.get("input") or {}).get("filename") or "",
                                   ((leads_doc.get("stats") or {}).get("活动科目") or {}
-                                   ).get("materiality") or {}),
-        ],
+                                   ).get("materiality") or {},
+                                  review),
+        ] + ([_review_section(review)]
+             if review and review.get("ai_total") else []),
     }
 
 
@@ -346,7 +358,8 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
                          errors: Dict[str, str],
                          white: Dict[str, Any],
                          name: str = "",
-                         mat: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                         mat: Optional[Dict[str, Any]] = None,
+                         review: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """03 异常线索：**一张表，原账的全部列**。
 
     **不挑列。** 以前只留九列（日期/凭证号/摘要/科目/借贷/业务活动/异常原因），
@@ -454,6 +467,17 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
         blocks.append({"placeholder":
                        "；".join(f"{name} 没跑成（{msg}）" for name, msg in errors.items())})
 
+    notes: List[str] = []
+    if white.get("count"):
+        notes.append(f"按风险白名单放过 {white['count']} 张凭证："
+                     + "、".join(f"{name} {count}" for name, count in
+                                 (white.get("by_reason") or {}).items())
+                     + "。这些凭证的金额与科目组合由记账规则决定，不携带判断信息。")
+    if review and review.get("ai_total"):
+        notes.append(f"AI 复核（04 节）只回答「是不是误报」："
+                     f"{review.get('reviewed', 0)} 条里拒掉 {review.get('rejected', 0)} 条，"
+                     "明细在 04；金额孤立、跨期冲销、现金收付为程序直出，未经 AI 复核。")
+
     return {
         "id": "leads",
         "no": "03",
@@ -464,11 +488,76 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
         "stats": stats,
         "blocks": blocks,
         "count": None,
-        "footnotes": ([f"按风险白名单放过 {white['count']} 张凭证："
-                       + "、".join(f"{name} {count}" for name, count in
-                                  (white.get("by_reason") or {}).items())
-                       + "。这些凭证的金额与科目组合由记账规则决定，不携带判断信息。"]
-                      if white.get("count") else []),
+        "footnotes": notes,
+    }
+
+
+def _review_section(review: Dict[str, Any]) -> Dict[str, Any]:
+    """04 AI 复核：只回答「是不是误报」。
+
+    AI 只判两类关系线索（科目组合、活动里的异常科目）；金额孤立 / 跨期冲销 / 现金
+    收付是程序直出。误报从 03 移出，但在这一节逐条列出——不静默消失。
+    """
+    rows: List[List[str]] = []
+    for item in review.get("rejected_items") or []:
+        amount = float(item.get("金额") or 0.0)
+        rows.append([
+            str(item.get("类型") or ""),
+            str(item.get("科目") or ""),
+            f"{int(item.get('张数') or 0)}",
+            f"{amount:,.2f}" if amount else "—",
+            str(item.get("复核依据") or ""),
+        ])
+
+    reviewed = int(review.get("reviewed") or 0)
+    rejected = int(review.get("rejected") or 0)
+    kept = int(review.get("kept") or 0)
+    suspicious = int(review.get("suspicious") or 0)
+    direct = int(review.get("direct") or 0)
+    unreviewed = int(review.get("unreviewed") or 0)
+
+    headline = (f"AI 复核 {reviewed} 条：误报 {rejected} 条移出异常表，保留 {kept} 条"
+                + (f"（其中疑似 {suspicious} 条）" if suspicious else "")
+                + f"；其余 {direct} 条为程序直出。")
+    if unreviewed:
+        headline += f" 还有 {unreviewed} 条未复核（保持原判）。"
+
+    stats = [
+        {"label": "AI 复核", "value": f"{reviewed}"},
+        {"label": "误报", "value": f"{rejected}"},
+        {"label": "保留", "value": f"{kept}"},
+        {"label": "疑似", "value": f"{suspicious}"},
+        {"label": "程序直出", "value": f"{direct}"},
+    ]
+
+    blocks: List[Dict[str, Any]] = []
+    if rows:
+        blocks.append({
+            "heading": "4.1 复核为误报的线索",
+            "note": "这些线索被 AI 判定为业务上正常，已从 03 的异常表移出；"
+                    "逐条列出，不静默消失。",
+            "table": {"columns": ["类型", "科目", "张数", "金额", "复核依据"],
+                      "rows": rows, "numeric": [3],
+                      "widths": ["22%", "18%", "7%", "13%", "40%"]},
+        })
+    else:
+        blocks.append({"placeholder": "AI 没有拒掉任何线索。"})
+
+    return {
+        "id": "review",
+        "no": "04",
+        "title": "AI 复核",
+        "kicker": "只回答「是不是误报」",
+        "note": "AI 只判两类关系线索（科目组合、活动里的异常科目）：业务上正常就拒，"
+                "不是误报就保留。它不评价业务分类、不改桶、不写审计程序。"
+                "金额孤立、跨期冲销、现金收付是程序直出，不在这一节。",
+        "headline": headline,
+        "stats": stats,
+        "blocks": blocks,
+        "footnotes": [
+            "误报不是删除：明细在这一节，03 的异常表里不再重复。",
+            "拿不准的条目保留并标「疑似」，仍进 03；「未复核」的条目也留在 03。",
+        ],
     }
 
 

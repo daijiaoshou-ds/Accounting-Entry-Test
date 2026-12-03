@@ -549,7 +549,8 @@ else:
     marked = detail.build(journal, {"leads": [], "whitewash": {}})["序时账"]
     baseline = journal.write_back()
     check(list(marked.columns) == list(baseline.columns)
-          + ["是否异常", "是否超过重要性水平", "异常原因", "最高优先级", "白名单放行"],
+          + ["是否异常", "是否超过重要性水平", "异常原因", "最高优先级", "复核",
+             "白名单放行"],
           f"标记表列不对：{list(marked.columns)}")
     check(len(marked) == len(baseline) == 11604, f"行数该与原账一致：{len(marked)}")
     check((marked["是否异常"] == "").all(), "没有线索时不该有任何行被标异常")
@@ -561,7 +562,7 @@ else:
                           {sample_vid: ("采购", "供应链")})["序时账"]
     check(list(marked.columns) == list(baseline.columns)
           + ["业务活动", "业务群", "是否异常", "是否超过重要性水平", "异常原因",
-             "最高优先级", "白名单放行"],
+             "最高优先级", "复核", "白名单放行"],
           f"带业务维度时列序不对：{list(marked.columns)}")
     first = journal.typed[v_col].astype(str).str.strip() == sample_vid
     check((marked.loc[first.values, "业务活动"] == "采购").all(), "业务活动没铺到行上")
@@ -569,6 +570,102 @@ else:
     # 没给业务的凭证留空，不能凭空补一个群
     others = marked.loc[~first.values, "业务群"]
     check((others == "").all(), f"没分类的行该留空：{others.unique()[:5]}")
+
+
+# ============================================================================
+# C. AI 复核卡片：只给两类关系线索；桶不进卡片；两档结论
+# ============================================================================
+from features.entry_test import cards as cards_mod  # noqa: E402
+
+review_frame = frame_of([
+    {"vid": "A-1", "subject": "主营业务成本", "debit": 100.0, "credit": 0.0,
+     "summary": "结转本月销售成本2501", "period": "2025-01"},
+    {"vid": "A-1", "subject": "发出商品", "debit": 0.0, "credit": 100.0,
+     "summary": "结转本月销售成本2501", "period": "2025-01"},
+    {"vid": "A-2", "subject": "主营业务成本", "debit": 50.0, "credit": 0.0,
+     "summary": "结转本月销售成本2502", "period": "2025-02"},
+    {"vid": "A-2", "subject": "发出商品", "debit": 0.0, "credit": 50.0,
+     "summary": "结转本月销售成本2502", "period": "2025-02"},
+    {"vid": "B-1", "subject": "管理费用", "debit": 30.0, "credit": 0.0,
+     "summary": "确认本期股份支付金额", "period": "2025-01"},
+    {"vid": "B-1", "subject": "资本公积", "debit": 0.0, "credit": 30.0,
+     "summary": "确认本期股份支付金额", "period": "2025-01"},
+])
+review_leads = [
+    {"类型": "科目与业务活动不匹配", "主体": "供应链 · 发出商品",
+     "凭证": ["A-1", "A-2"], "笔数": 2, "金额": 150.0, "优先级": "高"},
+    {"类型": "科目与业务活动不匹配", "主体": "费用 · 发出商品",
+     "凭证": ["A-2"], "笔数": 1, "金额": 50.0, "优先级": "中"},
+    {"类型": "科目组合异常", "主体": "资本公积 · 混进费用",
+     "凭证": ["B-1"], "笔数": 1, "金额": 0.0, "优先级": "高"},
+    {"类型": "跨期冲销", "主体": "C-1", "凭证": ["C-1"], "笔数": 1,
+     "金额": 10.0, "优先级": "低"},
+]
+
+check(cards_mod.subject_of(review_leads[0]) == "发出商品",
+      "活动科目的主体该只留科目")
+check(cards_mod.subject_of(review_leads[2]) == "资本公积",
+      "科目组合的主体该只留科目")
+keys = [key for _index, _lead, key in cards_mod.keyed(review_leads)]
+check(keys == ["科目与业务活动不匹配/发出商品#1",
+               "科目与业务活动不匹配/发出商品#2",
+               "科目组合异常/资本公积"],
+      f"key 编错了：{keys}")
+check(all("供应链" not in key and "费用" not in key for key in keys),
+      f"key 里不该有群名：{keys}")
+
+review_cards = cards_mod.build(review_frame, review_leads)
+check(len(review_cards) == 3, "只有两类线索该进复核")
+activity_card, pair_card = review_cards[0], review_cards[2]
+for banned in ("业务分类", "置信度", "供应链", "混进费用"):
+    check(banned not in json.dumps(activity_card, ensure_ascii=False)
+          and banned not in json.dumps(pair_card, ensure_ascii=False),
+          f"卡片里不该出现桶信息：{banned}")
+check(activity_card["金额"] == 150.0 and "该科目发生额" in activity_card["金额口径"],
+      "活动科目的金额口径不对")
+check("金额" not in pair_card and "不计金额" in pair_card["金额口径"],
+      "科目组合不该报金额")
+check(any("[结转本月销售成本#] 2 张" in line for line in activity_card["成员"]),
+      f"成员没按摘要模板分组：{activity_card['成员']}")
+check(activity_card["样张"] == ["A-1", "A-2"],
+      f"样张该只放凭证号：{activity_card['样张']}")
+check(any("主营业务成本 借 100.00" in line for line in activity_card["分录"]),
+      f"样张没有分录：{activity_card['分录']}")
+
+kept, rejected, review_stats = cards_mod.apply(
+    review_leads,
+    {"科目与业务活动不匹配/发出商品#1": "误报",
+     "科目组合异常/资本公积": "保留"},
+    {"科目组合异常/资本公积": "疑似：要看协议"},
+)
+check(review_stats == {"ai_total": 3, "reviewed": 2, "rejected": 1, "kept": 1,
+                       "suspicious": 1, "unreviewed": 1, "direct": 1},
+      f"复核统计不对：{review_stats}")
+check(len(rejected) == 1 and rejected[0]["科目"] == "发出商品",
+      f"误报该进 rejected：{rejected}")
+check(all(item.get("复核") != "误报" for item in kept), "误报不该留在 kept")
+check(any(item.get("复核") == "疑似" for item in kept), "保留的疑似没标出来")
+check(any(item.get("复核") == "未复核" for item in kept), "没交的该标未复核")
+check(any(item.get("复核") == "程序直出" for item in kept), "跨期冲销该标程序直出")
+
+# 03 表：复核列跟着线索走（A-1 随误报一起移出，表里只剩 A-2/B-1/C-1）
+review_doc = {"leads": kept, "whitewash": {}}
+marked = detail.marks(review_doc, ["A-2", "B-1", "C-1"], None)
+check(list(marked["复核"]) == ["未复核", "疑似", "程序直出"],
+      f"复核列铺错了：{list(marked['复核'])}")
+
+# 报告 04 节：误报逐条列出，不静默消失
+review = dict(review_stats)
+review["rejected_items"] = rejected
+review_model = report_mod.build(
+    {"feature_name": "会计分录测试", "input": {"filename": "小账.xlsx"}},
+    integrity.check(gap), doc, review_doc, None, review=review)
+review_html = report_mod.to_html(review_model)
+check(re.search(r"id=['\"]review['\"]", review_html), "报告缺 04 AI 复核一节")
+check("复核为误报的线索" in review_html, "04 节没列误报明细")
+check("结转成本" in review_html or rejected[0]["科目"] in review_html,
+      "04 节没带误报依据/科目")
+check("AI 复核 2 条" in review_html, "04 节统计不对")
 
 
 # ============================================================================

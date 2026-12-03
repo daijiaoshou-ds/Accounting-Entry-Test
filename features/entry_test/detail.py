@@ -41,11 +41,15 @@ import journal_io
 # 优先级排序：高在前
 _WEIGHT = {"高": 0, "中": 1, "低": 2}
 
+# 「复核」列的取值优先级：一张凭证同时命中 AI 线索与程序线索时，留更靠前的那个。
+# 误报不会出现在这里（它在报告 04 节，03 表只装复核后保留的与程序直出的）。
+_REVIEW_WEIGHT = {"程序直出": 0, "未复核": 1, "保留": 2, "疑似": 3}
+
 
 def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
           subjects: Optional[Iterable[Any]] = None,
           whole_voucher: bool = False) -> Dict[str, pd.Series]:
-    """按凭证号（和可选的科目列）算出五列标记，与传入序列等长、同序。
+    """按凭证号（和可选的科目列）算出六列标记，与传入序列等长、同序。
 
     线索带「限定科目」时只标这些科目的行：这类线索说的是"某个科目跑到别组去了"，
     问题在那个科目，不在整张凭证。不给 `subjects` 就退回"按凭证标全部行"。
@@ -71,7 +75,8 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
         kind = str(item["类型"])
         for vid in item["凭证"]:
             key, owner = str(vid).strip(), str(item.get("主体") or "").strip()
-            slot = book.setdefault(key, {"kinds": [], "priority": "低", "over": False})
+            slot = book.setdefault(key, {"kinds": [], "priority": "低",
+                                         "over": False, "review": ""})
             # 写「类型（主体）」：只写类型的话，报告里说「科目与业务活动不匹配 6 条」，
             # Excel 里 106 行都叫同一个名字，读者没法知道哪一行属于哪一条。
             # 主体本身就是凭证号时（现金收付、跨期冲销）没有额外信息，不重复抄。
@@ -80,6 +85,12 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
                 slot["kinds"].append(label)
             if _WEIGHT.get(item["优先级"], 3) < _WEIGHT.get(slot["priority"], 3):
                 slot["priority"] = item["优先级"]
+            # AI 复核结论：保留 / 疑似 / 未复核 / 程序直出。一张凭证上多条线索时，
+            # 取更靠前的那个（疑似 > 保留 > 未复核 > 程序直出）。
+            status = str(item.get("复核") or "").strip()
+            if (_REVIEW_WEIGHT.get(status, -1)
+                    > _REVIEW_WEIGHT.get(slot["review"], -1)):
+                slot["review"] = status
             # 一张凭证上有任意一条达标的线索，这张凭证就算"超过重要性水平"——
             # 读者筛这一列是想找"值得先看的那批"，不是想看"每一行自己的金额"
             if not item.get("未达重要性水平"):
@@ -116,13 +127,17 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
                                for v, flag in zip(series, hit)], index=idx),
         "最高优先级": pd.Series([book[v]["priority"] if flag else ""
                                 for v, flag in zip(series, hit)], index=idx),
+        # AI 复核：保留 / 疑似 / 未复核 / 程序直出。空串只出现在没被任何线索
+        # 命中的行；这张表只装命中的行，所以正常都该有值。
+        "复核": pd.Series([book[v]["review"] if flag else ""
+                          for v, flag in zip(series, hit)], index=idx),
         "白名单放行": pd.Series([white.get(v, "") for v in series], index=idx),
     }
 
 
 def build(journal, leads_doc: Dict[str, Any],
           biz: Optional[Dict[str, Any]] = None) -> Dict[str, pd.DataFrame]:
-    """一张表：原序时账 + 六列。
+    """一张表：原序时账 + 七列。
 
     用 `journal.write_back` 而不是自己 copy：它认得哪些列是读表时算出来的中间列
     （折算的借方/贷方），交付物里不该出现。
@@ -170,13 +185,15 @@ def leads_table(journal, leads_doc: Dict[str, Any],
     以前只挑九列（日期/凭证号/摘要/科目/借贷/业务活动/异常原因），读者想核对
     "制单人是谁""审核了吗""部门是哪个"就得回原表搜。现在原样搬过来，宽就横向滚。
 
-    标记列四列，接在最后：
+    标记列五列，接在最后：
 
         业务群              供应链 / 销售 / 费用 / 筹资，不属于任何群为空
         是否异常            是
         是否超过重要性水平  是 / 否（这张凭证上有任意一条达标的线索就算"是"）
         异常原因            类型（主体），多条用「；」连
         最高优先级          高 / 中 / 低
+        复核                AI 只判两类关系线索：保留 / 疑似 / 未复核；
+                            其余三类程序直出
 
     **整列都空的字段不摆**：原账常有一半列（备注、项目名称、业务员）整列是空的，
     留着只会把表撑宽，读者还得一路横滑过去找有内容的列。
@@ -239,6 +256,7 @@ def leads_table(journal, leads_doc: Dict[str, Any],
 
     # 标记列挪到最前：原账三十几列、三千多像素宽，把「异常原因」放在最右等于让读者
     # 每次横滚到底。第一眼要读的是"为什么异常、重不重要"，凭证细节往右翻。
-    front = [c for c in ("异常原因", "是否超过重要性水平", "最高优先级", "业务群")
+    front = [c for c in ("异常原因", "是否超过重要性水平", "最高优先级",
+                         "复核", "业务群")
              if c in out.columns]
     return out[front + [c for c in out.columns if c not in front]]
