@@ -263,8 +263,8 @@ check(list(mk["是否异常"]) == ["是", "是", ""], f"是否异常列不对：
 check(list(mk["异常原因"]) == ["金额特征孤立（付尾牙奖金）；跨期冲销",
                              "科目与业务活动不匹配（供应链 · 发出商品）", ""],
       f"异常原因该写清是哪一条：{list(mk['异常原因'])}")
-check(list(mk["AI复核后修改"]) == ["否", "否", ""],
-      f"没交复核时 AI复核后修改该是「否」：{list(mk['AI复核后修改'])}")
+check(list(mk["AI复核后修改"]) == ["未复核", "未复核", ""],
+      f"没交复核时 AI复核后修改该是「未复核」：{list(mk['AI复核后修改'])}")
 check(list(mk["最终异常凭证"]) == ["是", "是", ""],
       f"超过重要性且没被 AI 拒，该是最终异常：{list(mk['最终异常凭证'])}")
 check(list(mk["白名单放行"]) == ["", "", "汇兑损益"], "白名单没标到行上")
@@ -656,7 +656,7 @@ check(any(item.get("复核") == "程序直出" for item in marked), "跨期冲�
 # A-2 上还有一条未复核的达标线索，所以最终异常仍是「是」。
 review_doc = {"leads": marked, "whitewash": {}}
 marked_cols = detail.marks(review_doc, ["A-1", "A-2", "B-1", "C-1"], None)
-check(list(marked_cols["AI复核后修改"]) == ["是", "是", "否", "否"],
+check(list(marked_cols["AI复核后修改"]) == ["是", "是", "否", "程序直出"],
       f"AI复核后修改列铺错了：{list(marked_cols['AI复核后修改'])}")
 check(list(marked_cols["最终异常凭证"]) == ["否", "是", "是", "是"],
       f"最终异常列铺错了：{list(marked_cols['最终异常凭证'])}")
@@ -668,6 +668,17 @@ below_doc = {"leads": [{"类型": "科目组合异常", "主体": "资本公积 
 below_cols = detail.marks(below_doc, ["D-1"], None)
 check(list(below_cols["AI复核后修改"]) == ["否"], "未达重要性水平不该被算成 AI 修改")
 check(list(below_cols["最终异常凭证"]) == ["否"], "未达重要性水平不该进最终异常")
+
+# 没交结论 ≠ 复核后保留：表里必须写「未复核」，否则看起来像 AI 看过了
+unreviewed_doc = {"leads": [{"类型": "科目组合异常",
+                             "主体": "长期应付款 · 混进费用",
+                             "凭证": ["E-1"], "复核": "未复核"}],
+                  "whitewash": {}}
+unreviewed_cols = detail.marks(unreviewed_doc, ["E-1"], None)
+check(list(unreviewed_cols["AI复核后修改"]) == ["未复核"],
+      f"没交结论该写未复核：{list(unreviewed_cols['AI复核后修改'])}")
+check(list(unreviewed_cols["最终异常凭证"]) == ["是"],
+      "未复核保持原判，超过重要性水平仍是最终异常")
 
 # 报告 03 节：AI 复核并进表里，不再单独开 04 节
 review_table = pd.DataFrame({

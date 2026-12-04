@@ -13,7 +13,9 @@
     异常原因          命中的线索，「类型（主体）」多条用「；」连
                       （科目与业务活动不匹配（供应链·发出商品）；跨期冲销）
     是否超过重要性水平 是 / 否（这张凭证上有任意一条达标的线索就算「是」）
-    AI复核后修改       是 / 否（是=AI 把这张凭证上的某条线索判成误报）
+    AI复核后修改       是 / 否 / 未复核 / 程序直出
+                        （是=AI 判为误报；否=复核后保留；未复核=没交结论；
+                        程序直出=金额 / 跨期 / 现金，不进 AI 队列）
     最终异常凭证       是 / 否（超过重要性水平，且 AI 没拒）
     白名单放行        被白名单放过的，写原因（资金内部往来）；正常行为空
 
@@ -71,20 +73,32 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
     book: Dict[str, Dict[str, Any]] = {}
     for item in leads_doc.get("leads") or []:
         kind = str(item["类型"])
-        status = str(item.get("复核") or "").strip()
+        # 没写「复核」= 没交结论（不是"复核后保留"）。程序直出的三类由
+        # cards.apply 写成「程序直出」，所以这里能区分。
+        status = str(item.get("复核") or "").strip() or "未复核"
         for vid in item["凭证"]:
             key, owner = str(vid).strip(), str(item.get("主体") or "").strip()
             slot = book.setdefault(key, {"kinds": [], "over": False,
-                                         "changed": False, "final": False})
+                                         "final": False, "review": ""})
             # 写「类型（主体）」：只写类型的话，报告里说「科目与业务活动不匹配 6 条」，
             # Excel 里 106 行都叫同一个名字，读者没法知道哪一行属于哪一条。
             # 主体本身就是凭证号时（现金收付、跨期冲销）没有额外信息，不重复抄。
             label = kind if owner == key or not owner else f"{kind}（{owner}）"
             if label not in slot["kinds"]:
                 slot["kinds"].append(label)
-            # AI 复核后修改：这张凭证上有任意一条被 AI 判为误报，就记「是」。
+            # 「AI复核后修改」不能只有是/否：没交结论（未复核）和复核后保留是
+            # 两件事。前者是"AI 没看过"，不能读成"AI 看过了、认为没问题"。
             if status == "误报":
-                slot["changed"] = True
+                slot["review"] = "是"
+            elif status in ("保留", "疑似"):
+                if slot["review"] in ("", "未复核", "程序直出"):
+                    slot["review"] = "否"
+            elif status == "未复核":
+                if slot["review"] in ("", "程序直出"):
+                    slot["review"] = "未复核"
+            elif status == "程序直出":
+                if not slot["review"]:
+                    slot["review"] = "程序直出"
             # 「是否超过重要性水平」只看金额，AI 改判不改变这个事实。
             if not item.get("未达重要性水平"):
                 slot["over"] = True
@@ -122,9 +136,10 @@ def marks(leads_doc: Dict[str, Any], keys: Iterable[Any],
              for v, flag in zip(series, hit)], index=idx),
         "异常原因": pd.Series(["；".join(book[v]["kinds"]) if flag else ""
                                for v, flag in zip(series, hit)], index=idx),
-        # AI 改过原判（误报）= 是；保留 / 疑似 / 未复核 / 程序直出 = 否。
+        # 是=误报；否=复核后保留（含疑似）；未复核=没交结论；程序直出=三类
+        # 不进 AI 队列的线索。不能把后两者压成「否」，否则看起来像 AI 看过了。
         "AI复核后修改": pd.Series(
-            [("是" if book[v]["changed"] else "否") if flag else ""
+            [book[v]["review"] if flag else ""
              for v, flag in zip(series, hit)], index=idx),
         # 超过重要性且 AI 没拒 = 最终异常。空串只出现在没被任何线索命中的行。
         "最终异常凭证": pd.Series(
@@ -190,8 +205,9 @@ def leads_table(journal, leads_doc: Dict[str, Any],
         业务群              供应链 / 销售 / 费用 / 筹资，不属于任何群为空
         是否超过重要性水平  是 / 否（这张凭证上有任意一条达标的线索就算"是"）
         异常原因            类型（主体），多条用「；」连
-        AI复核后修改        是 / 否（是=AI 判为误报；保留 / 疑似 / 未复核 /
-                            程序直出都记「否」）
+        AI复核后修改        是 / 否 / 未复核 / 程序直出
+                            （是=误报；否=复核后保留；未复核=没交结论；
+                            程序直出=三类不进 AI 队列的线索）
         最终异常凭证        是 / 否（超过重要性水平且 AI 没拒）
 
     **整列都空的字段不摆**：原账常有一半列（备注、项目名称、业务员）整列是空的，
