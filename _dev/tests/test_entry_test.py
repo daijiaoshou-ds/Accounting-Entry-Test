@@ -31,6 +31,7 @@ import journal_io  # noqa: E402
 from features.entry_test import benford, cash, chains, detail, engine, fingerprint  # noqa: E402
 from features.entry_test import activity, integrity, matrix, materiality, whitewash  # noqa: E402
 from features.entry_test import profile  # noqa: E402
+from features.entry_test import report_v2  # noqa: E402
 from features.entry_test import leads as leads_mod  # noqa: E402
 from features.entry_test import report as report_mod  # noqa: E402  （测试里 report 是个局部变量）
 
@@ -235,6 +236,10 @@ check("命中的线索" not in rich_html, "凭证明细不该出现在画像里"
 check("2.4 科目流向矩阵" in rich_html, "画像里缺 2.4 科目流向矩阵")
 check(rich_html.count("data-c=") == 4, f"矩阵格子数不对：{rich_html.count('data-c=')}")
 check("构成之和" in rich_html, "矩阵底行缺「构成之和」")
+# v2 的流向图/矩阵切换条必须在两个 view 外面，否则切到矩阵后按钮跟着隐藏，回不去
+_v2_block = report_v2._block_html({"matrix": small_grid}, 0)
+check("<div class='views'><div class='view-switch'>" in _v2_block,
+      "v2 的切换条该在两个 view 外面")
 # 2.5 连接图谱
 check("2.5 科目连接树" in rich_html, "画像里缺 2.5 科目连接树")
 check("tr-tab" in rich_html and rich_html.count("tr-pane") >= 2, "树上没有切换标签")

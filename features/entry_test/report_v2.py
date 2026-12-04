@@ -395,10 +395,7 @@ def _sankey(grid: Dict[str, Any]) -> str:
     return (
         "<div class='sk-wrap'><div class='sk-tools'>"
         f"<span class='sk-hint'>{hint}</span>"
-        "<span class='sk-seg'>"
-        "<button type='button' class='on' data-view='sk'>流向图</button>"
-        "<button type='button' data-view='mx'>矩阵</button>"
-        "</span></div>"
+        "</div>"
         f"<div class='sk-scroll'>{''.join(parts)}</div>"
         "<div class='sk-legend'>"
         "<span><i style='background:var(--jade)'></i>来源色（带子颜色跟随来源科目）</span>"
@@ -819,9 +816,15 @@ def _block_html(block: Dict[str, Any], seq: int, sid: str = "") -> str:
     if block.get("composition"):
         pieces.append(_composition(block["composition"]))
     if block.get("matrix"):
-        # 桑基与矩阵同源：同一块里两张图，读者按习惯挑
+        # 桑基与矩阵同源：同一块里两张图，读者按习惯挑。
+        # 切换条必须在两个 view 外面——放进去会随当前 view 一起 display:none，
+        # 切到矩阵后按钮消失，就回不到流向图了。
         pieces.append(
             "<div class='views'>"
+            "<div class='view-switch'><span class='sk-seg'>"
+            "<button type='button' class='on' data-view='sk'>流向图</button>"
+            "<button type='button' data-view='mx'>矩阵</button>"
+            "</span></div>"
             f"<div class='view on' data-view='sk'>{_sankey(block['matrix'])}</div>"
             f"<div class='view' data-view='mx'>{_matrix(block['matrix'])}</div>"
             "</div>")

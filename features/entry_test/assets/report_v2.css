@@ -428,8 +428,10 @@ figure figcaption{margin-top:8px;font-size:12px;color:var(--ink3);line-height:1.
   margin-right:6px;vertical-align:-1px}
 
 /* ── 2.4 矩阵（保留，可与桑基互切） ───────────────────────────────────── */
-/* 同一块里两张图：流向图看"钱怎么走"，矩阵看"构成是多少"。默认流向图。 */
+/* 同一块里两张图：流向图看"钱怎么走"，矩阵看"构成是多少"。默认流向图。
+   切换条在两个 view 外面，切到矩阵后仍留在原位，否则回不去。 */
 .views{margin-top:18px}
+.view-switch{display:flex;justify-content:flex-end;margin-bottom:10px}
 .view{display:none}
 .view.on{display:block}
 /* 屏幕/纸上的分工由模型里的 screen_only / print_only 决定，这里只管显隐 */
@@ -746,7 +748,7 @@ body.compact .note,body.compact ul.notes{display:none}
   body{background:#fff;-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .app{grid-template-columns:1fr;max-width:none}
   .rail,.cmdk,.drawer,.tip,#btn-top,.tblbar,.scroll-hint,.fold,.sk-seg,
-  .mxseg,.tr-tabs{display:none!important}
+  .view-switch,.mxseg,.tr-tabs{display:none!important}
   /* 封面的渐变字在纸上会印成一个色块：background-clip:text 打印时不生效，
      颜色又还是 transparent，于是只剩背景那块矩形。纸上用实色。 */
   .hero h1{background:none!important;color:var(--ink)!important;
