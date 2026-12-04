@@ -639,15 +639,19 @@ table.dense mark{background:rgba(215,176,108,.3);color:inherit;padding:0 2px;
   color:var(--ink);word-break:break-word;line-height:1.5}
 .d-sec{margin:20px 0 9px;font-size:11.5px;font-weight:650;letter-spacing:.1em;
   color:var(--gold)}
-.voucher{width:100%;border-collapse:collapse;font-size:13px;
+.voucher{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px;
   font-variant-numeric:tabular-nums}
+.voucher th:nth-child(1),.voucher td:nth-child(1){width:36%}
+.voucher th:nth-child(2),.voucher td:nth-child(2){width:30%}
+.voucher th:nth-child(3),.voucher td:nth-child(3){width:17%}
+.voucher th:nth-child(4),.voucher td:nth-child(4){width:17%}
 .voucher th{padding:8px 9px;background:var(--panel2);text-align:left;font-size:11px;
   font-weight:650;letter-spacing:.06em;color:var(--ink3);
   border-bottom:1px solid var(--line2);white-space:nowrap}
 .voucher td{padding:8px 9px;border-bottom:1px dashed var(--line);vertical-align:top}
 .voucher td.num,.voucher th.num{text-align:right;font:12.5px/1.55 var(--mono);
   white-space:nowrap}
-.voucher td.nm{font-weight:600;color:var(--ink)}
+.voucher td.nm{font-weight:600;color:var(--ink);word-break:break-word}
 .voucher td.nm i{display:block;margin-top:3px;font-style:normal;font-size:11.5px;
   font-weight:400;color:var(--ink3)}
 .voucher td.sm{color:var(--ink2);font-size:12.5px;line-height:1.6;
