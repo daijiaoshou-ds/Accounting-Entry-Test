@@ -1,6 +1,6 @@
 :root{
   /* 换成淡雅一档的茶绿：墨不纯黑、绿不压深，纸更浅 */
-  --ink:#26312b;--ink2:#5c665f;--muted:#877f72;--faint:#a9a297;
+  --ink:#26312b;--ink2:#5c665f;--muted:#746d60;--faint:#6c6558;
   --paper:#f7f5ef;--card:#fffefa;--line:#e9e4d8;--line2:#dcd6c8;
   /* 茶绿（主）+ 浅金（标尺）+ 灰蓝（对照） */
   --green:#3f7a61;--green2:#5b9377;--green-l:#eef5f0;
@@ -46,12 +46,12 @@ a{color:var(--green)}
   background:radial-gradient(520px 520px at 97% -12%,rgba(201,177,131,.12),transparent 66%)}
 .cover-inner{position:relative;z-index:1}
 .eyebrow{display:flex;align-items:center;gap:10px;font-size:11.5px;font-weight:650;
-  letter-spacing:.2em;color:#8a9a8f}
+  letter-spacing:.2em;color:#5f7467}
 .eyebrow .dot{width:5px;height:5px;border-radius:50%;background:var(--green2);
   box-shadow:0 0 0 3px rgba(91,147,119,.14)}
 .cover h1{margin:20px 0 0;font-size:44px;line-height:1.16;font-weight:650;
   letter-spacing:-.035em;color:#1f2b25}
-.cover .lede{margin:15px 0 0;font-size:17px;color:#6c766e;
+.cover .lede{margin:15px 0 0;font-size:17px;color:#646e67;
   line-height:1.7;max-width:none}
 .cover .lede b{color:var(--ink);font-weight:600}
 
@@ -74,17 +74,17 @@ a{color:var(--green)}
 .kpi{padding:22px 24px 24px 0;border-right:1px solid #e7e2d5}
 .kpi:last-child{border-right:0;padding-right:0}
 .kpi span{display:block;font-size:11.5px;letter-spacing:.1em;font-weight:600;
-  color:#9b8a6d}
+  color:#7d6a49}
 .kpi b{display:block;margin:9px 0 3px;font-size:40px;line-height:1.04;
   font-weight:620;letter-spacing:-.035em;font-variant-numeric:tabular-nums;
   color:#22302a}
-.kpi small{display:block;font-size:12.5px;color:#8c8578}
+.kpi small{display:block;font-size:12.5px;color:#746d60}
 .kpi.bad b{color:var(--bad)}
 
 .cover-foot{position:relative;z-index:1;display:flex;justify-content:space-between;
   gap:20px;flex-wrap:wrap;margin-top:30px;padding:15px 0 17px;
   border-top:1px solid #e5e0d2;
-  font-size:12.5px;color:#9a9384;letter-spacing:.01em}
+  font-size:12.5px;color:#6c6558;letter-spacing:.01em}
 
 /* ── 目录（吸顶） ───────────────────────────────────────────────── */
 .navwrap{position:sticky;top:0;z-index:30;display:flex;align-items:stretch;
@@ -127,7 +127,7 @@ section h2{margin:0;font-size:26px;line-height:1.26;font-weight:650;
   letter-spacing:-.028em;color:var(--ink)}
 .kicker{font-size:13px;color:var(--muted);letter-spacing:.01em}
 .head-tools{margin-left:auto;display:flex;align-items:center;gap:9px;align-self:center}
-.count{font-size:12.5px;color:#8b744d;background:#f7f2e8;
+.count{font-size:12.5px;color:#7a633d;background:#f7f2e8;
   border:1px solid #e5ddce;padding:5px 12px;border-radius:999px;
   font-variant-numeric:tabular-nums;white-space:nowrap}
 /* 折叠：整节收起来只留标题行，页面就成了一张目录 */
@@ -155,13 +155,16 @@ h3.sub::before{content:"";width:14px;height:2px;border-radius:2px;
 /* ── 数字卡 ─────────────────────────────────────────────────────── */
 .statrow{display:grid;grid-template-columns:repeat(auto-fit,minmax(184px,1fr));
   gap:14px;margin:22px 0 0}
+/* 6 张卡：auto-fit 在 1180 宽下排成 5+1，「重要性水平」掉到第二行。
+   钉六列，窄屏降成两列 */
+.statrow.n6{grid-template-columns:repeat(6,minmax(0,1fr))}
 .stat{position:relative;overflow:hidden;padding:16px 18px 17px;
   border:1px solid #e6dfd1;border-radius:var(--r-sm);
   background:linear-gradient(180deg,#fffefb 0%,#faf7f0 100%);
   box-shadow:0 5px 14px rgba(20,32,27,.035)}
 .stat::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;
   background:#cfc4b0}
-.stat span{display:block;font-size:12px;color:#7c7466;letter-spacing:.035em;
+.stat span{display:block;font-size:12px;color:#6f685b;letter-spacing:.035em;
   font-weight:600;line-height:1.5}
 .stat b{display:block;margin-top:6px;font-size:25px;line-height:1.25;font-weight:640;
   font-variant-numeric:tabular-nums;letter-spacing:-.03em;color:#17231e}
@@ -181,7 +184,7 @@ p.head{margin:24px 0 0;padding:19px 24px 19px 22px;font-size:16.5px;line-height:
 table{width:100%;border-collapse:collapse;font-size:14px;line-height:1.6;
   font-variant-numeric:tabular-nums}
 table.fixed{table-layout:fixed}
-thead th{background:#f7f2e8;color:#8b8375;font-size:11.5px;font-weight:650;
+thead th{background:#f7f2e8;color:#6f685b;font-size:11.5px;font-weight:650;
   letter-spacing:.06em;padding:11px 16px;border-bottom:1px solid #e7e0d3;
   white-space:nowrap;text-align:left}
 td{padding:13px 16px;border-bottom:1px dashed #eee8dc;vertical-align:middle;
@@ -197,7 +200,7 @@ td.wrap{white-space:normal;font-weight:400;color:var(--ink2)}
 .badge.ok{background:var(--ok-bg);color:var(--ok);border:1px solid var(--ok-line)}
 .badge.warn{background:var(--warn-bg);color:var(--warn);border:1px solid var(--warn-line)}
 .badge.bad{background:var(--bad-bg);color:var(--bad);border:1px solid var(--bad-line)}
-.badge.mute{background:#f2eee5;color:#7c7466;border:1px solid #e5ddce}
+.badge.mute{background:#f2eee5;color:#6a6254;border:1px solid #e5ddce}
 
 /* 占比条：数字照写，条只是让"谁大谁小"变成一眼的事 */
 .barcell{display:flex;align-items:center;gap:10px;justify-content:flex-end}
@@ -245,7 +248,7 @@ figure svg{display:block;width:100%;height:auto}
 
 /* ── 排行 ───────────────────────────────────────────────────────── */
 .rank{margin-top:22px}
-.rank h4{margin:0 0 12px;font-size:12px;font-weight:650;color:#9a9181;
+.rank h4{margin:0 0 12px;font-size:12px;font-weight:650;color:#6c6558;
   letter-spacing:.09em}
 .rank .row{display:grid;grid-template-columns:26px 132px 1fr 132px;align-items:center;
   gap:14px;padding:9px 0;border-bottom:1px dashed #eee8dc;font-size:14px}
@@ -295,7 +298,7 @@ figure svg{display:block;width:100%;height:auto}
 .lcard .nm{display:block;margin:8px 0 1px;font-size:14.5px;font-weight:650;color:#2c3832}
 .lcard .ct{margin-top:2px;font-size:31px;font-weight:640;line-height:1.1;color:#17231e;
   font-variant-numeric:tabular-nums;letter-spacing:-.04em}
-.lcard small{display:block;margin-top:4px;font-size:12px;color:#9a9181}
+.lcard small{display:block;margin-top:4px;font-size:12px;color:#6c6558}
 .lcard .mini{display:block;height:4px;border-radius:999px;background:#f0ebe0;
   margin-top:12px;overflow:hidden}
 .lcard .mini i{display:block;height:100%;border-radius:999px;
@@ -320,7 +323,7 @@ figure svg{display:block;width:100%;height:auto}
 /* 分段开关：全部 / 仅超重要性水平 / 仅最终异常。整组一个胶囊，选中的那块浮起来 */
 .seg{display:inline-flex;gap:2px;flex:0 0 auto;padding:3px;
   border:1px solid #e7e0d3;border-radius:10px;background:#f7f3ea}
-.sbtn{border:0;background:transparent;color:#8b8373;cursor:pointer;font:inherit;
+.sbtn{border:0;background:transparent;color:#6f685b;cursor:pointer;font:inherit;
   font-size:13px;line-height:1.4;padding:4px 11px;border-radius:7px;
   transition:background .15s,color .15s}
 .sbtn:hover{color:var(--ink)}
@@ -331,7 +334,7 @@ figure svg{display:block;width:100%;height:auto}
   transition:background .15s,border-color .15s,transform .1s}
 .tblbar .exp:hover{background:var(--green-l);border-color:var(--green2)}
 .tblbar .exp:active{transform:translateY(1px)}
-.tblbar-hint{flex:1 1 220px;min-width:0;color:#8b8373;font-size:12.5px;line-height:1.7}
+.tblbar-hint{flex:1 1 220px;min-width:0;color:#6f685b;font-size:12.5px;line-height:1.7}
 .search{display:inline-flex;align-items:center;gap:6px;margin-left:auto;
   flex:0 1 250px;min-width:0;padding:5px 10px;color:var(--faint);
   border:1px solid #ddd5c6;border-radius:9px;background:#fff}
@@ -377,7 +380,7 @@ table.dense .cl{display:block;overflow:hidden;text-overflow:ellipsis;white-space
 /* ── 空态、脚注、页脚 ───────────────────────────────────────────── */
 .empty{margin-top:18px;padding:20px 22px;border:1px dashed var(--line2);
   border-radius:14px;background:#faf7f0;color:var(--ink2);font-size:14.5px;line-height:1.9}
-ul.notes{margin:26px 0 0;padding:0;list-style:none;color:#9a9181;
+ul.notes{margin:26px 0 0;padding:0;list-style:none;color:#6c6558;
   font-size:13px;line-height:1.95;max-width:none;text-wrap:pretty}
 ul.notes li{position:relative;padding-left:17px;margin-top:6px}
 ul.notes li::before{content:"";position:absolute;left:2px;top:.86em;width:4px;height:4px;
@@ -386,7 +389,7 @@ ul.notes b{color:#5c665f;font-weight:650}
 
 footer{display:flex;gap:40px;flex-wrap:wrap;justify-content:space-between;
   padding:34px 64px 38px;background:#f6f4ea;border-top:1px solid #e6e1d4;
-  color:#9a9384;font-size:12.5px;line-height:1.95}
+  color:#6c6558;font-size:12.5px;line-height:1.95}
 footer b{display:block;color:#3d4842;font-size:13px;font-weight:650;
   margin-bottom:6px;letter-spacing:.01em}
 footer div{max-width:48ch}
@@ -414,14 +417,32 @@ body.compact .note,body.compact ul.notes{display:none}
   .comp-legend{grid-template-columns:1fr!important;grid-template-rows:none!important;
     grid-auto-flow:row!important}
 }
+/* 打印专有的取样说明：屏幕上表头已经写了，纸上工具条被隐藏，必须补一句 */
+.print-note{display:none}
+/* 屏幕表与打印表是两张：宽表只给屏幕，十列证据表只给纸 */
+.print-only{display:none}
+
 /* 窄屏不强压：八列的表和图挤进 430px 只会变成一片碎字，宁可横向滑动 */
 @media (max-width:700px){
+  .toc{padding-right:48px;scrollbar-width:thin;scrollbar-color:#cdd8ce transparent}
+  /* 横向溢出但滚条被藏掉，手机上读者不知道右边还有 2.4 / 2.5 / 03。
+     留一条 3px 的细滚条当"还有内容"的提示 */
+  .toc::-webkit-scrollbar{display:block;height:3px}
+  .toc::-webkit-scrollbar-thumb{background:#cdd8ce;border-radius:3px}
+  .toc::-webkit-scrollbar-track{background:transparent}
   .tablewrap{overflow-x:auto}
   table{min-width:640px}
   figure{overflow-x:auto}
   figure svg{min-width:520px}
   .comp-bar{height:28px}
   .comp-bar .seg{font-size:11px}
+  /* 6 张数字卡在 430px 下变全宽单列会占掉一屏多；两列三行就够 */
+  .statrow,.statrow.n6{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .stat{padding:13px 13px 14px}
+  .stat b{font-size:21px}
+}
+@media (max-width:520px){
+  .statrow,.statrow.n6{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 
 /* ── 2.4 科目对投入产出矩阵 ─────────────────────────────────────── */
@@ -514,7 +535,7 @@ table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:var(--car
 .tr-pane svg{margin:0 auto}
 .tr-name{font-size:12.5px;fill:#2c3a33;dominant-baseline:middle}
 .tr-root-name{font-size:12.5px;fill:#fffefa;font-weight:650;dominant-baseline:middle}
-.tr-pct{font-size:10.5px;fill:#96907f;dominant-baseline:middle}
+.tr-pct{font-size:10.5px;fill:#6f685b;dominant-baseline:middle}
 .tr-legend{display:flex;gap:8px 18px;flex-wrap:wrap;margin-top:12px;font-size:11.5px;
   color:var(--muted)}
 .tr-legend i{display:inline-block;width:9px;height:9px;border-radius:2px;
@@ -544,24 +565,49 @@ table.mx tfoot th{position:sticky;left:0;bottom:0;z-index:4;background:var(--car
   .charts:not(.single){grid-template-columns:1fr;gap:10px;margin-top:12px}
   .charts:not(.single) figure{width:100%;max-width:620px;margin:0 auto}
   .blk-charts{break-inside:avoid;break-before:page}
-  /* 屏幕上的滚动框与工具条在纸上是多余的：全部摊开，按钮不印 */
-  .tblbar{display:none}
+  /* 屏幕上的滚动框与工具条在纸上是多余的：全部摊开，按钮不印。
+     「列构成 / 行构成」与树标签是死按钮，PDF 里印出来只会让人去点纸 */
+  .tblbar,.mxseg,.tr-tabs{display:none}
   .scroll-hint{display:none!important}
   .tablewrap.scroll{max-height:none!important;overflow:visible!important}
   #btn-top{display:none!important}
-  /* A4 内宽只有 700px 左右：980px 的最小宽度会把后两列印到纸外，
-     单行不折又会让摘要只剩三个字——纸上改成可换行、缩字号 */
-  table.dense{min-width:0!important;font-size:10.5px}
-  table.dense td,table.dense thead th{padding:5px 6px;white-space:normal;
+  .screen-only{display:none!important}
+  .print-only{display:block}
+  .print-note{display:block;margin:10px 0 8px;font-size:10.5px;color:#6f685b}
+  /* 纸上的 min-width 与固定 colgroup 会把后几列顶到纸外；允许换行、缩字号 */
+  table.dense{min-width:0!important;font-size:9.5px}
+  table.dense td,table.dense thead th{padding:4px 5px;white-space:normal;
     overflow:visible;text-overflow:clip}
-  table.dense td{line-height:1.45}
-  /* 纸上最多两行：全放开会变成"一行摘要占四行"，200 行表格印九页 */
+  table.dense td{line-height:1.4}
+  /* 纸上最多两行：全放开会变成"一行摘要占四行"，200 行表格印十几页 */
   table.dense .cl{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;
     white-space:normal;overflow:hidden}
-  /* 日期、凭证号、两个金额不许折行：折了就是"2023-07-"和"07"两行，
-     而且金额断开之后没法一眼比大小 */
-  table.dense td:nth-child(1) .cl,table.dense td:nth-child(2) .cl,
-  table.dense td:nth-child(5) .cl,table.dense td:nth-child(6) .cl{white-space:nowrap}
+  /* 打印表只有十列，列宽是 Python 归一化后的百分比，直接铺满 A4 内宽 */
+  .print-only table{table-layout:fixed!important;width:100%!important;min-width:0!important}
+  /* 打印表的表头用正常 <thead>：跨页时跟着重复，读者不必翻回第一页 */
+  .print-only thead th{background:#f7f2e8;color:#6f685b;font-size:8.5px;
+    font-weight:650;letter-spacing:.04em;padding:4px 5px;
+    border-bottom:1px solid #e7e0d3;text-align:left;vertical-align:bottom}
+  .print-only thead th.num{text-align:right}
+  .print-only th,.print-only td{white-space:normal}
+  /* 凭证号、金额不折行；科目名可能很长（银行账号），允许在格内折两行 */
+  .print-only td[data-col="凭证编号"] .cl,
+  .print-only td[data-col="凭证字号"] .cl,
+  .print-only td[data-col="凭证号"] .cl,
+  .print-only td[data-col="借方金额"] .cl,
+  .print-only td[data-col="贷方金额"] .cl{
+    display:block;white-space:nowrap;overflow:visible;text-overflow:clip}
+  .print-only .badge{white-space:nowrap;font-size:8.5px;padding:2px 6px}
+  .print-only td[data-col="借方金额"],.print-only td[data-col="贷方金额"]{
+    font-size:8.5px}
+  /* 表头跨页重复；矩阵竖排表头改成 static 后再重复，否则 Chrome 会把
+     绝对定位的竖排字画到封面页脚（实测 PDF 第 1 页） */
+  thead{display:table-header-group}
+  thead th{position:static!important}
+  table.mx thead th.c,table.mx th.r,table.mx th.corner,
+  table.mx tfoot td,table.mx tfoot th{position:static!important}
+  table.mx th.c span{position:static!important;transform:none!important;
+    display:block;padding-top:8px}
   /* 打印宽度只有 A4 的内宽：矩阵按屏幕尺寸会顶到纸张边缘被裁，缩到 26px 一格 */
   .mx-wrap{overflow:visible}
   table.mx td,table.mx th.c{width:26px;min-width:26px;max-width:26px;height:26px;

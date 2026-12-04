@@ -356,7 +356,8 @@ def run_export(ctx: Ctx) -> StageResult:
          + f"；最终异常 {final_vouchers} 张凭证"
          if lead_items else "线索：三层都没发现"),
         review_line,
-        f"异常线索表：{len(table):,} 行分录（报告显示前 200 行，可导出全量）",
+        f"异常线索表：{len(table):,} 行分录"
+        "（报告取样 200 行：最终异常优先、每张凭证最多 2 行；可导出全量）",
     ]
 
     artifacts = {"result": str(html_path)}

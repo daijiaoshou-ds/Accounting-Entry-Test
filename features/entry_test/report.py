@@ -80,6 +80,28 @@ def _col_width(name: str) -> int:
 # 异常线索表在报告里最多显示这么多行；全量随文件内嵌，供「导出 Excel」
 LEAD_TABLE_LIMIT = 200
 
+# 打印时只留证据列：A4 内宽放不下原账三十几列，硬塞的结果是每列都被压成一条缝。
+# 凭证号、摘要、科目、借贷、异常原因保留，日期/人员/部门这类核对方便但不必印的列去掉。
+_PRINT_KEEP = ("异常原因", "是否超过重要性水平", "AI复核后修改", "最终异常凭证",
+               "凭证编号", "凭证字号", "凭证号", "摘要",
+               "一级科目", "会计科目", "科目名称", "借方金额", "贷方金额")
+
+# 纸上各列的相对宽度。按名字给，不按顺序数：不同账套的列名可能多一个少一个，
+# 归一化到 100% 后，异常原因和摘要拿到大头，是/否徽章只占一条。
+_PRINT_WEIGHT = {
+    "异常原因": 21, "是否超过重要性水平": 6, "AI复核后修改": 8,
+    "最终异常凭证": 6, "凭证编号": 9, "凭证字号": 9, "凭证号": 9,
+    "摘要": 14, "一级科目": 8, "会计科目": 8, "科目名称": 8,
+    "借方金额": 10, "贷方金额": 10,
+}
+
+
+def _print_widths(columns: Sequence[str]) -> Dict[str, float]:
+    """打印列宽：按 `_PRINT_WEIGHT` 归一化到 100%。"""
+    weights = [float(_PRINT_WEIGHT.get(str(c), 8.0)) for c in columns]
+    total = sum(weights) or 1.0
+    return {str(c): weight / total * 100.0 for c, weight in zip(columns, weights)}
+
 # 这些列的内容长，给最小宽度，免得被挤成一列一个字
 _WIDE = {"证据", "建议程序", "说明", "判读", "主要对手方"}
 
@@ -361,6 +383,70 @@ def _profile_section(profile: Dict[str, Any],
     }
 
 
+def _sample_leads(table, limit: int, v_col: str):
+    """取前 `limit` 行，但先让样本"散开"。
+
+    原账顺序下，一张大凭证就能塞满前 200 行（序时账1 有一张 96 行的厂房租赁凭证）：
+    读者翻两页全是同一张凭证、同一个原因，会以为线索只有这一类。这里先按
+    「最终异常 → 超重要性水平 → 金额」降序，再对每张凭证最多取两行；
+    200 行因此能覆盖上百张凭证、二三十种原因。全量仍在导出的 CSV 里。
+
+    不引 pandas：报告层只依赖 DataFrame 的列与 itertuples，排序键用 Python 算，
+    省得为一个取样函数把 pandas 拖进渲染模块。
+    """
+    if table is None or len(table) <= limit:
+        return table
+
+    columns = [str(c) for c in table.columns]
+    final_at = columns.index("最终异常凭证") if "最终异常凭证" in columns else -1
+    over_at = columns.index("是否超过重要性水平") if "是否超过重要性水平" in columns else -1
+    amount_cols = [i for i, name in enumerate(columns) if "金额" in name]
+    voucher_at = columns.index(v_col) if v_col in columns else -1
+
+    def amount(row) -> float:
+        values = []
+        for index in amount_cols:
+            try:
+                values.append(abs(float(row[index])))
+            except (TypeError, ValueError):
+                continue
+        return max(values) if values else 0.0
+
+    rows = list(enumerate(table.itertuples(index=False, name=None)))
+
+    def sort_key(pair):
+        index, row = pair
+        final = 1 if final_at >= 0 and str(row[final_at]).strip() == "是" else 0
+        over = 1 if over_at >= 0 and str(row[over_at]).strip() == "是" else 0
+        return (-final, -over, -amount(row), index)
+
+    rows.sort(key=sort_key)
+
+    picked: List[int] = []
+    per_voucher: Dict[str, int] = {}
+    for index, row in rows:
+        if voucher_at >= 0:
+            voucher = str(row[voucher_at])
+            if per_voucher.get(voucher, 0) >= 2:
+                continue
+            per_voucher[voucher] = per_voucher.get(voucher, 0) + 1
+        picked.append(index)
+        if len(picked) >= limit:
+            break
+
+    # 凭证很少、每张又只有一两行时，上面的规则可能取不满；按同一顺序补齐
+    if len(picked) < limit:
+        chosen = set(picked)
+        for index, _row in rows:
+            if index in chosen:
+                continue
+            picked.append(index)
+            chosen.add(index)
+            if len(picked) >= limit:
+                break
+    return table.iloc[picked]
+
+
 def _leads_table_section(table, items: List[Dict[str, Any]],
                          errors: Dict[str, str],
                          white: Dict[str, Any],
@@ -377,14 +463,20 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
     张表里：`是否超过重要性水平`、`AI复核后修改`、`最终异常凭证` 三列各自回答一个
     问题，表上方给「全部 / 仅超重要性水平 / 仅最终异常」三个开关，读者自己收窄。
 
-    报告只在表里放前 200 行（几千行的表没人读，还把文件撑大）；全量随文件内嵌，
-    点「导出 Excel」拿到 CSV。
-    """
+    报告只在表里放 200 行（几千行的表没人读，还把文件撑大），但取样不是硬截：
+    按最终异常 / 超重要性水平 / 金额降序，每张凭证最多两行，避免 200 行全落在
+    一两张大凭证上。全量随文件内嵌，点「导出 Excel」拿到 CSV。打印另出一张十列
+    证据表，不把 30 多列硬塞进 A4。"""
     columns = list(table.columns) if table is not None else list(detail_mod.TABLE_COLUMNS)
     total = int(len(table)) if table is not None else 0
 
-    # 凭证列按名字找：原账里可能叫「凭证编号」「凭证号」「凭证字号」，不写死
-    v_col = next((c for c in columns if "凭证" in str(c)), "")
+    # 凭证列按名字找。不能写 `"凭证" in c`：表里「最终异常凭证」也是「凭证」，
+    # 它只有 是/否，`nunique()` 会数出 2，报告就写「落在 2 张凭证上」。
+    v_col = next((c for c in ("凭证编号", "凭证字号", "凭证号", "凭证号码")
+                  if c in columns), "")
+    if not v_col:
+        v_col = next((c for c in columns
+                      if "凭证" in str(c) and "异常" not in str(c)), "")
     vids = int(table[v_col].nunique()) if total and v_col else 0
     over_col = "是否超过重要性水平"
 
@@ -396,14 +488,18 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
     shown: List[List[str]] = []
     raw: List[List[Any]] = []
     if total:
+        sample = _sample_leads(table, LEAD_TABLE_LIMIT, v_col)
         shown = [[cell(value) for value in row]
-                 for row in table.head(LEAD_TABLE_LIMIT).itertuples(index=False)]
+                 for row in sample.itertuples(index=False)]
         raw = [[(value if not isinstance(value, float) else round(float(value), 2))
                 for value in row] for row in table.itertuples(index=False)]
 
     mat = mat or {}
     if total:
         head = f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
+        if total > len(shown):
+            head += (f"表内取 {len(shown):,} 行：按最终异常、超重要性水平、金额降序，"
+                     "每张凭证最多 2 行；全量可导出。")
         if review and review.get("ai_total"):
             head += (f"AI 队列 {review.get('ai_total', 0)} 条，已复核 "
                      f"{review.get('reviewed', 0)} 条，改判 {review.get('rejected', 0)} 条；"
@@ -443,7 +539,7 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
 
     stats = [
         {"label": "线索", "value": f"{len(items)}"},
-        {"label": "凭证", "value": f"{vids:,}"},
+        {"label": "涉及凭证", "value": f"{vids:,}"},
         {"label": "超重要性水平", "value": f"{over_rows:,} 行"},
         {"label": "AI 改判", "value": f"{int((review or {}).get('rejected') or 0)} 条"},
         {"label": "最终异常", "value": f"{final_rows:,} 行"},
@@ -457,6 +553,20 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
     numeric = [i for i, c in enumerate(columns) if "金额" in str(c)]
     badges = [columns.index(c) for c in (over_col, "最终异常凭证")
               if c in columns]
+    print_keep = [c for c in _PRINT_KEEP if c in columns]
+    print_widths = _print_widths(print_keep)
+    print_note = (f"打印版只列 {len(print_keep)} 个证据列，印表内 {len(shown):,} 行")
+    if total > len(shown):
+        print_note += "（取样：最终异常优先、每张凭证最多 2 行）"
+    print_note += "；全量见导出的 CSV。"
+
+    # 纸上单独一张十列表：不在同一张 30 列宽表上用 display:none 裁列——隐藏的
+    # <col> 仍占着屏幕宽度，打印列宽不可控；干脆两张表，屏幕一张、纸一张。
+    # 两张表各自有 colgroup，互不影响。
+    print_rows: List[List[Any]] = []
+    if total:
+        for row in sample.itertuples(index=False):
+            print_rows.append([cell(row[columns.index(c)]) for c in print_keep])
 
     blocks: List[Dict[str, Any]] = []
     if total:
@@ -474,7 +584,16 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
                       "widths": widths,
                       "dense": True, "max_h": "520px",
                       "min_w": f"{sum(_col_width(str(c)) for c in columns) + 24}px",
+                      "screen_only": True,
                       "filter": {"placeholder": "搜摘要 / 科目 / 凭证号"}},
+            "print_table": ({
+                "id": "leads-print", "columns": print_keep, "rows": print_rows,
+                "widths": [f"{print_widths[c]:.2f}%" for c in print_keep],
+                "numeric": [i for i, c in enumerate(print_keep) if "金额" in c],
+                "badges": [i for i, c in enumerate(print_keep)
+                           if c in (over_col, "AI复核后修改", "最终异常凭证")],
+                "dense": True, "print_only": True, "print_note": print_note,
+            } if print_keep else {}),
             "export": {"columns": columns, "rows": raw, "total": total,
                        "shown": len(shown),
                        "name": (name.rsplit(".", 1)[0] + "_异常线索.csv") if name
@@ -601,15 +720,21 @@ def _html_table(table: Dict[str, Any]) -> str:
     bars = table.get("bars") or {}          # 列索引 → 满格对应的百分比
     heats = set(table.get("heats") or [])   # 列索引 → 按 0..1 上底色
     title = table.get("title")
+    # 每个格子带 data-col：打印表要靠列名挑 nowrap / 字号，不按 nth-child 数
+    print_note = table.get("print_note") or ""
+
+    def attr_value(value: Any) -> str:
+        return html.escape(str(value)).replace("'", "&#39;")
 
     def head_cell(index: int, name: str) -> str:
         scope = " scope='col'"
-        return (f"<th{scope} class='num'>{html.escape(name)}</th>" if index in numeric
-                else f"<th{scope}>{html.escape(name)}</th>")
+        attr = " class='num'" if index in numeric else ""
+        return (f"<th{scope}{attr} data-col='{attr_value(name)}'>"
+                f"{html.escape(name)}</th>")
 
     def body_cell(index: int, name: str, value: Any) -> str:
         text = html.escape(str(value if value is not None else ""))
-        if name == "凭证号" and text:
+        if name in ("凭证号", "凭证编号", "凭证字号") and text:
             text = html.escape(_compact_voucher(str(value)))
         classes: List[str] = []
         if index in numeric:
@@ -647,6 +772,7 @@ def _html_table(table: Dict[str, Any]) -> str:
             text = (f"<span class='heat{strong}' "
                     f"style='background:rgba(63,122,97,{alpha:.3f})'>{text}</span>")
         attr = f" class='{' '.join(classes)}'" if classes else ""
+        attr += f" data-col='{attr_value(name)}'"
         # 密集表每行都压成单行，摘要这类长文本会被截；把原文挂到 title 上，
         # 鼠标停一下能看全，比让行高忽高忽低强
         tip = ""
@@ -662,25 +788,37 @@ def _html_table(table: Dict[str, Any]) -> str:
     max_h = table.get("max_h")
     min_w = table.get("min_w")
 
-    colgroup = ("<colgroup>" + "".join(f"<col style='width:{w}'>" for w in widths)
+    def col_tag(name: str, width: str) -> str:
+        return (f"<col data-col='{attr_value(name)}' "
+                f"style='width:{width}'>")
+
+    colgroup = ("<colgroup>"
+                + "".join(col_tag(c, w) for c, w in zip(columns, widths))
                 + "</colgroup>") if widths else ""
     head = "".join(head_cell(i, name) for i, name in enumerate(columns))
     body = "".join(
         "<tr>" + "".join(body_cell(i, name, row[i] if i < len(row) else "")
                          for i, name in enumerate(columns)) + "</tr>"
         for row in rows)
-    classes = [name for name, on in (("fixed", widths), ("dense", dense)) if on]
+    classes = [name for name, on in (("fixed", widths), ("dense", dense),
+                                     ("screen-only", table.get("screen_only"))) if on]
     klass = f" class='{' '.join(classes)}'" if classes else ""
     ident = f" id='{table['id']}'" if table.get("id") else ""
     style = f" style='min-width:{min_w}'" if min_w else ""
     wrap = "tablewrap" + (" scroll" if max_h else "")
+    if table.get("print_only"):
+        wrap += " print-only"
+    if table.get("screen_only"):
+        wrap += " screen-only"
     wrap_style = f" style='max-height:{max_h}'" if max_h else ""
     block = (f"<div class='{wrap}'{wrap_style}><table{ident}{klass}{style}>{colgroup}"
              f"<thead><tr>{head}</tr></thead><tbody>{body}</tbody></table></div>")
     if max_h:
         # 溢出提示放在框外：放框里会被滚动条与圆角切掉（矩阵/树那两处踩过）
         block = f"<div class='scrollbox'>{block}<div class='scroll-hint'></div></div>"
-    return (f"<h3 class='sub'>{html.escape(title)}</h3>" if title else "") + block
+    note = f"<p class='print-note'>{html.escape(print_note)}</p>" if print_note else ""
+    return ((f"<h3 class='sub'>{html.escape(title)}</h3>" if title else "")
+            + note + block)
 
 
 def _axis(peak: float, target: int = 4) -> Tuple[float, float]:
@@ -990,8 +1128,11 @@ def _html_composition(activities: List[Dict[str, Any]]) -> str:
         f"<em>{html.escape(str(item.get('金额占比', '')))}</em></span></div>"
         for index, item in enumerate(top, 1))
 
+    # 1% 出头的段只有十几像素，条里写不下字是正常的：数字在图例里，
+    # 悬停有 title；整条给一句完整的 aria-label，读屏用户也能拿到全部分布。
+    aria = "；".join(f"{row['域']} {row['占比']:.1f}%" for row in rows)
     return (f"<div class='comp'><div class='comp-bar' role='img' "
-            f"aria-label='各业务域金额占比'>{segs}</div>"
+            f"aria-label='各业务域金额占比：{html.escape(aria)}'>{segs}</div>"
             # 图例按列先填：两列并排时，人要竖着读完一列再读下一列，
             # 所以排序也得竖着来，横着填会让"第二大的"跑到右上角去。
             f"<div class='comp-legend' style='grid-auto-flow:column;"
@@ -1041,7 +1182,10 @@ def _html_stats(stats: List[Dict[str, Any]]) -> str:
         f"<div class='stat{' ' + str(item['tone']) if item.get('tone') else ''}'>"
         f"<span>{html.escape(str(item.get('label', '')))}</span>"
         f"<b>{html.escape(str(item.get('value', '')))}</b></div>" for item in stats)
-    return f"<div class='statrow'>{cells}</div>"
+    # 6 张卡在 auto-fit 下会排成 5+1，「重要性水平」孤零零掉到第二行。
+    # 恰好 6 张时钉成六列；窄屏由 CSS 降成 3×2 / 2×3。
+    extra = " n6" if len(stats) == 6 else ""
+    return f"<div class='statrow{extra}'>{cells}</div>"
 
 
 def _html_layer_cards(cards: List[Dict[str, Any]]) -> str:
@@ -1094,6 +1238,8 @@ def _html_block(block: Dict[str, Any], sid: str = "", seq: int = 0) -> str:
         pieces.append(f"<div class='tblbar'>{''.join(bar)}</div>")
     if block.get("table"):
         pieces.append(_html_table(block["table"]))
+    if block.get("print_table"):
+        pieces.append(_html_table(block["print_table"]))
     if block.get("charts"):
         pieces.append(_html_charts(block["charts"]))
     if block.get("matrix") is not None:
@@ -1310,6 +1456,15 @@ def _svg_tree(tree: Dict[str, Any]) -> str:
         y = float(node["y"]) - box_h / 2
         dash = " stroke-dasharray='3 3'" if node["flag"] in ("again", "sum") else ""
         weight = "600" if node["flag"] == "root" else "400"
+        # 树节点上没有金额，也不该有：share 是"这一站在上一层构成里占多少"，
+        # 折算金额是估计不是归属，同一科目还会在多条路径上重复。悬停只补
+        # 层级与占比，别让人以为能从这里读出钱。
+        value = float(node["share"]) * 100
+        pct = ("根节点" if node["flag"] == "root"
+               else "≈0%" if abs(value) < 0.5 else f"{value:.0f}%")
+        tip = (f"{node['name']}（{pct}）" if node["flag"] == "root"
+               else f"{node['name']} · 占上一层 {pct}")
+        parts.append(f"<g><title>{html.escape(tip)}</title>")
         parts.append(
             f"<rect x='{x:.1f}' y='{y:.1f}' width='{box_w:.1f}' height='{box_h}' rx='7' "
             f"fill='{fill}' stroke='{color}' stroke-width='1.4'{dash}/>")
@@ -1320,11 +1475,11 @@ def _svg_tree(tree: Dict[str, Any]) -> str:
             f"font-weight='{weight}'>{html.escape(str(node['name']))}</text>")
         if node["flag"] != "root":
             # 利润树的成本费用是负数：百分比带符号，读者一眼看出"这是花出去的"
-            value = float(node["share"]) * 100
             text = "≈0%" if abs(value) < 0.5 else f"{value:.0f}%"
             parts.append(
                 f"<text x='{x + box_w - 11:.1f}' y='{float(node['y']):.1f}' "
                 f"class='tr-pct' text-anchor='end'>{text}</text>")
+        parts.append("</g>")
     parts.append("</g></svg>")
     return "".join(parts)
 
@@ -1454,6 +1609,8 @@ def to_html(model: Dict[str, Any]) -> str:
 <nav class="navwrap" aria-label="报告目录">
   <div class="toc">{toc}</div>
   <span class="tools">
+    <button id="btn-notes" type="button" aria-pressed="false"
+            title="显示每节的判据与统计口径">显示解说</button>
     <button id="btn-print" type="button">打印 / 存 PDF</button>
   </span>
 </nav>
@@ -1461,8 +1618,9 @@ def to_html(model: Dict[str, Any]) -> str:
 <button id="btn-top" type="button" aria-label="回到顶部" title="回到顶部">↑</button>
 <footer>
   <div><b>这份报告只给结论</b>判据、阈值、为什么这么取，在技术报告里；
-  这里只列"是什么、在哪几行"。结论要人来下，没有「综合得分」，也不给建议。</div>
-  <div><b>行数多的时候</b>异常线索表只显示前 200 行，导出后看全量。</div>
+  点顶部「显示解说」可展开每节的口径。结论要人来下，没有「综合得分」，也不给建议。</div>
+  <div><b>行数多的时候</b>异常线索表只显示 200 行：最终异常优先、每张凭证最多 2 行，
+  导出后看全量。</div>
 </footer>
 </div>
 <script>{_SCRIPT}</script>

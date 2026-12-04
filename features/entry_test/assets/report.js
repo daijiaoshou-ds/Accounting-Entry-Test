@@ -22,6 +22,21 @@
   var print=document.getElementById('btn-print');
   if(print){print.addEventListener('click',function(){window.print();});}
 
+  // ── 解说开关：默认只给结论（body.compact），按一下展开每节的判据与脚注。
+  // 报告是单文件发出去的，读者手边没有技术报告；口径不能只存在于另一个文件里。
+  var notesBtn=document.getElementById('btn-notes');
+  if(notesBtn){
+    var notesSet=function(show){
+      document.body.classList.toggle('compact',!show);
+      notesBtn.setAttribute('aria-pressed',show?'true':'false');
+      notesBtn.setAttribute('title',show?'收起判据与统计口径':'显示每节的判据与统计口径');
+      notesBtn.textContent=show?'隐藏解说':'显示解说';
+    };
+    notesBtn.addEventListener('click',function(){
+      notesSet(document.body.classList.contains('compact'));
+    });
+  }
+
   // ── 块级折叠：2.1–2.5 每块自己一个按钮，长表（矩阵、树）收起来就一屏
   function blkSet(box, folded){
     box.classList.toggle('closed',folded);

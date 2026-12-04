@@ -156,8 +156,10 @@ for name, label in (("integrity", "完整性"), ("profile", "序时账画像"), 
 for gone in ("layer_amount", "layer_activity", "layer_pair", "layer_abnormal"):
     check(not re.search(rf"id=['\"]{gone}['\"]", html_text),
           f"异常线索已经合成一张表，不该再有 {gone} 这一节")
-check('class="compact"' in html_text, "报告只给结论版：body 该常驻 compact")
-check("btn-compact" not in html_text, "不再有「只看结论 / 显示解说」的切换")
+check('class="compact"' in html_text, "报告默认只给结论版：body 该常驻 compact")
+check('id="btn-notes"' in html_text, "报告该有「显示解说」开关（口径不能只放在技术报告里）")
+check('aria-pressed="false"' in html_text, "解说开关默认该是关的")
+check("btn-compact" not in html_text, "旧的整体切换已换成单个「显示解说」按钮")
 # 完整性只留四行汇总：逐月逐序列铺开就是"一片通过"，异常那行反而看不见
 check(len(integrity.check(gap)["summary"]) == 4,
       f"完整性汇总应只有 4 行：{len(integrity.check(gap)['summary'])}")
@@ -238,6 +240,7 @@ check("2.5 科目连接树" in rich_html, "画像里缺 2.5 科目连接树")
 check("tr-tab" in rich_html and rich_html.count("tr-pane") >= 2, "树上没有切换标签")
 check("钱从哪来" in rich_html, "树的标题没渲染")
 check("61%" in rich_html, "节点上的占比没渲染")
+check("占上一层" in rich_html, "树节点该有悬停提示（层级与占比）")
 check(">100<" in rich_html, "底行该写 100（该列各格占比相加）")
 check("2.2 业务活动总览" in rich_html, "画像缺 2.2 业务活动总览")
 check("2.3 业务活动集中度" in rich_html, "画像缺 2.3 业务活动集中度")
@@ -702,6 +705,37 @@ check("AI复核后修改" in review_html and "最终异常凭证" in review_html
       "03 表缺 AI 复核两列")
 check("最高优先级" not in review_html, "03 表不该再显示最高优先级")
 check("仅最终异常" in review_html, "表上方缺「仅最终异常」开关")
+check("leads-print" in review_html and "tablewrap print-only" in review_html,
+      "打印版该单独出一张十列证据表")
+check("打印版只列" in review_html, "打印表缺取样说明")
+check("data-col='异常原因'" in review_html, "打印表该按列名标 data-col")
+check("statrow n6" in report_mod._html_stats(
+    [{"label": str(i), "value": "1"} for i in range(6)]),
+      "6 张数字卡该排六列，不该 5+1")
+
+# 凭证列按名字精确找：不能把「最终异常凭证」当成凭证号数出 2 张
+_vbug = pd.DataFrame({
+    "最终异常凭证": ["是", "否"],
+    "凭证号": ["A-1", "A-2"],
+    "异常原因": ["同因", "同因"],
+    "是否超过重要性水平": ["是", "否"],
+})
+_vsec = report_mod._leads_table_section(_vbug, [], {}, {})
+check("2 张凭证" in _vsec["headline"],
+      f"凭证数该按「凭证号」数出 2：{_vsec['headline']}")
+
+# 前 200 行不能全落在一两张凭证上：每张最多 2 行，至少覆盖上百张
+_big = pd.DataFrame([
+    {"凭证号": f"V{v}", "异常原因": "同因", "是否超过重要性水平": "是",
+     "最终异常凭证": "是", "借方金额": 1.0}
+    for v in range(120) for _ in range(3)
+])
+_bsec = report_mod._leads_table_section(_big, [], {}, {})
+_print_rows = _bsec["blocks"][0]["table"]["rows"]
+check(len(_print_rows) == 200, f"取样该取满 200 行：{len(_print_rows)}")
+check(len({row[0] for row in _print_rows}) >= 100,
+      f"200 行该覆盖上百张凭证，实际 {len({row[0] for row in _print_rows})}")
+
 check("AI 队列 3 条" in review_html and "已复核 2 条" in review_html
       and "改判 1 条" in review_html, "03 节头的复核统计不对")
 lead_stats = {s["label"]: s["value"] for s in review_model["sections"][2]["stats"]}
