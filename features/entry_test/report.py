@@ -142,7 +142,6 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
     items = leads_doc.get("leads") or []
     # 全部线索都进 03 节同一张表，靠「是否超过重要性水平」一列区分。KPI 的"线索"
     # 也报全部——筛不筛是读者的事，报告不预先替他分两拨。
-    below = [item for item in items if item.get("未达重要性水平")]
     errors = leads_doc.get("errors") or {}
     file_name = (state.get("input") or {}).get("filename") or ""
 
@@ -163,30 +162,30 @@ def build(state: Dict[str, Any], integrity: Dict[str, Any], profile: Dict[str, A
                    and str(item.get("复核") or "") != "误报"]
     final_vouchers = len({str(vid) for item in final_items
                           for vid in (item.get("凭证") or [])})
+    final_rows = 0
+    if table is not None and "最终异常凭证" in getattr(table, "columns", []):
+        final_rows = sum(1 for value in table["最终异常凭证"]
+                         if str(value).strip() == "是")
     if items:
         verdict += f" · 线索 {len(items)} 条"
         if review and review.get("rejected"):
             verdict += f"（AI 改判 {review['rejected']} 条）"
-        verdict += f" · 最终异常 {final_vouchers} 张凭证"
+        verdict += f" · 最终异常 {final_vouchers} 张凭证（{final_rows:,} 行）"
     else:
         verdict += " · 各项检验没发现值得单列的线索"
 
     hits = len(lead_mod.voucher_rows(items))
-    lead_note = (f"{len(below)} 条未达" if below
-                 else f"落在 {hits:,} 张凭证上")
+    lead_note = f"落在 {hits:,} 张凭证"
     if review and review.get("ai_total"):
-        lead_note = (f"AI 复核 {review.get('reviewed', 0)} 条 · "
-                     f"改判 {review.get('rejected', 0)} 条")
-        if review.get("unreviewed"):
-            lead_note += f" · 未复核 {review['unreviewed']} 条"
+        lead_note += f" · AI 改判 {review.get('rejected', 0)} 条"
     kpis = [
         {"label": "凭证", "value": f"{quality.get('vouchers', 0):,}",
          "note": f"{quality.get('rows', 0):,} 行分录"},
         {"label": "业务活动", "value": f"{len(activities)}",
          "note": "上游清洗判出的桶"},
         {"label": "线索", "value": f"{len(items)}", "note": lead_note},
-        {"label": "最终异常", "value": f"{final_vouchers}",
-         "note": "超过重要性且未被 AI 拒",
+        {"label": "最终异常凭证", "value": f"{final_vouchers}",
+         "note": f"{final_rows:,} 行分录 · 超过重要性且未被 AI 拒",
          "tone": "bad" if final_vouchers else ""},
     ]
 
@@ -495,8 +494,27 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
                 for value in row] for row in table.itertuples(index=False)]
 
     mat = mat or {}
+
+    def yes_rows(column: str) -> int:
+        """全量里这一列值为「是」的行数。统计全量，不是前 200 行。"""
+        if not total or column not in columns:
+            return 0
+        idx = columns.index(column)
+        return sum(1 for row in raw if str(row[idx]).strip() == "是")
+
+    over_rows = yes_rows(over_col)
+    final_rows = yes_rows("最终异常凭证")
+    final_vouchers = len({
+        str(vid) for item in items
+        if not item.get("未达重要性水平")
+        and str(item.get("复核") or "") != "误报"
+        for vid in (item.get("凭证") or [])
+    })
+
     if total:
-        head = f"{len(items)} 条线索，落在 {vids:,} 张凭证的 {total:,} 行分录上。"
+        head = (f"{len(items)} 条线索，涉及 {vids:,} 张凭证、{total:,} 行分录；"
+                f"其中最终异常凭证 {final_vouchers:,} 张（{final_rows:,} 行）。"
+                f"超重要性水平 {over_rows:,} 行。")
         if total > len(shown):
             head += (f"表内取 {len(shown):,} 行：按最终异常、超重要性水平、金额降序，"
                      "每张凭证最多 2 行；全量可导出。")
@@ -527,22 +545,12 @@ def _leads_table_section(table, items: List[Dict[str, Any]],
     else:
         head = "各项检验都没有发现值得单列的东西。"
 
-    def yes_rows(column: str) -> int:
-        """全量里这一列值为「是」的行数。统计全量，不是前 200 行。"""
-        if not total or column not in columns:
-            return 0
-        idx = columns.index(column)
-        return sum(1 for row in raw if str(row[idx]).strip() == "是")
-
-    over_rows = yes_rows(over_col)
-    final_rows = yes_rows("最终异常凭证")
-
     stats = [
-        {"label": "线索", "value": f"{len(items)}"},
-        {"label": "涉及凭证", "value": f"{vids:,}"},
-        {"label": "超重要性水平", "value": f"{over_rows:,} 行"},
+        {"label": "线索", "value": f"{len(items)} 条"},
+        {"label": "涉及凭证", "value": f"{vids:,} 张"},
+        {"label": "最终异常凭证", "value": f"{final_vouchers:,} 张"},
+        {"label": "最终异常行", "value": f"{final_rows:,} 行"},
         {"label": "AI 改判", "value": f"{int((review or {}).get('rejected') or 0)} 条"},
-        {"label": "最终异常", "value": f"{final_rows:,} 行"},
     ]
     if mat.get("amount"):
         stats.append({"label": "重要性水平",

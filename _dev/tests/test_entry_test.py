@@ -240,6 +240,9 @@ check("构成之和" in rich_html, "矩阵底行缺「构成之和」")
 _v2_block = report_v2._block_html({"matrix": small_grid}, 0)
 check("<div class='views'><div class='view-switch'>" in _v2_block,
       "v2 的切换条该在两个 view 外面")
+_v2_html = report_v2.to_html_v2(rich_model)
+check("rail-prog" in _v2_html and "sk-svg" in _v2_html,
+      "默认的 v2 版式没渲染出来")
 # 2.5 连接图谱
 check("2.5 科目连接树" in rich_html, "画像里缺 2.5 科目连接树")
 check("tr-tab" in rich_html and rich_html.count("tr-pane") >= 2, "树上没有切换标签")
@@ -744,7 +747,13 @@ check(len({row[0] for row in _print_rows}) >= 100,
 check("AI 队列 3 条" in review_html and "已复核 2 条" in review_html
       and "改判 1 条" in review_html, "03 节头的复核统计不对")
 lead_stats = {s["label"]: s["value"] for s in review_model["sections"][2]["stats"]}
-check(lead_stats.get("最终异常") == "3 行", f"03 节统计缺最终异常行数：{lead_stats}")
+check(lead_stats.get("最终异常行") == "3 行",
+      f"03 节统计缺最终异常行数：{lead_stats}")
+check(lead_stats.get("最终异常凭证") == "3 张",
+      f"03 节统计缺最终异常凭证数：{lead_stats}")
+_kpis = {k["label"]: k["value"] for k in review_model["kpis"]}
+check(_kpis.get("最终异常凭证") == "3",
+      f"封面 KPI 该按凭证数报最终异常：{_kpis}")
 
 
 # ============================================================================

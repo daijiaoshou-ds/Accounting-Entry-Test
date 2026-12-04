@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""会计分录测试报告 · 版式 v2（与 v1 并存，不覆盖）。
+"""会计分录测试报告 · 版式 v2（默认导出）。
 
 与 `report.py` 的关系：**同一份模型，两套版式**。`build()` 产出的模型结构
 （封面 / kpis / sections[].blocks[]）v2 原样消费，口径一字不改；v2 只换呈现：
@@ -13,9 +13,8 @@
 新增的呈现不改判定：桑基的带宽是 `matrix.cells` 里的金额，矩阵的底色是
 同一个 `amount / col_sum` 占比，两张图读的是同一批数。
 
-**不覆盖 v1**：`to_html_v2` 是独立函数，`assets/report_v2.{css,js}` 是独立文件；
-`report.py` 与 `assets/report.{css,js}` 一个字没动。要换版式只需在 `stages.py`
-的导出阶段改调用哪一行。
+**默认导出走 v2**（`stages.run_export` 调 `to_html_v2`）；`report.py` 与
+`assets/report.{css,js}` 保留为回退，删掉 v2 的调用即可切回。
 """
 
 from __future__ import annotations
