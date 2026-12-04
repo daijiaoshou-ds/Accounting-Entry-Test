@@ -126,12 +126,10 @@ benford.py       本福特
 matrix.py        活动内科目 / 科目组合孤立
 chains.py        孤儿冲销
 leads.py         线索汇总与优先级
-report.py        报告模型 + v1 版式（回退用）
-report_v2.py     报告 v2 版式（默认导出；深色/浅色、流向图、行抽屉）
-assets/report.css   v1 样式
-assets/report.js    v1 交互（目录高亮 / 折叠 / 搜索 / 导出 / 打印）
-assets/report_v2.css  v2 样式
-assets/report_v2.js   v2 交互（目录轨 / 主题 / 桑基 / 抽屉 / 命令面板）
+report_model.py  报告模型（各阶段结果 → 封面 / KPI / 三节）
+report.py        报告渲染（单文件 HTML：目录轨 / 主题 / 桑基 / 核心列 / 凭证抽屉）
+assets/report.css   报告样式
+assets/report.js    报告交互（目录轨 / 主题 / 桑基 / 抽屉 / 命令面板）
 whitewash.py     白名单放行
 fingerprint.py   凭证指纹
 detail.py        明细与标记列

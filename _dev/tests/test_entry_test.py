@@ -31,9 +31,9 @@ import journal_io  # noqa: E402
 from features.entry_test import benford, cash, chains, detail, engine, fingerprint  # noqa: E402
 from features.entry_test import activity, integrity, matrix, materiality, whitewash  # noqa: E402
 from features.entry_test import profile  # noqa: E402
-from features.entry_test import report_v2  # noqa: E402
+from features.entry_test import report as report_html  # noqa: E402
 from features.entry_test import leads as leads_mod  # noqa: E402
-from features.entry_test import report as report_mod  # noqa: E402  （测试里 report 是个局部变量）
+from features.entry_test import report_model  # noqa: E402
 
 fails = []
 
@@ -149,18 +149,18 @@ check("picks" not in doc, "抽凭建议按决定砍掉了，不该再出现在�
 check("前3张占比" not in buy, "前3张占比与 HHI 说的是同一件事，已删")
 
 # 报告：三节齐（完整性 / 序时账画像 / 异常线索）、只给结论版、自包含
-model = report_mod.build({"feature_name": "会计分录测试", "input": {"filename": "小账.xlsx"}},
+model = report_model.build({"feature_name": "会计分录测试", "input": {"filename": "小账.xlsx"}},
                          integrity.check(gap), doc, {"leads": [], "stats": {}})
-html_text = report_mod.to_html(model)
+html_text = report_html.to_html(model)
 for name, label in (("integrity", "完整性"), ("profile", "序时账画像"), ("leads", "异常线索")):
     check(re.search(rf"id=['\"]{name}['\"]", html_text), f"报告缺{label}一节")
 for gone in ("layer_amount", "layer_activity", "layer_pair", "layer_abnormal"):
     check(not re.search(rf"id=['\"]{gone}['\"]", html_text),
           f"异常线索已经合成一张表，不该再有 {gone} 这一节")
 check('class="compact"' in html_text, "报告默认只给结论版：body 该常驻 compact")
-check('id="btn-notes"' in html_text, "报告该有「显示解说」开关（口径不能只放在技术报告里）")
-check('aria-pressed="false"' in html_text, "解说开关默认该是关的")
-check("btn-compact" not in html_text, "旧的整体切换已换成单个「显示解说」按钮")
+check('id="btn-compact"' in html_text, "报告该有「只看结论 / 显示解说」开关")
+check('aria-pressed="true"' in html_text, "报告默认该是只看结论")
+check("btn-notes" not in html_text, "旧的单个解说开关已换成整体切换")
 # 完整性只留四行汇总：逐月逐序列铺开就是"一片通过"，异常那行反而看不见
 check(len(integrity.check(gap)["summary"]) == 4,
       f"完整性汇总应只有 4 行：{len(integrity.check(gap)['summary'])}")
@@ -170,13 +170,17 @@ check("<link" not in html_text and "src=" not in html_text,
 check(html_text.count("<script") == 1, "只该有一段内联脚本")
 # 样式与脚本的源码在 assets/ 里，渲染时内联。两个文件缺一个，报告就是没样式 / 没脚本；
 # 发布包按目录整棵复制 features/，这里顺手钉住"文件确实在"
-_assets = Path(report_mod.__file__).with_name("assets")
+_assets = Path(report_html.__file__).with_name("assets")
 for _name in ("report.css", "report.js"):
     _f = _assets / _name
     check(_f.exists() and _f.stat().st_size > 2000, f"缺资源文件：{_f}")
 check(html_text.count("<style>") == 1, "样式该内联成一段 <style>")
 check("<th>综合得分</th>" not in html_text, "报告里不该出现「综合得分」这一列")
 check("都没有发现值得单列的东西" in html_text, "没有线索时该有一句明确的说明")
+# 01 的参考区间：只给有阈值的检查项写正常值，没有定义的不硬编
+check("参考区间" in html_text, "01 检查表缺「参考区间」列")
+check("0 个缺号" in html_text, "凭证号连续的参考区间没渲染")
+check("借贷差 0.00" in html_text, "月度借贷平衡的参考区间没渲染")
 
 # 有线索时：每块各自成节、本福特只在 1.2 出图、报告里不放凭证明细（明细走 Excel）
 one_lead = leads_mod.lead(layer="个体层", kind="金额孤立", subject="差旅费",
@@ -212,16 +216,16 @@ small_tree = {"trees": [{"root": "银行存款", "mode": "earn", "title": "钱�
                               "flag": "stop", "parent": 1, "x": 312.0, "y": 40.0, "w": 110.0},
                          ]}],
               "labels": {"in": ["应收账款"], "out": [], "both": []}}
-rich_model = report_mod.build(
+rich_model = report_model.build(
     {"feature_name": "会计分录测试", "input": {"filename": "小账.xlsx"}},
     integrity_rich, doc,
     {"leads": [one_lead], "stats": {"本福特": benford_stats,
                                     "科目对": {"grid": small_grid},
                                     "连接图谱": small_tree},
      "counts": {"个体层": 1}})
-rich_html = report_mod.to_html(rich_model)
-# 四张图：月度节律 + 借/贷各一张首位分布 + 2.5 的连接图谱
-check(rich_html.count("<svg") == 4, f"应有四张 SVG 图：{rich_html.count('<svg')}")
+rich_html = report_html.to_html(rich_model)
+# 五张图：月度节律 + 借/贷各一张首位分布 + 2.4 的桑基 + 2.5 的连接图谱
+check(rich_html.count("<svg") == 5, f"应有五张 SVG 图：{rich_html.count('<svg')}")
 check("月度发生额" in rich_html, "缺月度发生额图")
 check("凭证张数（右轴）" in rich_html, "月度图缺凭证数这条线")
 check("<rect" in rich_html, "图里没有柱子")
@@ -231,18 +235,19 @@ check("金额首位分布（背景）" in rich_html, "本福特该并进第一�
 check("layer_benford" not in rich_html, "本福特不该再自成一节异常线索")
 check("次位" not in rich_html.split("金额首位分布")[1][:260],
       "次位已经不做，图里不该再有次位")
-check("命中的线索" not in rich_html, "凭证明细不该出现在画像里")
+check("命中的线索" not in rich_html.split("id='profile'", 1)[1]
+      .split("id='leads'", 1)[0], "凭证明细不该出现在画像里")
 # 2.4 科目对矩阵：4 个非空格 + 底行可核对列和为 100
 check("2.4 科目流向矩阵" in rich_html, "画像里缺 2.4 科目流向矩阵")
 check(rich_html.count("data-c=") == 4, f"矩阵格子数不对：{rich_html.count('data-c=')}")
 check("构成之和" in rich_html, "矩阵底行缺「构成之和」")
-# v2 的流向图/矩阵切换条必须在两个 view 外面，否则切到矩阵后按钮跟着隐藏，回不去
-_v2_block = report_v2._block_html({"matrix": small_grid}, 0)
-check("<div class='views'><div class='view-switch'>" in _v2_block,
-      "v2 的切换条该在两个 view 外面")
-_v2_html = report_v2.to_html_v2(rich_model)
-check("rail-prog" in _v2_html and "sk-svg" in _v2_html,
-      "默认的 v2 版式没渲染出来")
+# 流向图/矩阵切换条必须在两个 view 外面，否则切到矩阵后按钮跟着隐藏，回不去
+_view_block = report_html._block_html({"matrix": small_grid}, 0)
+check("<div class='views'><div class='view-switch'>" in _view_block,
+      "切换条该在两个 view 外面")
+_report_html = report_html.to_html(rich_model)
+check("rail-prog" in _report_html and "sk-svg" in _report_html,
+      "默认报告没渲染出来")
 # 2.5 连接图谱
 check("2.5 科目连接树" in rich_html, "画像里缺 2.5 科目连接树")
 check("tr-tab" in rich_html and rich_html.count("tr-pane") >= 2, "树上没有切换标签")
@@ -291,22 +296,27 @@ big = pd.DataFrame({
     "业务活动": ["采购"] * 300,
     "异常原因": ["跨期冲销"] * 300,
 })
-tbl_model = report_mod.build(
+tbl_model = report_model.build(
     {"feature_name": "会计分录测试", "input": {"filename": "大账.xlsx"}},
     integrity.check(gap), doc, {"leads": [one_lead], "stats": {}}, big)
-tbl_html = report_mod.to_html(tbl_model)
+tbl_html = report_html.to_html(tbl_model)
 # 导出用的 JSON 脚本跟着工具栏挪到了表上方，校验表体时先把它摘掉
-body = re.sub(r"<script id='leads-data'.*?</script>", "", tbl_html, flags=re.S)
+body = re.sub(r"<script[^>]*id='leads-data'[^>]*>.*?</script>", "",
+              tbl_html, flags=re.S)
 check("记-199" in body, "第 200 行该显示")
 check("记-200" not in body, "第 201 行不该显示（只放前 200 行）")
 check("btn-export" in tbl_html and "导出 Excel" in tbl_html, "缺导出按钮")
-payload = re.search(r"id='leads-data' type='application/json'>(.*?)</script>",
+payload = re.search(r"<script[^>]*id='leads-data'[^>]*>(.*?)</script>",
                     tbl_html, re.S).group(1)
 data = json.loads(payload.replace("<\\/", "</"))
 check(len(data["rows"]) == 300, f"导出该带全量 300 行：{len(data['rows'])}")
 check(data["columns"][:2] == ["制单日期", "凭证号"], f"导出列不对：{data['columns']}")
 check(data["name"] == "大账_异常线索.csv", f"导出文件名不对：{data['name']}")
 check(data["rows"][0][4] == 100.0, "导出该保留数字，不套千分位")
+# 03 表：默认核心列，按钮展开全列；每行带凭证号，抽屉才还原得回整张凭证
+check("btn-cols" in tbl_html and "全部" in tbl_html, "03 表缺核心列 / 全部列开关")
+check("leads-tbl" in tbl_html and "data-vid=" in tbl_html,
+      "03 表缺核心列标记或凭证号锚点")
 
 # ⑥ 科目组合异常：同现矩阵（无向、按凭证数、不记金额）+ 分组占比判据
 def _rows(pairs):
@@ -703,10 +713,10 @@ review_table = pd.DataFrame({
     "最终异常凭证": ["否", "是", "是", "是"],
 })
 review = dict(review_stats)
-review_model = report_mod.build(
+review_model = report_model.build(
     {"feature_name": "会计分录测试", "input": {"filename": "小账.xlsx"}},
     integrity.check(gap), doc, review_doc, review_table, review=review)
-review_html = report_mod.to_html(review_model)
+review_html = report_html.to_html(review_model)
 check(not re.search(r"id=['\"]review['\"]", review_html), "不该再开 04 AI 复核一节")
 check("复核为误报的线索" not in review_html, "不该再有误报明细表")
 check("AI复核后修改" in review_html and "最终异常凭证" in review_html,
@@ -717,7 +727,7 @@ check("leads-print" in review_html and "tablewrap print-only" in review_html,
       "打印版该单独出一张十列证据表")
 check("打印版只列" in review_html, "打印表缺取样说明")
 check("data-col='异常原因'" in review_html, "打印表该按列名标 data-col")
-check("statrow n6" in report_mod._html_stats(
+check("statrow n6" in report_html._stats(
     [{"label": str(i), "value": "1"} for i in range(6)]),
       "6 张数字卡该排六列，不该 5+1")
 
@@ -728,7 +738,7 @@ _vbug = pd.DataFrame({
     "异常原因": ["同因", "同因"],
     "是否超过重要性水平": ["是", "否"],
 })
-_vsec = report_mod._leads_table_section(_vbug, [], {}, {})
+_vsec = report_model._leads_table_section(_vbug, [], {}, {})
 check("2 张凭证" in _vsec["headline"],
       f"凭证数该按「凭证号」数出 2：{_vsec['headline']}")
 
@@ -738,7 +748,7 @@ _big = pd.DataFrame([
      "最终异常凭证": "是", "借方金额": 1.0}
     for v in range(120) for _ in range(3)
 ])
-_bsec = report_mod._leads_table_section(_big, [], {}, {})
+_bsec = report_model._leads_table_section(_big, [], {}, {})
 _print_rows = _bsec["blocks"][0]["table"]["rows"]
 check(len(_print_rows) == 200, f"取样该取满 200 行：{len(_print_rows)}")
 check(len({row[0] for row in _print_rows}) >= 100,

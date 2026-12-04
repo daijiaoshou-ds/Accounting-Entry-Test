@@ -37,7 +37,7 @@ from jobflow.stage import Ctx, ReviewRequest, StageResult
 
 from . import activity, benford, cash, chains, detail, engine, fingerprint, integrity
 from . import cards as cards_mod
-from . import leads, materiality, matrix, profile, report, report_v2, tree, whitewash
+from . import leads, materiality, matrix, profile, report, report_model, tree, whitewash
 
 REQUIRES = engine.REQUIRES
 
@@ -317,8 +317,8 @@ def run_export(ctx: Ctx) -> StageResult:
         biz = {}
 
     table = detail.leads_table(ctx.journal, report_leads, biz)
-    model = report.build(ctx.job.state, report_integrity, report_profile,
-                         report_leads, table, review=review)
+    model = report_model.build(ctx.job.state, report_integrity, report_profile,
+                               report_leads, table, review=review)
 
     activities = report_profile.get("activities") or []
     top = activities[0] if activities else {}
@@ -334,7 +334,7 @@ def run_export(ctx: Ctx) -> StageResult:
     out_dir = ctx.job.dir / "out" / "export"
     out_dir.mkdir(parents=True, exist_ok=True)
     html_path = out_dir / f"{stem}_会计分录测试.html"
-    html_path.write_text(report_v2.to_html_v2(model), encoding="utf-8")
+    html_path.write_text(report.to_html(model), encoding="utf-8")
 
     layers = report_leads.get("counts") or {}
     review_line = (f"复核：AI 复核 {review_stats['reviewed']} 条"
