@@ -431,10 +431,13 @@ class ContraProcessor:
             # === v2.1: 从分类结果或SS缓存获取类型 ===
             classification = self.simple_vouchers.get(uid)
             if classification is not None:
-                # 简单分录：直接用分类结果求解。宽凭证的分类是在一级科目上算的，
-                # 行也得折到一级再套，否则 classification 里的科目名跟行对不上。
-                target = self._collapse_l1(group) if uid in self.l1_collapsed else group
-                self._handle_simple_voucher(final_rows, uid, target, original_cols, classification)
+                if uid in self.l1_collapsed:
+                    # 宽凭证：分类是一级科目算的，行原样保留，只填对方科目
+                    # （不能走 _handle_simple_voucher，它会把单方那侧换成虚拟行）
+                    self._append_l1_rows(final_rows, self._collapse_l1(group),
+                                         original_cols, classification)
+                else:
+                    self._handle_simple_voucher(final_rows, uid, group, original_cols, classification)
             else:
                 # NvM：走SS归一化+穷举
                 ss_result = self.ss_cache.get(uid)
@@ -644,6 +647,11 @@ class ContraProcessor:
 
         group_rows = list(group.iterrows())
 
+        # 宽凭证（拓扑是一级科目的）：行原样保留，只填对方科目，不拆金额、不留虚拟行
+        if data.get('l1_collapsed'):
+            self._append_l1_rows_from_solution(final_rows, group, cols, best_sol, node_map)
+            return
+
         # 输出借方节点
         self._output_node_side(final_rows, group_rows, cols, best_sol, node_map)
 
@@ -780,6 +788,52 @@ class ContraProcessor:
                     new_row["对方科目"] = contra_subj
                     final_rows.append(new_row)
 
+    def _append_l1_rows(self, final_rows, group, cols, classification):
+        """宽凭证走简单分录时：**每一行原样保留**，只在对方科目上给一级答案。
+
+        为什么不能直接套 `_handle_simple_voucher`：它的 1vN 分支会把单方那一侧
+        裂成「每对一方的虚拟行」——43 行应付账款明细被换成 2 行，科目编码和
+        二级全没了。明细是这账的原始记录，分析按一级不等于把明细吞掉。
+
+        一行的对方在一级上有多个（月末汇总凭证的常态：应付账款对着原材料和
+        库存商品），就并列写出来，而不是替它在中间挑一个。
+        """
+        if classification['type'] == '1v1':
+            pairs = {classification['debit_subj']: classification['credit_subj'],
+                     classification['credit_subj']: classification['debit_subj']}
+        else:
+            single = classification['single_subj']
+            # 排序：multi_subjs 是 set 转出来的，顺序不定，输出要稳定
+            multi = "、".join(sorted(classification['multi_subjs']))
+            pairs = {single: multi}
+            for name in classification['multi_subjs']:
+                pairs[name] = single
+        for _, row in group.iterrows():
+            new_row = self._copy_row_data(row, cols)
+            new_row["对方科目"] = pairs.get(str(row['_calc_subj']).strip(), "")
+            final_rows.append(new_row)
+
+    def _append_l1_rows_from_solution(self, final_rows, group, cols, best_sol, node_map):
+        """宽凭证走复杂分录时：同样逐行保留，对方科目取该行一级科目在解里的对端。
+
+        对端有多个就用「、」并列（如「库存商品、发出商品」）：一级解只保证这张
+        凭证的整体拓扑，逐行谁配谁凭证里没写，不硬拆金额。
+        """
+        pairs = defaultdict(set)
+        for d_id, c_map in best_sol.items():
+            d_subj = node_map[d_id]['subject']
+            for c_id, amt in c_map.items():
+                if abs(amt) <= 0.001:
+                    continue
+                c_subj = node_map[c_id]['subject']
+                pairs[d_subj].add(c_subj)
+                pairs[c_subj].add(d_subj)
+        for _, row in group.iterrows():
+            subj = str(row['_calc_subj']).strip()
+            new_row = self._copy_row_data(row, cols)
+            new_row["对方科目"] = "、".join(sorted(pairs.get(subj, ())))
+            final_rows.append(new_row)
+
     def _handle_l1_simple(self, final_rows, group, cols):
         """按**一级科目**套简单分录 —— 兜底用。
 
@@ -797,7 +851,7 @@ class ContraProcessor:
         if classification['type'] not in ('1v1', '1vN'):
             return False
         self.l1_fallbacks += 1
-        self._handle_simple_voucher(final_rows, l1['_uid'].iloc[0], l1, cols, classification)
+        self._append_l1_rows(final_rows, l1, cols, classification)
         return True
 
     def _handle_normalized_simple(self, final_rows, group, cols, data):
