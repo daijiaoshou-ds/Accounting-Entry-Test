@@ -259,6 +259,35 @@ check((narrow["对方科目-一级"].astype(str).str.len() > 0).all(),
 check(int(applied["l1_collapsed"]) == 1, f"退回一级的凭证数不对：{applied['l1_collapsed']}")
 
 
+# ── A4. 无锁趟的止损线 ──
+# 双轨穷举先跑完美锁趟、再跑无锁趟。无锁趟在宽模式上会烧满预算却 0 解
+# （序时账1 的 2 个十节点模式），所以它跑完 1/4 预算还没出解就收工。
+# 这条只在「完美锁趟已经出满解」时才交给无锁趟用，别的情况下不启用。
+import time  # noqa: E402
+from features.contra.algorithm import ExhaustiveSolver  # noqa: E402
+
+# ① 已经解得出来的样例：止损参数不该改变结果
+_ok = ExhaustiveSolver._core_solve(
+    {"A": 100.0}, {"X": 60.0, "Y": 40.0}, 200, 0.5, time.time(),
+    use_perfect_lock=False, node_map={})
+_ok_abort = ExhaustiveSolver._core_solve(
+    {"A": 100.0}, {"X": 60.0, "Y": 40.0}, 200, 0.5, time.time(),
+    use_perfect_lock=False, node_map={}, abort_if_empty_after=0.25)
+check(bool(_ok[0]) and _ok[0] == _ok_abort[0], "止损把本来解得出来的解也吃掉了")
+
+# ② 止损线生效：0 解时到点就返回，不再把整个预算耗完
+_wide_buckets = {f"b{i}": 83.0 + i for i in range(12)}
+_wide_drivers = {f"d{i}": 1000.0 for i in range(4)}
+_t0 = time.time()
+_stop, _stop_to = ExhaustiveSolver._core_solve(
+    _wide_drivers, _wide_buckets, 200, 2.0, _t0, use_perfect_lock=False,
+    node_map={}, abort_if_empty_after=0.1)
+_elapsed = time.time() - _t0
+check(not _stop, "止损伤例本该 0 解")
+check(_stop_to, "止损之后仍然要标成超时（候选不全）")
+check(_elapsed < 1.5, f"止损没生效：跑了 {_elapsed:.2f}s（预算 2.0s，止损线 0.2s）")
+
+
 # ============================================================================
 # B. 端到端（真账）
 # ============================================================================
@@ -339,4 +368,4 @@ if fails:
     for msg in fails:
         print("  ✗", msg)
     sys.exit(1)
-print("PASS 对方科目分析：逻辑 12 项 + 下游行表原样保留 + 端到端 1 轮")
+print("PASS 对方科目分析：逻辑 12 项 + 止损线 + 下游行表原样保留 + 端到端 1 轮")

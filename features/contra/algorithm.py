@@ -134,6 +134,8 @@ class ExhaustiveSolver:
             # 止损线：跑完 1/4 预算还一个解都不出，就认定它在这张凭证上无效。
             # 会走到这条的只有 6 个模式（其中 2 个是上面那种空转），止损前后
             # 输出逐字相同——对拍方法见 _dev/tmp/snap_contra.py。
+            # 代价：万一遇到「无锁趟出解、但出得很慢」的模式，它会改用完美锁趟
+            # 的解。实测 516 个模式里没有这种——出解的无锁趟都在毫秒级就出了。
             results_b, timeout_b = ExhaustiveSolver._core_solve(
                 drivers, buckets, max_solutions, remaining_time, time.time(),
                 use_perfect_lock=False, node_map=node_map,
