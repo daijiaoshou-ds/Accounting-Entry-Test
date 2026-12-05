@@ -209,7 +209,12 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
         return json({ ok: true, cancelled: env.cancel(payload.id) })
       }
       if (route === '/tasks') {
-        return json({ ok: true, task: await tasks.save(who, payload) })
+        // save 已经把原件复制进任务目录了，上传的临时文件从这里起就没用了。
+        // 只在 /start 里清过是不对的：从任务起跑时 file 是任务目录里的那份，
+        // 永远走不到清理，于是每建一个任务就在 .incoming 里留一份整账。
+        const task = await tasks.save(who, payload)
+        await cleanupIncoming(payload.file, settings, who)
+        return json({ ok: true, task })
       }
       if (route === '/tasks/delete') {
         return json({ ok: true, removed: await tasks.remove(who, payload.id) })
