@@ -22,46 +22,6 @@ L1_PROBE_TIMEOUT = 0.5
 DETAIL_NODE_LIMIT = 7
 
 
-def _spread_amounts(rows, budgets):
-    """把一组明细行铺到各对端的额度上，**保证一行只给一个对端**。
-
-    Args:
-        rows: [(row, amount)]，账上顺序，amount 带符号
-        budgets: [(对端科目, 额度)]，额度为正、合计等于这些行金额的合计
-
-    整行装得下就整行归这个对端；跨额度边界的那一行按额度拆成两行（账上多出一行，
-    但两行金额之和还是原来那笔）。这样既不会把 43 行应付账款明细换成 2 行，
-    也不会出现「一行同时写三个对方科目」——那等于让下游没法按格统计。
-
-    Returns: [(row, 对端科目, 金额)]
-    """
-    budgets = [(name, round(float(amt), 2)) for name, amt in budgets
-               if abs(float(amt)) > 0.001]
-    out = []
-    if not budgets:
-        return [(row, "", round(float(amt), 2)) for row, amt in rows]
-
-    bi, left = 0, budgets[0][1]
-    for row, amount in rows:
-        a = round(abs(float(amount)), 2)
-        sign = -1.0 if float(amount) < -0.001 else 1.0
-        if a <= 0.001:                       # 零额行也要留着（原样输出一行）
-            out.append((row, budgets[min(bi, len(budgets) - 1)][0], 0.0))
-            continue
-        while a > 0.001:
-            while bi < len(budgets) and left <= 0.001:
-                bi += 1
-                left = budgets[bi][1] if bi < len(budgets) else 0.0
-            if bi >= len(budgets):           # 额度用完（不该发生）：剩下的挂在最后一个对端
-                out.append((row, budgets[-1][0], round(a * sign, 2)))
-                break
-            take = min(a, left)
-            out.append((row, budgets[bi][0], round(take * sign, 2)))
-            a = round(a - take, 2)
-            left = round(left - take, 2)
-    return out
-
-
 def l1_sides(node_map):
     """这张凭证按**一级科目**看，借贷两侧各有哪些科目。
 
@@ -471,13 +431,10 @@ class ContraProcessor:
             # === v2.1: 从分类结果或SS缓存获取类型 ===
             classification = self.simple_vouchers.get(uid)
             if classification is not None:
-                if uid in self.l1_collapsed:
-                    # 宽凭证：分类是一级科目算的，行原样保留，只填对方科目
-                    # （不能走 _handle_simple_voucher，它会把单方那侧换成虚拟行）
-                    self._append_l1_rows(final_rows, self._collapse_l1(group),
-                                         original_cols, classification)
-                else:
-                    self._handle_simple_voucher(final_rows, uid, group, original_cols, classification)
+                # 简单分录：直接用分类结果求解。宽凭证的分类是在一级科目上算的，
+                # 行也得折到一级再套，否则 classification 里的科目名跟行对不上。
+                target = self._collapse_l1(group) if uid in self.l1_collapsed else group
+                self._handle_simple_voucher(final_rows, uid, target, original_cols, classification)
             else:
                 # NvM：走SS归一化+穷举
                 ss_result = self.ss_cache.get(uid)
@@ -687,17 +644,6 @@ class ContraProcessor:
 
         group_rows = list(group.iterrows())
 
-        # 宽凭证（拓扑是一级科目的）：明细行全部保留、一行只给一个对端
-        if data.get('l1_collapsed'):
-            reverse_map = defaultdict(dict)
-            for d_id, c_map in best_sol.items():
-                for c_id, amt in c_map.items():
-                    if abs(amt) > 0.001:
-                        reverse_map[c_id][d_id] = amt
-            self._append_l1_rows_from_solution(
-                final_rows, group, cols, {**best_sol, **reverse_map}, node_map)
-            return
-
         # 输出借方节点
         self._output_node_side(final_rows, group_rows, cols, best_sol, node_map)
 
@@ -834,101 +780,6 @@ class ContraProcessor:
                     new_row["对方科目"] = contra_subj
                     final_rows.append(new_row)
 
-    def _append_l1_rows(self, final_rows, group, cols, classification):
-        """宽凭证走简单分录时：明细行全部保留，且**一行只给一个对方科目**。
-
-        为什么不能直接套 `_handle_simple_voucher`：它的 1vN 分支会把单方那一侧
-        裂成「每对一方的虚拟行」——43 行应付账款明细被换成 2 行，科目编码和
-        二级全没了。明细是这账的原始记录，分析按一级不等于把明细吞掉。
-
-        做法：多方那侧每行本来就有唯一对端（单方科目），原样输出；单方那侧的行
-        按多方的金额额度依次铺过去（`_spread_amounts`），整行装得下就整行归一个
-        对端，只有跨额度边界的那一行拆成两行。**不会出现一行写几个对方科目**。
-        """
-        if classification['type'] == '1v1':
-            pairs = {classification['debit_subj']: classification['credit_subj'],
-                     classification['credit_subj']: classification['debit_subj']}
-            for _, row in group.iterrows():
-                new_row = self._copy_row_data(row, cols)
-                new_row["对方科目"] = pairs.get(str(row['_calc_subj']).strip(), "")
-                final_rows.append(new_row)
-            return
-
-        single = classification['single_subj']
-        single_side = classification['single_side']          # 'debit' / 'credit'
-        single_col = self.mapping['debit'] if single_side == 'debit' else self.mapping['credit']
-        multi_col = self.mapping['credit'] if single_side == 'debit' else self.mapping['debit']
-
-        single_rows = []
-        budgets = {}
-        for _, row in group.iterrows():
-            subj = str(row['_calc_subj']).strip()
-            if subj == single:
-                single_rows.append((row, float(row[single_col] or 0.0)))
-                continue
-            budgets[subj] = budgets.get(subj, 0.0) + abs(float(row[multi_col] or 0.0))
-            new_row = self._copy_row_data(row, cols)
-            new_row["对方科目"] = single
-            final_rows.append(new_row)
-
-        # 按住账上的先后顺序铺额度：同一张凭证两次跑，拆出来的行位置也一样
-        ordered = [(name, budgets[name]) for name in
-                   dict.fromkeys(str(r['_calc_subj']).strip()
-                                 for _, r in group.iterrows()
-                                 if str(r['_calc_subj']).strip() in budgets)]
-        for row, contra, amt in _spread_amounts(single_rows, ordered):
-            new_row = self._copy_row_data(row, cols)
-            if single_side == 'debit':
-                new_row[self.mapping['debit']] = amt
-                new_row[self.mapping['credit']] = 0
-            else:
-                new_row[self.mapping['credit']] = amt
-                new_row[self.mapping['debit']] = 0
-            new_row["对方科目"] = contra
-            final_rows.append(new_row)
-
-    def _append_l1_rows_from_solution(self, final_rows, group, cols, by_node, node_map):
-        """宽凭证走复杂分录时：同样逐行保留，且一行只给一个对方科目。
-
-        解只给到「一级科目 → 一级科目」这一层，落到明细行时按 `_spread_amounts`
-        铺额度：绝大多数行整行归一个对端，只有跨界的那行拆开。金额和凭证对得上，
-        行也不会消失。
-        """
-        covered = set()
-        for node_id, c_map in by_node.items():
-            node = node_map.get(node_id)
-            if not node:
-                continue
-            side = node['original_side']
-            col = self.mapping['debit'] if side == 'debit' else self.mapping['credit']
-            budgets = [(node_map[c_id]['subject'], float(amt))
-                       for c_id, amt in c_map.items()
-                       if abs(amt) > 0.001 and c_id in node_map]
-            rows = []
-            for idx in node['row_indices']:
-                if idx in covered:
-                    continue
-                covered.add(idx)
-                rows.append((group.iloc[idx], float(group.iloc[idx][col] or 0.0)))
-            for row, contra, amt in _spread_amounts(rows, budgets):
-                new_row = self._copy_row_data(row, cols)
-                if side == 'debit':
-                    new_row[self.mapping['debit']] = amt
-                    new_row[self.mapping['credit']] = 0
-                else:
-                    new_row[self.mapping['credit']] = amt
-                    new_row[self.mapping['debit']] = 0
-                new_row["对方科目"] = contra
-                final_rows.append(new_row)
-
-        # 归不到任何节点的行（净额为零之类）照样留着，不能因为算不出对方就消失
-        for idx, (_, row) in enumerate(group.iterrows()):
-            if idx in covered:
-                continue
-            new_row = self._copy_row_data(row, cols)
-            new_row["对方科目"] = ""
-            final_rows.append(new_row)
-
     def _handle_l1_simple(self, final_rows, group, cols):
         """按**一级科目**套简单分录 —— 兜底用。
 
@@ -946,7 +797,7 @@ class ContraProcessor:
         if classification['type'] not in ('1v1', '1vN'):
             return False
         self.l1_fallbacks += 1
-        self._append_l1_rows(final_rows, l1, cols, classification)
+        self._handle_simple_voucher(final_rows, l1['_uid'].iloc[0], l1, cols, classification)
         return True
 
     def _handle_normalized_simple(self, final_rows, group, cols, data):
