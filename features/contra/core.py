@@ -22,6 +22,46 @@ L1_PROBE_TIMEOUT = 0.5
 DETAIL_NODE_LIMIT = 7
 
 
+def _spread_amounts(rows, budgets):
+    """把一组明细行铺到各对端的额度上，**保证一行只给一个对端**。
+
+    Args:
+        rows: [(row, amount)]，账上顺序，amount 带符号
+        budgets: [(对端科目, 额度)]，额度为正、合计等于这些行金额的合计
+
+    整行装得下就整行归这个对端；跨额度边界的那一行按额度拆成两行（账上多出一行，
+    但两行金额之和还是原来那笔）。这样既不会把 43 行应付账款明细换成 2 行，
+    也不会出现「一行同时写三个对方科目」——那等于让下游没法按格统计。
+
+    Returns: [(row, 对端科目, 金额)]
+    """
+    budgets = [(name, round(float(amt), 2)) for name, amt in budgets
+               if abs(float(amt)) > 0.001]
+    out = []
+    if not budgets:
+        return [(row, "", round(float(amt), 2)) for row, amt in rows]
+
+    bi, left = 0, budgets[0][1]
+    for row, amount in rows:
+        a = round(abs(float(amount)), 2)
+        sign = -1.0 if float(amount) < -0.001 else 1.0
+        if a <= 0.001:                       # 零额行也要留着（原样输出一行）
+            out.append((row, budgets[min(bi, len(budgets) - 1)][0], 0.0))
+            continue
+        while a > 0.001:
+            while bi < len(budgets) and left <= 0.001:
+                bi += 1
+                left = budgets[bi][1] if bi < len(budgets) else 0.0
+            if bi >= len(budgets):           # 额度用完（不该发生）：剩下的挂在最后一个对端
+                out.append((row, budgets[-1][0], round(a * sign, 2)))
+                break
+            take = min(a, left)
+            out.append((row, budgets[bi][0], round(take * sign, 2)))
+            a = round(a - take, 2)
+            left = round(left - take, 2)
+    return out
+
+
 def l1_sides(node_map):
     """这张凭证按**一级科目**看，借贷两侧各有哪些科目。
 
@@ -647,9 +687,15 @@ class ContraProcessor:
 
         group_rows = list(group.iterrows())
 
-        # 宽凭证（拓扑是一级科目的）：行原样保留，只填对方科目，不拆金额、不留虚拟行
+        # 宽凭证（拓扑是一级科目的）：明细行全部保留、一行只给一个对端
         if data.get('l1_collapsed'):
-            self._append_l1_rows_from_solution(final_rows, group, cols, best_sol, node_map)
+            reverse_map = defaultdict(dict)
+            for d_id, c_map in best_sol.items():
+                for c_id, amt in c_map.items():
+                    if abs(amt) > 0.001:
+                        reverse_map[c_id][d_id] = amt
+            self._append_l1_rows_from_solution(
+                final_rows, group, cols, {**best_sol, **reverse_map}, node_map)
             return
 
         # 输出借方节点
@@ -789,49 +835,98 @@ class ContraProcessor:
                     final_rows.append(new_row)
 
     def _append_l1_rows(self, final_rows, group, cols, classification):
-        """宽凭证走简单分录时：**每一行原样保留**，只在对方科目上给一级答案。
+        """宽凭证走简单分录时：明细行全部保留，且**一行只给一个对方科目**。
 
         为什么不能直接套 `_handle_simple_voucher`：它的 1vN 分支会把单方那一侧
         裂成「每对一方的虚拟行」——43 行应付账款明细被换成 2 行，科目编码和
         二级全没了。明细是这账的原始记录，分析按一级不等于把明细吞掉。
 
-        一行的对方在一级上有多个（月末汇总凭证的常态：应付账款对着原材料和
-        库存商品），就并列写出来，而不是替它在中间挑一个。
+        做法：多方那侧每行本来就有唯一对端（单方科目），原样输出；单方那侧的行
+        按多方的金额额度依次铺过去（`_spread_amounts`），整行装得下就整行归一个
+        对端，只有跨额度边界的那一行拆成两行。**不会出现一行写几个对方科目**。
         """
         if classification['type'] == '1v1':
             pairs = {classification['debit_subj']: classification['credit_subj'],
                      classification['credit_subj']: classification['debit_subj']}
-        else:
-            single = classification['single_subj']
-            # 排序：multi_subjs 是 set 转出来的，顺序不定，输出要稳定
-            multi = "、".join(sorted(classification['multi_subjs']))
-            pairs = {single: multi}
-            for name in classification['multi_subjs']:
-                pairs[name] = single
-        for _, row in group.iterrows():
-            new_row = self._copy_row_data(row, cols)
-            new_row["对方科目"] = pairs.get(str(row['_calc_subj']).strip(), "")
-            final_rows.append(new_row)
+            for _, row in group.iterrows():
+                new_row = self._copy_row_data(row, cols)
+                new_row["对方科目"] = pairs.get(str(row['_calc_subj']).strip(), "")
+                final_rows.append(new_row)
+            return
 
-    def _append_l1_rows_from_solution(self, final_rows, group, cols, best_sol, node_map):
-        """宽凭证走复杂分录时：同样逐行保留，对方科目取该行一级科目在解里的对端。
+        single = classification['single_subj']
+        single_side = classification['single_side']          # 'debit' / 'credit'
+        single_col = self.mapping['debit'] if single_side == 'debit' else self.mapping['credit']
+        multi_col = self.mapping['credit'] if single_side == 'debit' else self.mapping['debit']
 
-        对端有多个就用「、」并列（如「库存商品、发出商品」）：一级解只保证这张
-        凭证的整体拓扑，逐行谁配谁凭证里没写，不硬拆金额。
-        """
-        pairs = defaultdict(set)
-        for d_id, c_map in best_sol.items():
-            d_subj = node_map[d_id]['subject']
-            for c_id, amt in c_map.items():
-                if abs(amt) <= 0.001:
-                    continue
-                c_subj = node_map[c_id]['subject']
-                pairs[d_subj].add(c_subj)
-                pairs[c_subj].add(d_subj)
+        single_rows = []
+        budgets = {}
         for _, row in group.iterrows():
             subj = str(row['_calc_subj']).strip()
+            if subj == single:
+                single_rows.append((row, float(row[single_col] or 0.0)))
+                continue
+            budgets[subj] = budgets.get(subj, 0.0) + abs(float(row[multi_col] or 0.0))
             new_row = self._copy_row_data(row, cols)
-            new_row["对方科目"] = "、".join(sorted(pairs.get(subj, ())))
+            new_row["对方科目"] = single
+            final_rows.append(new_row)
+
+        # 按住账上的先后顺序铺额度：同一张凭证两次跑，拆出来的行位置也一样
+        ordered = [(name, budgets[name]) for name in
+                   dict.fromkeys(str(r['_calc_subj']).strip()
+                                 for _, r in group.iterrows()
+                                 if str(r['_calc_subj']).strip() in budgets)]
+        for row, contra, amt in _spread_amounts(single_rows, ordered):
+            new_row = self._copy_row_data(row, cols)
+            if single_side == 'debit':
+                new_row[self.mapping['debit']] = amt
+                new_row[self.mapping['credit']] = 0
+            else:
+                new_row[self.mapping['credit']] = amt
+                new_row[self.mapping['debit']] = 0
+            new_row["对方科目"] = contra
+            final_rows.append(new_row)
+
+    def _append_l1_rows_from_solution(self, final_rows, group, cols, by_node, node_map):
+        """宽凭证走复杂分录时：同样逐行保留，且一行只给一个对方科目。
+
+        解只给到「一级科目 → 一级科目」这一层，落到明细行时按 `_spread_amounts`
+        铺额度：绝大多数行整行归一个对端，只有跨界的那行拆开。金额和凭证对得上，
+        行也不会消失。
+        """
+        covered = set()
+        for node_id, c_map in by_node.items():
+            node = node_map.get(node_id)
+            if not node:
+                continue
+            side = node['original_side']
+            col = self.mapping['debit'] if side == 'debit' else self.mapping['credit']
+            budgets = [(node_map[c_id]['subject'], float(amt))
+                       for c_id, amt in c_map.items()
+                       if abs(amt) > 0.001 and c_id in node_map]
+            rows = []
+            for idx in node['row_indices']:
+                if idx in covered:
+                    continue
+                covered.add(idx)
+                rows.append((group.iloc[idx], float(group.iloc[idx][col] or 0.0)))
+            for row, contra, amt in _spread_amounts(rows, budgets):
+                new_row = self._copy_row_data(row, cols)
+                if side == 'debit':
+                    new_row[self.mapping['debit']] = amt
+                    new_row[self.mapping['credit']] = 0
+                else:
+                    new_row[self.mapping['credit']] = amt
+                    new_row[self.mapping['debit']] = 0
+                new_row["对方科目"] = contra
+                final_rows.append(new_row)
+
+        # 归不到任何节点的行（净额为零之类）照样留着，不能因为算不出对方就消失
+        for idx, (_, row) in enumerate(group.iterrows()):
+            if idx in covered:
+                continue
+            new_row = self._copy_row_data(row, cols)
+            new_row["对方科目"] = ""
             final_rows.append(new_row)
 
     def _handle_l1_simple(self, final_rows, group, cols):
