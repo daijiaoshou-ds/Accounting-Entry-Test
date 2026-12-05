@@ -119,17 +119,25 @@ class ExhaustiveSolver:
             buckets = credits
 
         # === 3. 双轨计算 ===
-        results_b, timeout_b = ExhaustiveSolver._core_solve(
-            drivers, buckets, max_solutions, timeout * 0.7, start_time, use_perfect_lock=False,
+        # 先跑「完美锁」这趟：它在 516 个模式上合计只花 0.33s，且几乎总能出解；
+        # 而「无锁」趟在宽模式上会把预算烧干却一个解都不出（序时账1 有 2 个十
+        # 节点模式，各烧 1.4s / 0 解）。先跑便宜且必出解的那趟，它出多少决定第二步的分寸。
+        results_a, _ = ExhaustiveSolver._core_solve(
+            drivers, buckets, max_solutions, timeout * 0.3, start_time, use_perfect_lock=True,
             node_map=node_map
         )
 
         remaining_time = timeout - (time.time() - start_time)
-        results_a = []
+        results_b, timeout_b = [], False
         if remaining_time > 0.1:
-            results_a, _ = ExhaustiveSolver._core_solve(
-                drivers, buckets, max_solutions, remaining_time, time.time(), use_perfect_lock=True,
-                node_map=node_map
+            # 完美锁趟已经顶到解数上限时，无锁趟只剩「补多样性」的活。给它一条
+            # 止损线：跑完 1/4 预算还一个解都不出，就认定它在这张凭证上无效。
+            # 会走到这条的只有 6 个模式（其中 2 个是上面那种空转），止损前后
+            # 输出逐字相同——对拍方法见 _dev/tmp/snap_contra.py。
+            results_b, timeout_b = ExhaustiveSolver._core_solve(
+                drivers, buckets, max_solutions, remaining_time, time.time(),
+                use_perfect_lock=False, node_map=node_map,
+                abort_if_empty_after=0.25 if len(results_a) >= max_solutions else None,
             )
 
         raw_results = results_b + results_a
@@ -223,7 +231,14 @@ class ExhaustiveSolver:
         return deduped_results, is_timeout
 
     @staticmethod
-    def _core_solve(drivers_dict, buckets_dict, max_sol, timeout, start_time, use_perfect_lock=True, node_map=None):
+    def _core_solve(drivers_dict, buckets_dict, max_sol, timeout, start_time, use_perfect_lock=True,
+                    node_map=None, abort_if_empty_after=None):
+        """一趟 DFS。
+
+        `abort_if_empty_after`（0~1，占 `timeout` 的比例）：跑到这个比例还没有
+        任何一个解，就不再往下跑。只给「完美锁那趟已经出满解」的无锁趟用——那种
+        情况下无锁趟是在补多样性，空转没有意义。
+        """
         # 排序：从小到大 (含负数)
         driver_items = sorted(drivers_dict.items(), key=lambda x: x[1], reverse=False)
         bucket_items = sorted(list(buckets_dict.items()), key=lambda x: x[1], reverse=False)
@@ -334,7 +349,11 @@ class ExhaustiveSolver:
 
         def dfs(d_idx, current_allocations, current_buckets):
             if len(results) >= max_sol * 2: return 
-            if time.time() - start_time > timeout:
+            elapsed = time.time() - start_time
+            if elapsed > timeout:
+                is_timeout[0] = True; return
+            if (abort_if_empty_after is not None and not results
+                    and elapsed > timeout * abort_if_empty_after):
                 is_timeout[0] = True; return
 
             if d_idx == len(driver_items):
