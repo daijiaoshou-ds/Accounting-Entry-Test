@@ -58,8 +58,10 @@ def run_analyze(ctx: Ctx) -> StageResult:
 
     facts = engine.stats(proc, patterns)
     ctx.save_json("patterns.json", {"patterns": patterns, "stats": facts})
-    tail = f"，{facts['l1_simple']} 个按一级科目定案" if facts.get("l1_simple") else ""
-    ctx.log(f"  {facts['patterns']} 个复杂模式，{facts['review_candidates']} 个需要定案{tail}")
+    bits = [f"{facts['patterns']} 个复杂模式，{facts['review_candidates']} 个需要定案"]
+    if facts.get("l1_collapsed"):
+        bits.append(f"{facts['l1_collapsed']} 张明细太宽、退回一级科目算")
+    ctx.log("  " + "；".join(bits))
     return StageResult(facts=facts)
 
 
@@ -150,9 +152,10 @@ def run_export(ctx: Ctx) -> StageResult:
         + (f"；对不上当前模式的结论 {len(applied['ignored'])} 条已忽略"
            if applied["ignored"] else ""),
     ]
-    if applied.get("l1_simple"):
+    l1_total = int(applied.get("l1_collapsed", 0)) + int(applied.get("l1_simple", 0))
+    if l1_total:
         summary.append(
-            f"按一级科目定案的凭证：{applied['l1_simple']}（月末汇总凭证，二级在账上就没有，"
+            f"按一级科目算的凭证：{l1_total}（明细节点太宽，二级配对在账上就没有，"
             + "只填一级）")
 
     return StageResult(

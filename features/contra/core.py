@@ -8,6 +8,19 @@ from .ss_normalizer import SSNormalizer
 # 不是真指望把 6×43 穷举完（节点级穷举对这类凭证必然超时）
 L1_PROBE_TIMEOUT = 0.5
 
+# 明细节点超过这个数，拓扑退回**一级科目**再算。
+#
+# 为什么是 7：穷举是按 2^n 枚举子集找配平的，节点一多就是指数爆炸。序时账3 的
+# 实测（311 个模式，单模式 2 秒预算）——最大节点 ≤7 时全部算得出来、合计不到
+# 1 秒；9 个节点开始出现超时；15 个以上一个都算不出来。7 是"还保险"与"别乱
+# 退回一级"之间最靠前的位置，8 也只多省 0.4 秒，不值得。
+#
+# 退回的是**拓扑**不是答案：一级科目上的 1vN 还是走简单分录，NvM 照样穷举、
+# 照样列待办给人定案，只是节点从「原材料-电子料 → 应付账款/宁波东立创芯」的
+# 几十个，变成「原材料 → 应付账款」的样子——二级那笔钱对应哪个供应商，
+# 凭证本身就没写，硬算也是猜。
+DETAIL_NODE_LIMIT = 7
+
 
 def l1_sides(node_map):
     """这张凭证按**一级科目**看，借贷两侧各有哪些科目。
@@ -57,6 +70,8 @@ class ContraProcessor:
         self.known_unresolvable = set()
         # 按一级科目给了确定答案的凭证数（不是"无解"，是一级上解得出、二级上不可判定）
         self.l1_fallbacks = 0
+        # 因为明细节点太宽、拓扑退回一级科目算的凭证（见 DETAIL_NODE_LIMIT）
+        self.l1_collapsed = set()
 
     def load_data(self, file_path, mapping):
         self.mapping = mapping
@@ -100,7 +115,7 @@ class ContraProcessor:
     def process_all(self, stop_event=None):
         """
         v2.1: 先分类，再决定是否SS归一化
-        流程：聚合 → 分类 → 1v1/1vN直接跳过 → NvM做SS归一化+穷举
+        流程：聚合 → 分类 → 明细太宽先退回一级 → 1v1/1vN直接跳过 → NvM做SS归一化+穷举
         """
         self.complex_clusters = defaultdict(list)
         self.cluster_samples = {}
@@ -126,11 +141,19 @@ class ContraProcessor:
             # === 轻量级分类（只做聚合+负数搬移，不做ID分配） ===
             classification = self._classify_voucher(group)
 
+            # 明细节点太宽（二级是几十个供应商/客户）：拓扑退回一级科目再算。
+            # 6 借 × 43 贷 在一级上是「原材料 → 应付账款」，穷举才跑得动。
+            if classification['type'] == 'NvM' and self._too_wide(classification):
+                group = self._collapse_l1(group)
+                classification = self._classify_voucher(group)
+                self.l1_collapsed.add(uid)
+
             if classification['type'] in ('1v1', '1vN'):
                 simple_count += 1
                 self.simple_vouchers[uid] = classification
             elif classification['type'] == 'NvM':
                 ss_result = SSNormalizer.normalize_voucher(group, uid)
+                ss_result['l1_collapsed'] = uid in self.l1_collapsed
                 self.ss_cache[uid] = ss_result
                 self._add_to_cluster_v2(uid, ss_result)
 
@@ -164,19 +187,22 @@ class ContraProcessor:
 
         n_debit = len(debit_subjs)
         n_credit = len(credit_subjs)
+        # 两个计数带回去：调用方靠它判断"明细是不是宽到该退回一级"（见 _too_wide）
+        shape = {'n_debit': n_debit, 'n_credit': n_credit}
 
         if n_debit == 0 and n_credit == 0:
-            return {'type': 'invalid'}
+            return {'type': 'invalid', **shape}
 
         # 全借全贷：全部科目挤在一侧 → NvM，统一走SS归一化
         if n_debit == 0 or n_credit == 0:
-            return {'type': 'NvM'}
+            return {'type': 'NvM', **shape}
 
         if n_debit == 1 and n_credit == 1:
             return {
                 'type': '1v1',
                 'debit_subj': list(debit_subjs)[0],
                 'credit_subj': list(credit_subjs)[0],
+                **shape,
             }
         elif n_debit == 1 and n_credit > 1:
             return {
@@ -184,6 +210,7 @@ class ContraProcessor:
                 'single_side': 'debit',
                 'single_subj': list(debit_subjs)[0],
                 'multi_subjs': list(credit_subjs),
+                **shape,
             }
         elif n_debit > 1 and n_credit == 1:
             return {
@@ -191,9 +218,24 @@ class ContraProcessor:
                 'single_side': 'credit',
                 'single_subj': list(credit_subjs)[0],
                 'multi_subjs': list(debit_subjs),
+                **shape,
             }
         else:
-            return {'type': 'NvM'}
+            return {'type': 'NvM', **shape}
+
+    @staticmethod
+    def _too_wide(classification):
+        """明细节点宽不宽（宽就退回一级科目跑，见 DETAIL_NODE_LIMIT）。"""
+        return max(classification.get('n_debit', 0),
+                   classification.get('n_credit', 0)) > DETAIL_NODE_LIMIT
+
+    @staticmethod
+    def _collapse_l1(group):
+        """把 `_calc_subj` 折到一级科目：行、金额、顺序都不动，只换拓扑粒度。"""
+        l1 = group.copy()
+        l1['_calc_subj'] = (l1['_calc_subj'].astype(str)
+                            .str.split('-', n=1).str[0].str.strip())
+        return l1
 
     def _add_to_cluster_v2(self, uid, ss_result):
         """
@@ -389,8 +431,10 @@ class ContraProcessor:
             # === v2.1: 从分类结果或SS缓存获取类型 ===
             classification = self.simple_vouchers.get(uid)
             if classification is not None:
-                # 简单分录：直接用分类结果求解
-                self._handle_simple_voucher(final_rows, uid, group, original_cols, classification)
+                # 简单分录：直接用分类结果求解。宽凭证的分类是在一级科目上算的，
+                # 行也得折到一级再套，否则 classification 里的科目名跟行对不上。
+                target = self._collapse_l1(group) if uid in self.l1_collapsed else group
+                self._handle_simple_voucher(final_rows, uid, target, original_cols, classification)
             else:
                 # NvM：走SS归一化+穷举
                 ss_result = self.ss_cache.get(uid)
@@ -545,6 +589,10 @@ class ContraProcessor:
         if not data:
             self._append_original_rows(final_rows, group, cols, "缓存丢失")
             return
+
+        # 宽凭证的 node_map 是一级科目建的，行也要折到一级才找得到对应的行
+        if data.get('l1_collapsed'):
+            group = self._collapse_l1(group)
 
         pattern_name = data.get('pattern_name', '')
         node_map = data.get('node_map', {})
@@ -733,21 +781,18 @@ class ContraProcessor:
                     final_rows.append(new_row)
 
     def _handle_l1_simple(self, final_rows, group, cols):
-        """按**一级科目**套简单分录：二级配对无从判定，一级的对方科目是确定的。
+        """按**一级科目**套简单分录 —— 兜底用。
 
-        月末的「材料入库」6 个原材料 × 43 个供应商暂估款、结账的「本月销售收入」
-        1 个应收账款 × 65 个客户，账上就只有一个汇总凭证，谁配谁根本不在凭证里。
-        这种凭证以前被标成「需人工分析(无解)」——一级上看其实是清清楚楚的
-        「多借一贷」「一借多贷」。
+        主要的做法是 `process_all` 里按 `DETAIL_NODE_LIMIT` 主动退回一级
+        （宽凭证连拓扑都用一级算）；这里兜的是另一种：明细节点不多、但穷举仍然
+        没算出来的凭证，如果一级科目上是 1v1/1vN，就直接给一级答案。
 
         分类从**行**上重算（不看 node_map）：净额为零的科目在归一化时会被丢成
         没有节点，只看 node_map 会漏掉它那几行，对方科目就空着了。
 
         Returns: 真的按一级答案落表了没有（一级上也是 NvM 就返回 False）。
         """
-        l1 = group.copy()
-        l1['_calc_subj'] = (l1['_calc_subj'].astype(str)
-                            .str.split('-', n=1).str[0].str.strip())
+        l1 = self._collapse_l1(group)
         classification = self._classify_voucher(l1)
         if classification['type'] not in ('1v1', '1vN'):
             return False

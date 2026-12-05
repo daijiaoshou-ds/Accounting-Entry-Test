@@ -210,6 +210,55 @@ check({r["对方科目"] for r in rows} == {"需人工分析(超时)"},
       "已知无解的模式应直接给出标记，不再重算")
 
 
+# ── A3. 明细太宽 → 拓扑退回一级科目（不是靠"一级正好是 1vN"这个特例）──
+from features.contra.core import DETAIL_NODE_LIMIT  # noqa: E402
+from features.contra.memory_web import KnowledgeBase  # noqa: E402
+
+# 3 个原材料类 × 9 个供应商：明细最大 9 个节点 > 阈值，一级上是 2 借 × 1 贷
+_debit_rows = [
+    ["D", "记-9", "材料入库", "原材料", "电子料", 2962484.53, 0.0],
+    ["D", "记-9", "材料入库", "原材料", "五金件", 135194.69, 0.0],
+    ["D", "记-9", "材料入库", "库存商品", "其他", 2358.41, 0.0],
+]
+_total = round(sum(r[5] for r in _debit_rows), 2)
+_per = round(_total / 9, 2)
+_credit_rows = [["D", "记-9", "材料入库", "应付账款", f"供应商{i}", 0.0, _per] for i in range(8)]
+_credit_rows.append(["D", "记-9", "材料入库", "应付账款", "供应商8", 0.0,
+                     round(_total - _per * 8, 2)])
+
+WIDE = pd.concat([frame(_debit_rows, "w9"), frame(_credit_rows, "w9")], ignore_index=True)
+# 3 借 × 3 贷：明细没超阈值，不该退回一级
+NARROW = frame([
+    ["D", "记-8", "转账", "原材料", "A", 1.0, 0.0],
+    ["D", "记-8", "转账", "库存商品", "A", 2.0, 0.0],
+    ["D", "记-8", "转账", "管理费用", "B", 3.0, 0.0],
+    ["D", "记-8", "转账", "应付账款", "A", 0.0, 1.0],
+    ["D", "记-8", "转账", "银行存款", "A", 0.0, 2.0],
+    ["D", "记-8", "转账", "其他应收款", "A", 0.0, 3.0],
+], "n8")
+
+proc = make_proc()
+proc.df = pd.concat([WIDE, NARROW], ignore_index=True)
+proc.process_all()
+check("w9" in proc.l1_collapsed, "9 个明细节点的凭证没退回一级")
+check("n8" not in proc.l1_collapsed, f"3×3 的凭证不该退回一级（阈值 {DETAIL_NODE_LIMIT}）")
+check(proc.simple_vouchers.get("w9", {}).get("type") == "1vN",
+      "退回一级之后 2 借 × 1 贷 应走简单分录，实际 %s" % proc.simple_vouchers.get("w9"))
+
+out, applied = engine.finalize(proc, [], {})
+wide = out[out["凭证"] == "记-9"]
+check(len(wide) > 0, "宽凭证没有产出任何行")
+debit_part = wide[wide["科目"] != "应付账款"]
+check(len(debit_part) == 3 and (debit_part["对方科目-一级"] == "应付账款").all(),
+      f"退回一级后借方行应填应付账款：{debit_part['对方科目-一级'].tolist()}")
+check((wide["对方科目-一级"].astype(str).str.len() > 0).all(),
+      "退回一级的凭证有行没填对方科目")
+narrow = out[out["凭证"] == "记-8"]
+check((narrow["对方科目-一级"].astype(str).str.len() > 0).all(),
+      "没超阈值的凭证不该因此丢对方科目")
+check(int(applied["l1_collapsed"]) == 1, f"退回一级的凭证数不对：{applied['l1_collapsed']}")
+
+
 # ============================================================================
 # B. 端到端（真账）
 # ============================================================================

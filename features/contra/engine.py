@@ -303,6 +303,7 @@ def finalize(processor: ContraProcessor, patterns: List[Dict[str, Any]],
         "unresolved_rows": unresolved,
         # 一级科目上定案的凭证：不是无解，是二级配对账上没写、按一级给答案
         "l1_simple": int(getattr(processor, "l1_fallbacks", 0)),
+        "l1_collapsed": len(getattr(processor, "l1_collapsed", ())),
     }
 
 
@@ -319,4 +320,6 @@ def stats(processor: ContraProcessor, patterns: List[Dict[str, Any]]) -> Dict[st
         # 「无解」只数真没答案的；一级科目上解得出来的另有 l1_simple
         "no_solution": int(sum(1 for p in patterns if not p["options"] and not p.get("l1"))),
         "l1_simple": int(sum(1 for p in patterns if p.get("l1"))),
+        # 明细节点太宽、拓扑退回一级科目算的凭证（见 core.DETAIL_NODE_LIMIT）
+        "l1_collapsed": len(getattr(processor, "l1_collapsed", ())),
     }
