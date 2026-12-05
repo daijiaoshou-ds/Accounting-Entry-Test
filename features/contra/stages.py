@@ -58,7 +58,8 @@ def run_analyze(ctx: Ctx) -> StageResult:
 
     facts = engine.stats(proc, patterns)
     ctx.save_json("patterns.json", {"patterns": patterns, "stats": facts})
-    ctx.log(f"  {facts['patterns']} 个复杂模式，{facts['review_candidates']} 个需要定案")
+    tail = f"，{facts['l1_simple']} 个按一级科目定案" if facts.get("l1_simple") else ""
+    ctx.log(f"  {facts['patterns']} 个复杂模式，{facts['review_candidates']} 个需要定案{tail}")
     return StageResult(facts=facts)
 
 
@@ -149,6 +150,10 @@ def run_export(ctx: Ctx) -> StageResult:
         + (f"；对不上当前模式的结论 {len(applied['ignored'])} 条已忽略"
            if applied["ignored"] else ""),
     ]
+    if applied.get("l1_simple"):
+        summary.append(
+            f"按一级科目定案的凭证：{applied['l1_simple']}（月末汇总凭证，二级在账上就没有，"
+            + "只填一级）")
 
     return StageResult(
         artifacts={"result": written.paths.get("对方科目分析"),

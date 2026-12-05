@@ -97,6 +97,119 @@ check(info["unresolved_rows"] == 2,
       f"没定案的行数不对（需人工分析 + 无效分录 = 2）：{info['unresolved_rows']}")
 
 
+# ── A2. 一级科目上的 1vN：月末汇总凭证不该被判"无解" ──
+# 「材料入库」6 个原材料 × 43 个供应商暂估款，节点级穷举必超时，但一级上就是
+# 「多借一贷」——对方科目是应付账款，凭证里并没有写谁配谁。
+from features.contra.core import ContraProcessor, L1_PROBE_TIMEOUT, l1_classification  # noqa: E402
+
+
+def node(subj, side, amt=1.0):
+    return {"subject": subj, "original_side": side, "original_amount": amt,
+            "normalized_side": side, "normalized_amount": amt}
+
+
+nm_1vn = {"d0": node("原材料-电子料", "debit"), "d1": node("原材料-五金件", "debit"),
+          "d2": node("库存商品-其他", "debit")}
+nm_1vn.update({f"c{i}": node(f"应付账款-供应商{i}", "credit") for i in range(5)})
+cls = l1_classification(nm_1vn)
+check(cls is not None and cls["type"] == "1vN" and cls["single_subj"] == "应付账款",
+      f"2 个一级借 × 1 个一级贷（5 个供应商明细），应认成 1vN(应付账款)：{cls}")
+
+nm_nvm = {"d0": node("原材料-A", "debit"), "d1": node("库存商品-A", "debit"),
+          "c0": node("应付账款-A", "credit"), "c1": node("银行存款-工行", "credit")}
+check(l1_classification(nm_nvm) is None, "一级上也是 NvM 的，不该走一级回退")
+
+
+class StubSolver:
+    """只回报"算没算出来、超没超时"，并记下给它的预算。"""
+
+    def __init__(self, solutions, timed_out):
+        self.result = (solutions, timed_out)
+        self.budget = None
+
+    def calculate_combinations(self, *args, **kwargs):
+        self.budget = kwargs.get("timeout")
+        return self.result
+
+
+def make_proc():
+    proc = ContraProcessor()
+    proc.mapping = {"date": "日期", "voucher_id": "凭证", "summary": "摘要",
+                    "subject": "科目", "detail_subject": "明细",
+                    "debit": "借方", "credit": "贷方"}
+    return proc
+
+
+COLS = ["日期", "凭证", "摘要", "科目", "明细", "借方", "贷方"]
+
+
+def frame(rows, uid):
+    group = pd.DataFrame(rows, columns=COLS)
+    group["_uid"] = uid
+    group["_calc_debit"] = group["借方"]
+    group["_calc_credit"] = group["贷方"]
+    group["_calc_subj"] = group["科目"] + "-" + group["明细"]
+    return group
+
+
+# 月末「材料入库」：一级上是 2 借（原材料/库存商品）× 1 贷（应付账款）
+BIG = frame([
+    ["D", "记-1", "材料入库", "原材料", "电子料", 10.0, 0.0],
+    ["D", "记-1", "材料入库", "原材料", "五金件", 20.0, 0.0],
+    ["D", "记-1", "材料入库", "库存商品", "其他", 5.0, 0.0],
+    ["D", "记-1", "材料入库", "应付账款", "供应商A", 0.0, 15.0],
+    ["D", "记-1", "材料入库", "应付账款", "供应商B", 0.0, 20.0],
+], "u2")
+DATA_1VN = {"debit_nodes": {"d0": 10.0, "d1": 20.0, "d2": 5.0},
+            "credit_nodes": {"c0": 15.0, "c1": 20.0},
+            "node_map": nm_1vn, "pattern_name": "材料入库"}
+
+# 一级上也是 NvM（2 借 × 2 贷）：没算出来就只能标没定案
+NVM = frame([
+    ["D", "记-2", "还款", "原材料", "A", 10.0, 0.0],
+    ["D", "记-2", "还款", "库存商品", "A", 5.0, 0.0],
+    ["D", "记-2", "还款", "应付账款", "A", 0.0, 6.0],
+    ["D", "记-2", "还款", "银行存款", "工行", 0.0, 9.0],
+], "u3")
+DATA_NVM = {"debit_nodes": {"d0": 10.0, "d1": 5.0},
+            "credit_nodes": {"c0": 6.0, "c1": 9.0},
+            "node_map": nm_nvm, "pattern_name": "还款"}
+
+# 超时也要给一级答案，而不是标"需人工分析(无解)"
+proc = make_proc()
+solver = StubSolver([], True)
+out_rows = []
+proc._run_exhaustive(DATA_1VN, out_rows, BIG, COLS, None, solver, "材料入库", nm_1vn)
+check(solver.budget == L1_PROBE_TIMEOUT,
+      f"一级 1vN 的凭证不该耗满 5 秒，实际预算 {solver.budget}")
+check(proc.l1_fallbacks == 1, f"一级回退没计数：{proc.l1_fallbacks}")
+debit_rows = [r for r in out_rows if r["科目"] != "应付账款"]
+check(debit_rows and all(r["对方科目"] == "应付账款" for r in debit_rows),
+      f"借方行的对方科目应是应付账款：{[r['对方科目'] for r in debit_rows]}")
+virtual = [r for r in out_rows if r["科目"] == "应付账款"]
+check(virtual and all(r["对方科目"] in ("原材料", "库存商品") for r in virtual),
+      f"应付账款的对方科目应是一级科目：{[r['对方科目'] for r in virtual]}")
+
+# 一级上也是 NvM、又真算不出来 → 才允许说没定案；而且要分清超时和真无解
+for timed_out, want in ((True, "需人工分析(超时)"), (False, "需人工分析(无解)")):
+    proc = make_proc()
+    rows = []
+    proc._run_exhaustive(DATA_NVM, rows, NVM, COLS, None, StubSolver([], timed_out),
+                         "还款", nm_nvm)
+    mark = {r["对方科目"] for r in rows}
+    check(mark == {want}, f"超时={timed_out} 时应标「{want}」，实际 {mark}")
+
+# analyze 已经判过没解的模式，导出时不该再耗一次 5 秒
+proc = make_proc()
+proc.known_unresolvable.add("还款")
+solver = StubSolver([], False)
+rows = []
+proc._run_exhaustive(DATA_NVM, rows, NVM, COLS, None, solver, "还款", nm_nvm)
+check(solver.budget is None, "已知无解的模式在导出阶段又跑了一遍穷举")
+check({r["对方科目"] for r in rows} == {"需人工分析(超时)"},
+      "已知无解的模式应直接给出标记，不再重算")
+
+
 # ============================================================================
 # B. 端到端（真账）
 # ============================================================================

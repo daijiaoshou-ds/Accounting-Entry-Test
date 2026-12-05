@@ -4,13 +4,59 @@ from collections import defaultdict
 from .algorithm import ExhaustiveSolver
 from .ss_normalizer import SSNormalizer
 
+# 一级科目已经是 1vN 的凭证，穷举只给这么点预算：它是探一下二级能不能撞上，
+# 不是真指望把 6×43 穷举完（节点级穷举对这类凭证必然超时）
+L1_PROBE_TIMEOUT = 0.5
+
+
+def l1_sides(node_map):
+    """这张凭证按**一级科目**看，借贷两侧各有哪些科目。
+
+    节点是「一级-二级」，月末汇总凭证的二级常是几十个供应商/客户。
+    归类看 `original_side`（原始借贷列），这样红字冲回的凭证也按账上的方向看。
+    """
+    debit, credit = set(), set()
+    for node in (node_map or {}).values():
+        name = str(node.get('subject') or '').split('-', 1)[0].strip()
+        if not name:
+            continue
+        (debit if node.get('original_side') == 'debit' else credit).add(name)
+    return debit, credit
+
+
+def l1_classification(node_map):
+    """一级科目上是不是 1v1/1vN —— 是就返回简单分录的分类，不是返回 None。
+
+    为什么按一级再判一次：节点级的「无解」大半不是数学上无解，而是二级节点太多
+    （「材料入库」6 个原材料 × 43 个供应商）把穷举撑爆。一级上它是「多借一贷」，
+    对方科目是确定的；二级那笔钱到底对应哪个供应商，凭证本身没写，算出来也是猜。
+    """
+    debit, credit = l1_sides(node_map)
+    if not debit or not credit:
+        return None
+    if len(debit) == 1 and len(credit) == 1:
+        return {'type': '1v1',
+                'debit_subj': next(iter(debit)), 'credit_subj': next(iter(credit))}
+    if len(debit) == 1:
+        return {'type': '1vN', 'single_side': 'debit', 'single_subj': next(iter(debit)),
+                'multi_subjs': sorted(credit)}
+    if len(credit) == 1:
+        return {'type': '1vN', 'single_side': 'credit', 'single_subj': next(iter(credit)),
+                'multi_subjs': sorted(debit)}
+    return None
+
+
 class ContraProcessor:
     def __init__(self):
         self.df = None
         self.mapping = {}
         self.complex_data_cache = {}
         self.meta_cache = {}
-        self.pattern_cache = {}  # {key_hash: [topo_A, topo_B]} 每pattern最多2个拓扑缓存 
+        self.pattern_cache = {}  # {key_hash: [topo_A, topo_B]} 每pattern最多2个拓扑缓存
+        # analyze 阶段已经耗过预算、仍然没解的模式（按模式名）：导出时别再跑一遍
+        self.known_unresolvable = set()
+        # 按一级科目给了确定答案的凭证数（不是"无解"，是一级上解得出、二级上不可判定）
+        self.l1_fallbacks = 0
 
     def load_data(self, file_path, mapping):
         self.mapping = mapping
@@ -564,18 +610,35 @@ class ContraProcessor:
 
     def _run_exhaustive(self, data, final_rows, group, cols, kb, solver,
                         pattern_name, node_map, user_selection=None):
-        """穷举计算 + 奥卡姆剃刀筛选最优解"""
-        solutions, _ = solver.calculate_combinations(
-            data['debit_nodes'], data['credit_nodes'],
-            max_solutions=200, timeout=5.0, node_map=node_map
-        )
+        """穷举计算 + 奥卡姆剃刀筛选最优解。
+
+        「一级科目上已经是 1vN」的凭证只探 `L1_PROBE_TIMEOUT`：月末汇总凭证的
+        二级常是几十个供应商/客户（「材料入库」6 借 × 43 贷），节点级穷举注定超时；
+        而这种凭证的对方科目在一级上是确定的（应付账款），二级本来就不可判定。
+        """
+        l1 = l1_classification(node_map)
+        if pattern_name in self.known_unresolvable:
+            # analyze 阶段已经在这个模式上耗过预算且没解：这里再跑 5 秒只是把
+            # 同一件办不到的事再办一遍（26 个模式 × 5 秒 = 两分钟）
+            solutions, timed_out = [], True
+        else:
+            solutions, timed_out = solver.calculate_combinations(
+                data['debit_nodes'], data['credit_nodes'],
+                max_solutions=200,
+                timeout=L1_PROBE_TIMEOUT if l1 else 5.0,
+                node_map=node_map,
+            )
         if not solutions:
             n_d = len(data['debit_nodes'])
             n_c = len(data['credit_nodes'])
             if (n_d == 1 and n_c == 1) or (n_d == 1 and n_c > 1) or (n_d > 1 and n_c == 1):
                 self._handle_normalized_simple(final_rows, group, cols, data)
+            elif self._handle_l1_simple(final_rows, group, cols):
+                pass
             else:
-                self._append_original_rows(final_rows, group, cols, "需人工分析(无解)")
+                self._append_original_rows(
+                    final_rows, group, cols,
+                    "需人工分析(超时)" if timed_out else "需人工分析(无解)")
             return None
 
         ranked = kb.rank_solutions(solutions, pattern_name, node_map)
@@ -668,6 +731,29 @@ class ContraProcessor:
 
                     new_row["对方科目"] = contra_subj
                     final_rows.append(new_row)
+
+    def _handle_l1_simple(self, final_rows, group, cols):
+        """按**一级科目**套简单分录：二级配对无从判定，一级的对方科目是确定的。
+
+        月末的「材料入库」6 个原材料 × 43 个供应商暂估款、结账的「本月销售收入」
+        1 个应收账款 × 65 个客户，账上就只有一个汇总凭证，谁配谁根本不在凭证里。
+        这种凭证以前被标成「需人工分析(无解)」——一级上看其实是清清楚楚的
+        「多借一贷」「一借多贷」。
+
+        分类从**行**上重算（不看 node_map）：净额为零的科目在归一化时会被丢成
+        没有节点，只看 node_map 会漏掉它那几行，对方科目就空着了。
+
+        Returns: 真的按一级答案落表了没有（一级上也是 NvM 就返回 False）。
+        """
+        l1 = group.copy()
+        l1['_calc_subj'] = (l1['_calc_subj'].astype(str)
+                            .str.split('-', n=1).str[0].str.strip())
+        classification = self._classify_voucher(l1)
+        if classification['type'] not in ('1v1', '1vN'):
+            return False
+        self.l1_fallbacks += 1
+        self._handle_simple_voucher(final_rows, l1['_uid'].iloc[0], l1, cols, classification)
+        return True
 
     def _handle_normalized_simple(self, final_rows, group, cols, data):
         """

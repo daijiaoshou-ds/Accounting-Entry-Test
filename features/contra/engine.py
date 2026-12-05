@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import pandas as pd
 
 from .algorithm import ExhaustiveSolver
-from .core import ContraProcessor
+from .core import ContraProcessor, L1_PROBE_TIMEOUT, l1_classification
 from .memory_web import KnowledgeBase
 from .occams_razor import OccamsRazor
 
@@ -175,9 +175,13 @@ def solve(processor: ContraProcessor, *, max_options: int = MAX_OPTIONS,
 
     for key_hash, sample in processor.cluster_samples.items():
         node_map = sample.get("node_map") or {}
+        # 一级科目上已经是 1vN 的，节点级穷举只是白耗预算（见 core.l1_classification）
+        l1 = l1_classification(node_map)
         sols, is_timeout = solver.calculate_combinations(
             sample["debits"], sample["credits"],
-            max_solutions=MAX_SOLUTIONS, timeout=timeout, node_map=node_map)
+            max_solutions=MAX_SOLUTIONS,
+            timeout=L1_PROBE_TIMEOUT if l1 else timeout,
+            node_map=node_map)
 
         ranked = kb.rank_solutions(sols, sample["name"], node_map) if sols else []
         scores = [OccamsRazor.score_solution(s, node_map) for s in ranked]
@@ -185,6 +189,9 @@ def solve(processor: ContraProcessor, *, max_options: int = MAX_OPTIONS,
         # 预热：finalize 时同模式的其余凭证直接复用拓扑，不再穷举
         if ranked:
             processor.cache_pattern_solution(key_hash, ranked[0], node_map)
+        else:
+            # 预算内没解：导出阶段同一个模式别再跑一遍 5 秒（这一步以前能把导出拖成两分钟）
+            processor.known_unresolvable.add(sample["name"])
 
         options = []
         for rank, sol in enumerate(ranked[:max_options], 1):
@@ -206,6 +213,8 @@ def solve(processor: ContraProcessor, *, max_options: int = MAX_OPTIONS,
             "options": options,
             "solutions": len(ranked),
             "timeout": bool(is_timeout),
+            # 没有候选方案、但一级科目上是 1vN：导出时按一级科目给确定答案
+            "l1": bool(l1) and not options,
             "gap": round(scores[0] - scores[1], 2) if len(scores) > 1 else None,
         })
     return out
@@ -292,6 +301,8 @@ def finalize(processor: ContraProcessor, patterns: List[Dict[str, Any]],
         "ignored": ignored,
         "clamped": clamped,
         "unresolved_rows": unresolved,
+        # 一级科目上定案的凭证：不是无解，是二级配对账上没写、按一级给答案
+        "l1_simple": int(getattr(processor, "l1_fallbacks", 0)),
     }
 
 
@@ -305,5 +316,7 @@ def stats(processor: ContraProcessor, patterns: List[Dict[str, Any]]) -> Dict[st
         "multi_solution": int(sum(1 for p in patterns if len(p["options"]) > 1)),
         "review_candidates": len(picked),
         "timeout_patterns": int(sum(1 for p in patterns if p["timeout"])),
-        "no_solution": int(sum(1 for p in patterns if not p["options"])),
+        # 「无解」只数真没答案的；一级科目上解得出来的另有 l1_simple
+        "no_solution": int(sum(1 for p in patterns if not p["options"] and not p.get("l1"))),
+        "l1_simple": int(sum(1 for p in patterns if p.get("l1"))),
     }
