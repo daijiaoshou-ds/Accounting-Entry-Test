@@ -330,6 +330,29 @@ def cmd_prepare(args) -> Dict[str, Any]:
     return {"ok": True, **summary}
 
 
+def _parse_alias_pairs(values) -> Dict[str, str]:
+    """把 `--set` 收到的值摊平成 {账上写法: 标准科目}。
+
+    两种写法都得认：
+      - 一次给多条：``--set 万和=其他应收款 阿里巴巴=其他应收款``（页面选的是一批）
+      - 重复同一个开关：``--set 万和=其他应收款 --set 阿里巴巴=其他应收款``
+
+    之前只认后一种（argparse ``action="append"`` 不带 ``nargs``），页面按前一种拼
+    命令行，选第二个科目起就整条命令报 ``unrecognized arguments``，一个也写不进去
+    ——而且退的是 argparse 的用法错误，不是"这条对应关系不合法"，看着像别的问题。
+    """
+    pairs: Dict[str, str] = {}
+    for group in values or []:
+        items = group if isinstance(group, (list, tuple)) else [group]
+        for item in items:
+            text = str(item or "")
+            if "=" not in text:
+                raise SystemExit(f"--set 需要「账上写法=标准科目」，收到：{text}")
+            raw, target = text.split("=", 1)
+            pairs[raw.strip()] = target.strip()
+    return pairs
+
+
 def cmd_alias(args) -> Dict[str, Any]:
     """把「账上写法 → 标准一级科目」写进别名表（全局，所有账共用）。
 
@@ -342,12 +365,7 @@ def cmd_alias(args) -> Dict[str, Any]:
     if getattr(args, "standard", False):
         return {"ok": True, "standard": sorted(standard_subjects())}
 
-    pairs: Dict[str, str] = {}
-    for item in args.set or []:
-        if "=" not in item:
-            raise SystemExit(f"--set 需要「账上写法=标准科目」，收到：{item}")
-        raw, target = item.split("=", 1)
-        pairs[raw.strip()] = target.strip()
+    pairs = _parse_alias_pairs(getattr(args, "set", None))
     if not pairs:
         raise SystemExit("没有要写入的对应关系（--set 写法=标准科目）")
 
@@ -584,8 +602,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("--mapping", default="", help="字段映射：JSON 串 / @文件")
 
     al = sub.add_parser("alias", help="把「账上写法 → 标准一级科目」写进别名表（全局）")
-    al.add_argument("--set", action="append", metavar="写法=科目",
-                    help="可重复，如 --set 万和=其他经营收支")
+    al.add_argument("--set", action="append", nargs="+", metavar="写法=科目",
+                    help="一次可给多条（--set a=b c=d），也可重复（--set a=b --set c=d）")
     al.add_argument("--standard", action="store_true", help="只列出标准一级科目表")
     al.add_argument("--pretty", action="store_true")
     f = sub.add_parser("features", help="列出可用功能")

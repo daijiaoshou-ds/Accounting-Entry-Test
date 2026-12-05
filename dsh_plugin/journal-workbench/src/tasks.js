@@ -177,7 +177,10 @@ export function createTasks({ settings }) {
     if (!entries.length) throw new Error('没有要写入的对应关系')
 
     const python = settings.pythonFor(repo)
-    const args = ['alias', '--set', ...entries.map(([raw, target]) => `${raw}=${target}`)]
+    // 一条对应一个 `--set`：页面一次提交的是一整批科目，别把多个值塞给同一个开关
+    // —— argparse 那边虽然也认 `--set a=b c=d`，但拼成重复开关最不容易再踩回来。
+    const args = ['alias']
+    for (const [raw, target] of entries) args.push('--set', `${raw}=${target}`)
     const result = await runJournal({ python, repo, args, timeoutMs: 60_000 })
     if (!result.ok) throw new Error(result.error || '写别名表失败')
     const value = result.value || {}

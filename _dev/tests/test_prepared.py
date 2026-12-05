@@ -153,7 +153,40 @@ with tempfile.TemporaryDirectory() as tmp:
     check("待办构造失败" in str(broken.state.get("error")), "failed 里没有原因")
     check(broken.state["stages"]["rev"]["status"] == "failed", "阶段状态没落 failed")
 
+# ── ⑦ 配账时"对一下科目"：`--set` 一次给多条也要认 ──
+# 页面是把这一批对应关系拼成一条命令（`--set a=b c=d`）交给 `journal alias` 的。
+# 以前 argparse 只认"重复开关"那一种写法，从第二个科目起就报 unrecognized
+# arguments，整批一个都写不进去，页面却把错因说成"创建任务失败"。
+from jobflow.cli import _parse_alias_pairs, build_parser  # noqa: E402
+
+parser = build_parser()
+CASES = (
+    # 页面拼的命令：一次 `--set` 后面跟一整批
+    (["alias", "--set", "万和=其他应收款", "阿里巴巴=其他应收款"],
+     {"万和": "其他应收款", "阿里巴巴": "其他应收款"}),
+    # 人照着帮助敲的命令：重复开关
+    (["alias", "--set", "万和=其他应收款", "--set", "阿里巴巴=其他应收款"],
+     {"万和": "其他应收款", "阿里巴巴": "其他应收款"}),
+    # 只对一个科目也不能坏
+    (["alias", "--set", "万和=其他应收款"], {"万和": "其他应收款"}),
+)
+for argv, expect in CASES:
+    try:
+        parsed = parser.parse_args(argv)
+    except SystemExit:
+        check(False, f"{argv[1:]} 命令行没解析过：页面上选完一批科目会整批写不进去")
+        continue
+    pairs = _parse_alias_pairs(parsed.set)
+    check(pairs == expect, f"{argv[1:]} 解析成 {pairs}，应为 {expect}")
+
+try:
+    _parse_alias_pairs([["没有等号的写法"]])
+    check(False, "缺少「写法=科目」时该直接报错，而不是悄悄跳过")
+except SystemExit as exc:
+    check("账上写法=标准科目" in str(exc), f"缺等号的报错看不出该怎么改：{exc}")
+
 if fails:
     print("\n".join(f"FAIL {x}" for x in fails))
     sys.exit(1)
-print("PASS 配账解析一次 + 功能只载入；空科目不崩；中止与 AI 阶段失败都有明确状态")
+print("PASS 配账解析一次 + 功能只载入；空科目不崩；中止与 AI 阶段失败都有明确状态；"
+      "对科目支持一次多条")

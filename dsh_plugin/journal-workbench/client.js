@@ -130,6 +130,7 @@ window.__ModuleLoader__.load({
         alignPick: '—— 选标准科目 ——',
         alignApply: '写入别名表并重新识别',
         alignSkip: '先不管，直接开始',
+        alignFailed: '写入别名表失败',
         rows: '行',
         empty: '选一个任务，或新建一个。',
         connecting: '正在连接工作台（应用刚启动时要等几秒）…',
@@ -313,6 +314,7 @@ window.__ModuleLoader__.load({
         alignPick: '— pick a standard subject —',
         alignApply: 'Save mapping and re-read',
         alignSkip: 'Skip, start anyway',
+        alignFailed: 'Could not save the mapping',
         rows: 'rows',
         empty: 'Pick a task, or create one.',
         connecting: 'Connecting to the workbench (a few seconds right after the app starts)…',
@@ -2075,7 +2077,8 @@ window.__ModuleLoader__.load({
             await onCreated(data.task)
           }
         } catch (error) {
-          onError(`${t("taskCreate")}: ${error.message}`)
+          // 这一步不是"创建任务"：任务已经建好了，失败的是写别名表 / 重新识别
+          onError(`${t("alignFailed")}: ${error.message}`)
         } finally {
           setBusy(false)
         }
