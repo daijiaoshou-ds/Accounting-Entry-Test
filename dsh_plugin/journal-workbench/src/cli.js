@@ -20,7 +20,9 @@ export function explainPythonError(text) {
   const raw = String(text || '')
   const missing = /ModuleNotFoundError: No module named '([^']+)'/.exec(raw)
   if (!missing) return raw
-  return `${raw}\n\n缺 Python 包「${missing[1]}」：到「环境配置」页把对应步骤装齐`
+  return `${raw}
+
+缺 Python 包「${missing[1]}」：到「环境配置」页把对应步骤装齐`
     + '（基础依赖 → 模型依赖 → 模型文件），或者把插件配置的 python 指到本项目的 venv。'
 }
 
