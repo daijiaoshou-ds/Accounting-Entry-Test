@@ -102,7 +102,7 @@
 
 ### 方式一：装插件（推荐，零代码）
 
-**一行装**：DSH → **插件 → 添加插件** → 输入 `dsh-auditor`（npm 上的包，已发 0.1.8 起）。
+**一行装**：DSH → **插件 → 添加插件** → 输入 `dsh-auditor`（npm 上的包，装到的是最新版）。
 
 装不上时按顺序退：**GitHub**（`github:daijiaoshou-ds/dsh-auditor`）→ **离线 zip**（把
 `dsh-auditor-<版本>.zip` 解压到**一个固定目录**，例如 `D:\dsh-auditor`，别解压到下载目录——
