@@ -288,6 +288,54 @@ check(_stop_to, "止损之后仍然要标成超时（候选不全）")
 check(_elapsed < 1.5, f"止损没生效：跑了 {_elapsed:.2f}s（预算 2.0s，止损线 0.2s）")
 
 
+# ── A5. 跨阶段复用：analyze 存下的结论，export 能原样装回来 ──
+# 存的是处理器内存状态（df + 分类 + SS 归一化 + 拓扑缓存）。装回来的必须一模一样，
+# 否则导出会悄悄少列或错配；指纹对不上（换过账、改过代码）必须拒绝，退回重算。
+class _Schema:
+    def __init__(self, m):
+        self._m = m
+
+    def legacy(self):
+        return dict(self._m)
+
+
+class _Journal:
+    def __init__(self, raw, legacy):
+        self.raw = raw
+        self.schema = _Schema(legacy)
+
+
+_LEGACY = {"date": "日期", "voucher_no": "凭证", "subject": "科目", "debit": "借方",
+           "credit": "贷方", "summary": "摘要", "subject_name": "明细"}
+
+_state_dir = Path(tempfile.mkdtemp())
+_state_file = _state_dir / engine.STATE_FILE
+_journal = _Journal(proc.df.copy(), _LEGACY)
+engine.save_state(proc, _state_file)
+check(_state_file.is_file(), "analyze 没把状态落盘")
+
+restored = engine.load_state(_journal, _state_file)
+check(restored is not None, "状态装不回来")
+if restored is not None:
+    check(restored.simple_vouchers == proc.simple_vouchers, "装回来的简单分录分类不一致")
+    check(restored.pattern_cache == proc.pattern_cache, "装回来的拓扑缓存不一致")
+    check(restored.meta_cache == proc.meta_cache, "装回来的 meta_cache 不一致（虚拟行会少日期/凭证号）")
+    check(restored.df.equals(proc.df), "装回来的账表不一致")
+    check(restored.mapping == proc.mapping, "装回来的字段映射不一致")
+    # 同一份状态，导出结果必须逐行相同
+    out_a, applied_a = engine.finalize(proc, [], {})
+    out_b, applied_b = engine.finalize(restored, [], {})
+    rows_a = out_a.astype(str).apply(lambda r: "|".join(r), axis=1).tolist()
+    rows_b = out_b.astype(str).apply(lambda r: "|".join(r), axis=1).tolist()
+    check(sorted(rows_a) == sorted(rows_b), "装回来的处理器导出的行不一样")
+    check(applied_a == applied_b, "装回来的处理器导出的统计不一样")
+
+check(engine.load_state(_journal, _state_dir / "没有这个文件.pkl") is None,
+      "产物不在时应当返回 None（调用方重算），不能抛错")
+check(engine.load_state(_Journal(proc.df.head(3).copy(), _LEGACY), _state_file) is None,
+      "账的行数变了，旧结论就不该再用")
+
+
 # ============================================================================
 # B. 端到端（真账）
 # ============================================================================
@@ -368,4 +416,4 @@ if fails:
     for msg in fails:
         print("  ✗", msg)
     sys.exit(1)
-print("PASS 对方科目分析：逻辑 12 项 + 止损线 + 下游行表原样保留 + 端到端 1 轮")
+print("PASS 对方科目分析：逻辑 12 项 + 止损线 + 跨阶段复用 + 下游行表原样保留 + 端到端 1 轮")

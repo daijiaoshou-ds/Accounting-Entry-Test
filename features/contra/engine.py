@@ -21,6 +21,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import pickle
+from collections import defaultdict
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -118,6 +122,90 @@ def _prepare(p: ContraProcessor) -> None:
             "voucher_id": first[m["voucher_id"]],
             "summary": " | ".join(str(s) for s in summs if str(s).strip()),
         }
+
+
+# ============================================================================
+# ①.5 跨阶段复用：analyze 算过的东西，export 不必再算一遍
+# ============================================================================
+#
+# 为什么要有这一层：`export` 只要「每张凭证怎么拆」这份结论，而这份结论只跟
+# **输入账**有关，跟复核选了哪个方案无关。可它以前是重建处理器、重跑分类、再
+# 把所有模式穷举一遍（序时账1 实测 6.5s），算出来的东西和 analyze 一模一样。
+#
+# 复用的前提是结果确实一样：这里存的就是 analyze 结束时处理器的内存状态，
+# 指纹里带上本目录几个文件的源码摘要——代码一改就自动失效，不用人记得改版本号。
+# 读不出来、指纹对不上、文件被删，一律退回重算，不影响正确性。
+
+STATE_FILE = "state.pkl"
+
+# 参与指纹的文件：这几个决定了「结论长什么样」
+_STATE_SRC = ("core.py", "ss_normalizer.py", "algorithm.py", "engine.py")
+
+
+def state_fingerprint(mapping: Dict[str, str], n_rows: int) -> str:
+    """这两样一改，存下来的结论就不能用了。"""
+    h = hashlib.md5()
+    here = Path(__file__).parent
+    for name in _STATE_SRC:
+        h.update((here / name).read_bytes())
+    h.update(repr(sorted((str(k), str(v)) for k, v in mapping.items())).encode())
+    h.update(str(int(n_rows)).encode())
+    return h.hexdigest()
+
+
+def save_state(processor: ContraProcessor, path: Path) -> Path:
+    """把处理器状态落盘（给 export 用）。"""
+    payload = {
+        "fingerprint": state_fingerprint(processor.mapping, len(processor.df)),
+        "df": processor.df,
+        "mapping": processor.mapping,
+        # meta_cache 是虚拟行的日期/凭证号/摘要来源，漏了它导出的行会缺这几列
+        "meta_cache": processor.meta_cache,
+        "simple_vouchers": processor.simple_vouchers,
+        "ss_cache": processor.ss_cache,
+        "complex_data_cache": processor.complex_data_cache,
+        "pattern_cache": processor.pattern_cache,
+        "l1_collapsed": processor.l1_collapsed,
+        "known_unresolvable": processor.known_unresolvable,
+    }
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(pickle.dumps(payload, protocol=5))
+    tmp.replace(path)                       # 先写临时名再换名，半截文件不会被读到
+    return path
+
+
+def load_state(journal, path: Path) -> Optional[ContraProcessor]:
+    """把 `save_state` 存的状态装回一个处理器；用不了就返回 None（调用方重算）。
+
+    三种「用不了」：文件不在、指纹对不上（换过账/改过代码）、存档坏了。
+    """
+    path = Path(path)
+    if not path.is_file():
+        return None
+    try:
+        payload = pickle.loads(path.read_bytes())
+    except Exception:                        # 存档坏了就当没存过
+        return None
+
+    mapping = _mapping(journal)
+    if payload.get("fingerprint") != state_fingerprint(mapping, len(journal.raw)):
+        return None
+
+    p = ContraProcessor()
+    p.mapping = mapping
+    for key in ("df", "meta_cache", "simple_vouchers", "ss_cache", "complex_data_cache",
+                "pattern_cache", "l1_collapsed", "known_unresolvable"):
+        value = payload.get(key)
+        if value is None:
+            return None
+        setattr(p, key, value)
+    # 聚类索引平时是 process_all 顺手建的，这里补上（`stats` 要数凭证）
+    p.complex_clusters = defaultdict(list)
+    p.cluster_samples = {}
+    for uid, ss_result in p.ss_cache.items():
+        p._add_to_cluster_v2(uid, ss_result)
+    return p
 
 
 # ============================================================================
