@@ -91,6 +91,48 @@ def _new_id() -> str:
 
 
 # ============================================================================
+# 输入：一个任务可以有几份文件，每份有个**角色**
+# ============================================================================
+#
+# 银行流水核对要两份（序时账 + 银行流水）。不做成"一个功能私下再读一个路径"，
+# 是因为任务的自包含性会被破坏：原件挪走、改名、被改一个数，任务重跑出来的
+# 结果就变了，而 state 里那个 sha 还停在旧值上。两份都复制进任务、都进阶段哈希，
+# 才和"一份账一个任务"的语义一致。
+#
+# 老任务没有 `files`：`input` 还是原来那四个键，哈希也还在用 `input.sha256`。
+# 这条兼容路必须留着——否则一升级，所有历史任务的阶段哈希全变，整本重算。
+
+_INPUT_FIELDS = ("file", "filename", "sha256", "bytes")
+
+
+def normalize_inputs(inputs) -> Dict[str, List[Path]]:
+    """`{role: path|path[]}` 或 `[(role, path), ...]` → `{role: [Path, ...]}`。"""
+    out: Dict[str, List[Path]] = {}
+    if not inputs:
+        return out
+    items = inputs.items() if isinstance(inputs, dict) else inputs
+    for role, value in items:
+        key = str(role or "").strip()
+        values = value if isinstance(value, (list, tuple)) else [value]
+        bucket = out.setdefault(key, [])
+        for raw in values:
+            path = Path(raw)
+            if path not in bucket:
+                bucket.append(path)
+    return out
+
+
+def input_roles(feature: Feature) -> List[tuple]:
+    """功能所属域声明的输入角色 [(role, label)]；契约拿不到就给空。"""
+    try:
+        from journal_io import contracts
+        spec = contracts.get(feature.domain)
+        return [(item.role, item.label) for item in spec.inputs]
+    except Exception:               # noqa: BLE001 - 契约被裁剪/自定义功能：退回单输入
+        return []
+
+
+# ============================================================================
 # Job
 # ============================================================================
 
@@ -126,31 +168,150 @@ class Job:
 
     @property
     def source(self) -> Path:
+        """主输入的原件路径（老任务就是唯一那份）。"""
         return self.path / self.state["input"]["file"]
+
+    # ── 多输入 ──
+    @property
+    def input_entries(self) -> List[Dict[str, Any]]:
+        return list((self.state.get("input") or {}).get("files") or [])
+
+    def primary_role(self) -> str:
+        roles = input_roles(self.feature)
+        return roles[0][0] if roles else ""
+
+    def input_roles_present(self) -> List[str]:
+        seen: List[str] = []
+        for entry in self.input_entries:
+            role = str(entry.get("role") or "")
+            if role and role not in seen:
+                seen.append(role)
+        return seen
+
+    def input_path(self, role: Optional[str] = None) -> Path:
+        """某个角色的第一份原件。role 为空 = 主输入。"""
+        key = str(role or "").strip()
+        if not key:
+            return self.source
+        entries = self.input_entries
+        if not entries:                     # 老任务/单文件：只有主角色
+            if key == self.primary_role():
+                return self.source
+            raise KeyError(f"任务 {self.id} 只有一份输入，没有角色 {key!r}")
+        for entry in entries:
+            if str(entry.get("role") or "") == key:
+                return self.path / entry["file"]
+        raise KeyError(f"任务 {self.id} 没有角色 {key!r}"
+                       f"（有：{'、'.join(self.input_roles_present())}）")
+
+    def input_paths(self, role: str) -> List[Path]:
+        """某个角色的全部原件（分月账、多家银行流水）。"""
+        key = str(role or "").strip()
+        entries = [e for e in self.input_entries if str(e.get("role") or "") == key]
+        if not entries:
+            try:
+                return [self.input_path(key)]
+            except KeyError:
+                return []
+        return [self.path / e["file"] for e in entries]
+
+    def input_signature(self) -> str:
+        """阶段哈希里的"输入指纹"。
+
+        单文件/老任务原样用 `input.sha256`——换算法会让所有历史任务的哈希作废。
+        多文件时把 (角色, sha) 一起哈希：任何一份被换掉，下游都要重算。
+        """
+        entries = self.input_entries
+        if not entries:
+            return self.state["input"]["sha256"]
+        return _sha([(e.get("role"), e.get("sha256")) for e in entries])
 
     # ── 建立 / 打开 ──
     @classmethod
-    def create(cls, feature_id: str, source: str | Path, *,
+    def create(cls, feature_id: str, source: Optional[str | Path] = None, *,
+               inputs=None,
                options: Optional[Dict[str, Any]] = None,
                root: Optional[str | Path] = None,
                job_id: Optional[str] = None) -> "Job":
+        """建任务：把原件复制进任务目录。
+
+        Args:
+            source: 主输入（老调用方的位置参数）。
+            inputs: 角色化输入 `{role: path | [path, ...]}`。源文件给了
+                `source` 就归到域的主角色；显式多输入时，域声明的每个角色都必须有。
+        """
         from features import get as get_feature
 
         feature = get_feature(feature_id)
-        src = Path(source)
-        if not src.exists():
-            raise FileNotFoundError(f"文件不存在：{src}")
+        roles = input_roles(feature)
+        primary = roles[0][0] if roles else ""
 
+        provided = normalize_inputs(inputs)
+        if source is not None:
+            src = Path(source)
+            bucket = provided.setdefault(primary or "source", [])
+            if src not in bucket:
+                bucket.insert(0, src)
+
+        if not provided:
+            raise FileNotFoundError("没有输入文件：要么给来源文件，要么给 inputs")
+        if inputs is not None and roles:
+            missing = [label for role, label in roles if not provided.get(role)]
+            if missing:
+                raise ValueError(
+                    f"「{feature.name}」要 {len(roles)} 份输入，缺：{'、'.join(missing)}。"
+                    f"用 inputs 一次给全（角色：{'、'.join(r for r, _ in roles)}）")
+
+        for bucket in provided.values():
+            for path in bucket:
+                if not path.is_file():
+                    raise FileNotFoundError(f"文件不存在：{path}")
+
+        total = sum(len(v) for v in provided.values())
         jid = job_id or _new_id()
         path = Path(root or JOBS_DIR) / jid
         path.mkdir(parents=True, exist_ok=False)
-        (path / "source").mkdir()
+        source_dir = path / "source"
+        source_dir.mkdir()
         (path / "out").mkdir()
         (path / "reviews").mkdir()
         (path / "decisions").mkdir()
 
-        target = path / "source" / src.name
-        shutil.copy2(src, target)
+        def _store(target: Path, src: Path) -> Dict[str, Any]:
+            shutil.copy2(src, target)
+            return {"file": str(target.relative_to(path)).replace("\\", "/"),
+                    "filename": src.name,
+                    "sha256": _sha_file(target), "bytes": target.stat().st_size}
+
+        if total == 1:                      # 单文件：目录布局与老任务完全一致
+            role, src = next((r, p[0]) for r, p in provided.items() if p)
+            stored = _store(source_dir / src.name, src)
+            input_state = dict(stored)
+        else:
+            entries: List[Dict[str, Any]] = []
+            # 按域声明的顺序落盘（主角色在前）：前端与 report 都靠这个顺序
+            # 认"第一份是序时账、第二份是流水"，不能取决于调用方字典的插入顺序
+            declared = [role for role, _label in roles]
+            ordered = ([r for r in declared if provided.get(r)]
+                       + [r for r in provided if r not in declared])
+            for role in ordered:
+                bucket = provided.get(role) or []
+                folder = source_dir / role
+                folder.mkdir(parents=True, exist_ok=True)
+                used: Dict[str, int] = {}
+                for src in bucket:
+                    name = src.name
+                    if name in used:        # 同名不同文件：别互相覆盖
+                        used[name] += 1
+                        stem, dot, suffix = name.rpartition(".")
+                        name = f"{stem}_{used[name]}.{suffix}" if dot else f"{name}_{used[name]}"
+                    else:
+                        used[name] = 0
+                    stored = _store(folder / name, src)
+                    entries.append({"role": role, **stored})
+            main = next((e for e in entries if e["role"] == primary), entries[0])
+            input_state = {**{k: main[k] for k in _INPUT_FIELDS},
+                           "role": main["role"], "files": entries}
 
         state = {
             "job_id": jid,
@@ -160,8 +321,7 @@ class Job:
             "feature_name": feature.name,
             "created_at": _now(),
             "updated_at": _now(),
-            "input": {"file": f"source/{src.name}", "filename": src.name,
-                      "sha256": _sha_file(target), "bytes": target.stat().st_size},
+            "input": input_state,
             "options": dict(options or {}),
             "stages": {},
             "status": "created",
@@ -205,7 +365,7 @@ class Job:
         st = self.stage(stage_id)
         if st.actor != "program":
             return self._upstream(st)
-        parts = [self.state["input"]["sha256"], self._hashed_options(),
+        parts = [self.input_signature(), self._hashed_options(),
                  [self._upstream_hash(d) for d in st.depends_on]]
         if st.hash_extra is not None:
             # 只在声明了才追加：否则会一次性作废所有历史任务的哈希（全部重跑）
@@ -631,7 +791,10 @@ class Job:
             "created_at": self.state.get("created_at"),
             "updated_at": self.state.get("updated_at"),
             "input": {k: v for k, v in self.state["input"].items()
-                      if k in ("filename", "rows", "sha256")},
+                      if k in ("filename", "rows", "sha256", "role")},
+            # 多输入任务：前端要显示"这份账还有哪几份文件"，只给主文件不够
+            "inputs": [{"role": e.get("role"), "filename": e.get("filename")}
+                       for e in self.input_entries],
             "options": self.state.get("options") or {},
             "stages": [
                 # 没跑过的阶段也要有一行（前端画时间线要用），状态给 pending

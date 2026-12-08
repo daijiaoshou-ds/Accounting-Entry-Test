@@ -87,6 +87,10 @@ def _parse_options(args) -> Dict[str, Any]:
     `--mapping` 是"配置字段"那一步的入口。以前只有 HTTP 的 Form 能传它：
     命令行只能给扁平的 `--option k=v`，而 `run_read` 拿到的 `options["mapping"]`
     必须是 dict——传字符串进去会直接崩在 `.items()` 上。
+
+    `--bank-mapping` 是银行流水那份表的映射（角色化输入的第二份）。它不叫
+    `--mapping` 的第二种形态，是因为两者字段空间不同：序时账的 mapping 进了
+    `run_read`，流水的 mapping 只被银行流水核对读，混在一起会被对方误用。
     """
     options: Dict[str, Any] = {}
     for raw in args.option or []:
@@ -98,10 +102,37 @@ def _parse_options(args) -> Dict[str, Any]:
         options["max_review"] = int(args.max_review)
     if getattr(args, "mapping", None):
         options["mapping"] = _read_mapping(args.mapping)
+    if getattr(args, "bank_mapping", None):
+        options["bank_mapping"] = _read_mapping(args.bank_mapping)
     return options
 
 
-def _source_or_upstream(file, options: Dict[str, Any]):
+def _parse_inputs(args) -> Dict[str, list]:
+    """`--input 角色=文件`（可重复）→ `{role: [path, ...]}`。"""
+    out: Dict[str, list] = {}
+    for raw in getattr(args, "inputs", None) or []:
+        text = str(raw).strip()
+        if "=" not in text:
+            raise SystemExit(f"--input 格式错：{text!r}，应形如 角色=文件路径")
+        role, path = text.split("=", 1)
+        role, path = role.strip(), path.strip()
+        if not role or not path:
+            raise SystemExit(f"--input 格式错：{text!r}，角色和路径都不能空")
+        out.setdefault(role, []).append(path)
+    return out
+
+
+def _primary_role(feature_id: str) -> str:
+    """功能所属域的主输入角色（不 import 功能模块）。"""
+    try:
+        from journal_io import contracts
+        return contracts.get(contracts.of_feature(feature_id)).primary.role
+    except Exception:               # noqa: BLE001 - 契约拿不到就按老行为走
+        return ""
+
+
+def _source_or_upstream(file, options: Dict[str, Any],
+                        feature_id: str = "", inputs=None):
     """有文件就用文件；只给了 `upstream=<job_id>` 就用上游那份原件。
 
     接上游时必须用**同一份账**：文件名与 sha 都要对得上，`link` 阶段才搬得进去。
@@ -109,9 +140,14 @@ def _source_or_upstream(file, options: Dict[str, Any]):
     """
     if file:
         return file
+    role = _primary_role(feature_id)
+    given = (inputs or {}).get(role) if role else None
+    if given:
+        return given[0]
     jid = options.get("upstream")
     if not jid:
-        raise SystemExit("要么给序时账文件，要么 --option upstream=<job_id>")
+        raise SystemExit("要么给序时账文件，要么 --input ledger=<文件>，"
+                         "要么 --option upstream=<job_id>")
     from jobflow import Job
 
     up = Job.open(jid)
@@ -392,8 +428,9 @@ def cmd_create(args) -> Dict[str, Any]:
     from jobflow import Job
 
     options = _parse_options(args)
-    source = _source_or_upstream(args.file, options)
-    job = Job.create(args.feature, source, options=options, root=args.root)
+    inputs = _parse_inputs(args)
+    source = _source_or_upstream(args.file, options, args.feature, inputs)
+    job = Job.create(args.feature, source, inputs=inputs, options=options, root=args.root)
     return {"ok": True, "job_id": job.id, "dir": str(job.dir),
             "feature": job.state["feature"],
             "feature_name": job.state.get("feature_name"),
@@ -404,8 +441,9 @@ def cmd_run(args) -> Dict[str, Any]:
     from jobflow import Job
 
     options = _parse_options(args)
-    source = _source_or_upstream(args.file, options)
-    job = Job.create(args.feature, source, options=options, root=args.root)
+    inputs = _parse_inputs(args)
+    source = _source_or_upstream(args.file, options, args.feature, inputs)
+    job = Job.create(args.feature, source, inputs=inputs, options=options, root=args.root)
     _log(f"任务 {job.id}（{job.feature.name}）")
     payload = job.advance(log=_log if not args.quiet else None)
     payload["dir"] = str(job.dir)
@@ -624,10 +662,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="序时账文件；用 --option upstream=<job_id> 接着跑时可省略")
     c.add_argument("--feature", default="cleaning")
     c.add_argument("--root", help="任务目录（默认 _storage_jobs/）")
+    c.add_argument("--input", dest="inputs", action="append", metavar="ROLE=FILE",
+                   help="角色化输入（可重复），如 --input bank=银行流水.xlsx")
     c.add_argument("--option", action="append", metavar="k=v",
                    help="透传给阶段的选项，可重复")
     c.add_argument("--mapping", metavar="JSON|@FILE",
                    help='字段映射（canonical 名 → 列名），如 {"voucher_id": "凭证号"}')
+    c.add_argument("--bank-mapping", metavar="JSON|@FILE",
+                   help='银行流水的字段映射，如 {"income": "收入金额"}')
     c.add_argument("--max-review", type=int, help="每个 AI 阶段最多给多少条待办")
     c.add_argument("--pretty", action="store_true")
 
@@ -636,10 +678,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="序时账文件；用 --option upstream=<job_id> 接着跑时可省略")
     r.add_argument("--feature", default="cashflow")
     r.add_argument("--root", help="任务目录（默认 _storage_jobs/）")
+    r.add_argument("--input", dest="inputs", action="append", metavar="ROLE=FILE",
+                   help="角色化输入（可重复），如 --input bank=银行流水.xlsx")
     r.add_argument("--option", action="append", metavar="k=v",
                    help="透传给阶段的选项，可重复")
     r.add_argument("--mapping", metavar="JSON|@FILE",
                    help='字段映射（canonical 名 → 列名），如 {"voucher_id": "凭证号"}')
+    r.add_argument("--bank-mapping", metavar="JSON|@FILE",
+                   help='银行流水的字段映射，如 {"income": "收入金额"}')
     r.add_argument("--max-review", type=int, help="每个 AI 阶段最多给多少条待办")
     r.add_argument("--quiet", action="store_true")
     r.add_argument("--pretty", action="store_true")

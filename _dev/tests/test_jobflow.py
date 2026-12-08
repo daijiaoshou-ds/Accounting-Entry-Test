@@ -253,6 +253,45 @@ def main() -> int:
     check(st["read"] == "done" and act["next"]["stage"] == "pick",
           f"没有上游时 read 要正常跑：{st} / {act['next']}")
 
+    print("\n=== 多输入：两份文件都复制进任务、都进阶段哈希 ===")
+    bank1 = tmp / "流水.csv"
+    bank1.write_text("交易日期,交易方,收入金额,支出金额\n2025-01-03,甲,100,\n",
+                     encoding="utf-8-sig")
+    bank2 = tmp / "流水2.csv"
+    bank2.write_text("交易日期,交易方,收入金额,支出金额\n2025-01-03,甲,200,\n",
+                     encoding="utf-8-sig")
+
+    jm = Job.create("_test", src, inputs={"bank": bank1}, root=tmp / "jobs")
+    entries = jm.state["input"]["files"]
+    check(len(entries) == 2, f"两份文件都该登记：{entries}")
+    check([e["role"] for e in entries] == ["ledger", "bank"], f"角色不对：{entries}")
+    check(jm.input_path("bank").is_file(), "ctx.input('bank') 该指向任务内的副本")
+    check(jm.input_path("ledger") == jm.source, "ledger 就是主输入")
+    check(jm.input_paths("bank") == [jm.input_path("bank")], "input_paths 要按角色给全")
+    check(jm.input_signature() != jm.state["input"]["sha256"],
+          "多输入指纹不能只是主文件 sha（换了流水要能重算）")
+    # 磁盘上的副本确实换成了新流水：不是拿原件路径顶的
+    check(jm.input_path("bank").read_text(encoding="utf-8-sig").splitlines()[1]
+          .endswith("100,"), "任务里的流水副本内容不对")
+
+    jm2 = Job.create("_test", src, inputs={"bank": bank2}, root=tmp / "jobs")
+    check(jm.stage_hash("read") != jm2.stage_hash("read"),
+          "流水换了，阶段哈希必须变（否则改流水不会重跑）")
+    check(jm.stage_hash("read") != job.stage_hash("read"),
+          "单文件任务的哈希不能因为多输入改造而漂移")
+
+    from jobflow.stage import Ctx
+    ctxm = Ctx(jm, jm.feature.stage("read"), lambda *_a, **_k: None)
+    check(ctxm.input("bank").is_file() and ctxm.input() == jm.source,
+          "Ctx.input 该按角色取，缺省取主输入")
+    check(set(ctxm.inputs()) == {"ledger", "bank"}, f"Ctx.inputs 角色不对：{ctxm.inputs()}")
+    try:
+        job.input_path("bank")
+    except KeyError:
+        pass
+    else:
+        check(False, "单文件任务没有 bank 角色，该报 KeyError")
+
     print("\n" + "=" * 70)
     if fails:
         print(f"❌ {len(fails)} 项失败：")
