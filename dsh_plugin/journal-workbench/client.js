@@ -1395,11 +1395,10 @@ window.__ModuleLoader__.load({
 .jw-btn-primary{box-shadow:0 1px 2px color-mix(in srgb,var(--jw-brand) 30%,transparent),
   0 12px 22px -14px color-mix(in srgb,var(--jw-brand) 80%,transparent)}
 /* ──  氛围层：渐变晕染、玻璃质感、带色阴影  ───────────────────────── */
-/* 背景三处晕染：左上品牌、右上青绿、底部托底，卡片才有得浮 */
+/* 背景：一道自上而下的光。角落各抹一团会像污渍，一个方向才像光 */
 .jw-split{background:
-  radial-gradient(900px 420px at 8% -10%,color-mix(in srgb,var(--jw-brand) 15%,transparent),transparent 60%),
-  radial-gradient(820px 380px at 96% -6%,color-mix(in srgb,var(--jw-brand-2) 10%,transparent),transparent 58%),
-  radial-gradient(760px 520px at 50% 112%,color-mix(in srgb,var(--jw-brand) 7%,transparent),transparent 60%),
+  linear-gradient(180deg,color-mix(in srgb,var(--jw-brand) 7%,transparent) 0%,
+    color-mix(in srgb,var(--jw-brand) 2.5%,transparent) 34%,transparent 58%),
   var(--jw-sunken)}
 /* 页头：一条从左往右淡出的品牌带，标题放大一号 */
 .jw-head{background:
@@ -1462,8 +1461,8 @@ window.__ModuleLoader__.load({
   color-mix(in srgb,var(--jw-bad) 50%,transparent),var(--jw-bad))}
 /* 环境卡：主卡再实一点 */
 .jw-env{background:
-  linear-gradient(120deg,color-mix(in srgb,var(--jw-brand) 12%,transparent),transparent 62%),
-  color-mix(in srgb,var(--jw-surface) 88%,transparent);
+  linear-gradient(90deg,color-mix(in srgb,var(--jw-brand) 9%,transparent),transparent 46%),
+  color-mix(in srgb,var(--jw-surface) 92%,transparent);
   border-color:color-mix(in srgb,var(--jw-brand) 26%,var(--jw-line))}`
 
     // ── 图标 ──────────────────────────────────────────────────────────────
