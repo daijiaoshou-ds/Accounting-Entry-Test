@@ -571,6 +571,7 @@ window.__ModuleLoader__.load({
  * 功能卡按序循环五种低饱和色，加功能不会花，也不会一片同色。 */
 
 .jw-root{
+  /* 语义色：只认 DSH 里已验证存在的 token，其余一律 color-mix 推导 */
   --jw-ink:var(--dsw-alias-label-primary);
   --jw-dim:var(--dsw-alias-label-secondary);
   --jw-line:color-mix(in srgb,var(--jw-ink) 9%,transparent);
@@ -578,20 +579,41 @@ window.__ModuleLoader__.load({
   --jw-surface:var(--dsw-alias-bg-layer-1);
   --jw-sunken:color-mix(in srgb,var(--jw-ink) 3.5%,var(--dsw-alias-bg-base));
   --jw-brand:color-mix(in srgb,#4c63c4 92%,var(--jw-ink) 8%);
+  --jw-brand-2:color-mix(in srgb,#2f8f88 88%,var(--jw-ink) 12%);
   --jw-brand-soft:color-mix(in srgb,var(--jw-brand) 9%,transparent);
+  --jw-brand-line:color-mix(in srgb,var(--jw-brand) 38%,transparent);
+  --jw-brand-ring:color-mix(in srgb,var(--jw-brand) 55%,transparent);
   /* 状态色都掺一点中性灰：不复读系统色，也不会在浅底上发刺 */
   --jw-good:color-mix(in srgb,var(--dsw-alias-state-success-primary) 88%,var(--jw-dim) 12%);
   --jw-warn:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 75%,var(--jw-dim) 25%);
   --jw-bad:color-mix(in srgb,var(--dsw-alias-state-error-primary) 90%,var(--jw-dim) 10%);
-  --jw-r:16px;
+  --jw-good-soft:color-mix(in srgb,var(--jw-good) 9%,transparent);
+  --jw-warn-soft:color-mix(in srgb,var(--jw-warn) 10%,transparent);
+  --jw-bad-soft:color-mix(in srgb,var(--jw-bad) 9%,transparent);
+  /* 字号 / 行高：正文 14，卡标题 15，页标题 22 */
+  --jw-fs-11:11px;--jw-fs-12:12px;--jw-fs-13:13px;--jw-fs-14:14px;
+  --jw-fs-15:15px;--jw-fs-18:18px;--jw-fs-22:22px;
+  --jw-lh-tight:1.35;--jw-lh:1.6;--jw-lh-loose:1.75;
+  /* 字重 */
+  --jw-fw-regular:400;--jw-fw-medium:500;--jw-fw-semibold:600;--jw-fw-display:680;
+  /* 间距 */
+  --jw-s1:4px;--jw-s2:6px;--jw-s3:8px;--jw-s4:10px;--jw-s5:12px;
+  --jw-s6:16px;--jw-s7:20px;--jw-s8:24px;--jw-s9:32px;
+  /* 圆角 */
+  --jw-r-ctl:9px;--jw-r-row:12px;--jw-r-tile:14px;--jw-r:16px;--jw-r-pill:999px;
+  /* 阴影三级：静止 / 浮起 / 浮层与粘性头 */
   --jw-shadow:0 1px 2px color-mix(in srgb,var(--jw-ink) 3%,transparent),
     0 6px 16px -12px color-mix(in srgb,var(--jw-ink) 20%,transparent);
   --jw-lift:0 2px 6px color-mix(in srgb,var(--jw-ink) 5%,transparent),
     0 20px 40px -28px color-mix(in srgb,var(--jw-ink) 32%,transparent);
+  --jw-overlay:0 1px 2px color-mix(in srgb,var(--jw-ink) 4%,transparent),
+    0 12px 26px -16px color-mix(in srgb,var(--jw-ink) 30%,transparent);
+  /* 动效 */
   --jw-ease:cubic-bezier(.33,0,.2,1);
+  --jw-dur-fast:140ms;--jw-dur:220ms;--jw-dur-slow:380ms;
   display:flex;flex-direction:column;height:100%;min-height:0;
   background:var(--dsw-alias-bg-base);color:var(--jw-ink);
-  font-size:14px;line-height:1.65;letter-spacing:.005em;
+  font-size:var(--jw-fs-14);line-height:var(--jw-lh);letter-spacing:.005em;
 }
 
 /* ──  Basics  ─────────────────────────────────────────────────────── */
@@ -1104,7 +1126,105 @@ window.__ModuleLoader__.load({
 .jw-report-frame{display:block;width:100%;height:clamp(420px,72vh,980px);
   border:0;background:var(--jw-surface)}
 .jw-report-foot{display:flex;align-items:center;gap:10px;padding:7px 10px;
-  background:var(--jw-sunken);border-top:1px solid var(--jw-line)}`
+  background:var(--jw-sunken);border-top:1px solid var(--jw-line)}
+
+/* ──  全局基础：焦点环、滚动条、选中态、图标、骨架、入场  ─────────── */
+.jw-root ::selection{background:color-mix(in srgb,var(--jw-brand) 18%,transparent)}
+/* 焦点环统一：键盘走到哪都看得见（以前只有功能卡有） */
+.jw-root :focus-visible{outline:2px solid var(--jw-brand);outline-offset:2px}
+.jw-icon{display:block;flex:none}
+.jw-icon.spin{animation:jw-spin 1s linear infinite}
+@keyframes jw-spin{to{transform:rotate(360deg)}}
+/* 滚动条统一成细的、跟着线色走 */
+.jw-main,.jw-side,.jw-tablewrap,.jw-sheet-scroll,.jw-log{
+  scrollbar-width:thin;scrollbar-color:var(--jw-line-strong) transparent}
+/* 入场：只播一次（React 复用 DOM，轮询不会重播），不要用 key 强制重挂载 */
+.jw-main>*{animation:jw-rise var(--jw-dur-slow) var(--jw-ease) both}
+.jw-main>*:nth-child(2){animation-delay:40ms}
+.jw-main>*:nth-child(3){animation-delay:80ms}
+.jw-main>*:nth-child(4){animation-delay:120ms}
+.jw-main>*:nth-child(5){animation-delay:160ms}
+.jw-main>*:nth-child(6){animation-delay:200ms}
+@keyframes jw-rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+/* 骨架：连接中不摆一行字，摆三块正在读的形状 */
+.jw-skeleton{display:flex;flex-direction:column;gap:var(--jw-s4);
+  padding:18px 20px;border:1px solid var(--jw-line);border-radius:var(--jw-r);
+  background:var(--jw-surface);box-shadow:var(--jw-shadow)}
+.jw-skeleton-line{display:block;height:12px;border-radius:6px;
+  background:linear-gradient(90deg,var(--jw-sunken) 25%,
+    color-mix(in srgb,var(--jw-ink) 7%,var(--jw-surface)) 37%,var(--jw-sunken) 63%);
+  background-size:400% 100%;animation:jw-shimmer 1.4s ease-in-out infinite}
+.jw-skeleton-line:nth-child(1){width:38%}
+.jw-skeleton-line:nth-child(2){width:64%}
+.jw-skeleton-line:nth-child(3){width:52%}
+@keyframes jw-shimmer{from{background-position:100% 50%}to{background-position:0 50%}}
+/* 系统要求少动就都别动 */
+@media (prefers-reduced-motion:reduce){
+  .jw-root *,.jw-root *::before,.jw-root *::after{
+    animation-duration:.01ms!important;animation-iteration-count:1!important;
+    transition-duration:.01ms!important;scroll-behavior:auto!important}
+}`
+
+    // ── 图标 ──────────────────────────────────────────────────────────────
+    /**
+     * 一套内联线性图标：24 视框、1.6 描边、圆头圆角，和侧栏那个图标的画法一致，
+     * 所以整套看下来是一家人。不引图标库、不发网络请求——插件装在不可构建的目录里，
+     * 多一个依赖就多一份装不上的风险。
+     */
+    const ICONS = {
+      plus: 'M12 5v14M5 12h14',
+      refresh: 'M19.5 12a7.5 7.5 0 1 1-2.2-5.3M19.5 4v4.5H15',
+      'chevron-left': 'M14.5 6.5L9 12l5.5 5.5',
+      'chevron-right': 'M9.5 6.5L15 12l-5.5 5.5',
+      'chevron-down': 'M6.5 9.5L12 15l5.5-5.5',
+      'panel-right': 'M4 5.5h16v13H4zM15 5.5v13',
+      play: 'M8.5 5.8v12.4L19 12z',
+      stop: 'M7.5 7.5h9v9h-9z',
+      check: 'M5 12.5l4.5 4.5L19 7.5',
+      x: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
+      pause: 'M9 6.5v11M15 6.5v11',
+      minus: 'M7 12h10',
+      alert: 'M12 4.5l8.5 14.5h-17zM12 10v4M12 17v.01',
+      info: 'M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM12 11v5M12 8v.01',
+      clock: 'M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM12 8.5V12l2.8 1.8',
+      file: 'M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4',
+      sheet: 'M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 12h6M9 15.5h4',
+      table: 'M4 5.5h16v13H4zM4 10h16M9.5 5.5v13',
+      download: 'M12 4.5v11M7.5 11.5L12 16l4.5-4.5M5 19.5h14',
+      upload: 'M12 15.5V5M7.5 9.5L12 5l4.5 4.5M5 19.5h14',
+      search: 'M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.8 15.8L20 20',
+      trash: 'M4.5 7h15M10 7V4.5h4V7M6.5 7l1 12.5h9L17.5 7M10.5 11v5M13.5 11v5',
+      'rotate-ccw': 'M5 12a7 7 0 1 0 2.1-5M5 4.5V9h4.5',
+      'arrow-left': 'M19 12H6M11 6.5L5.5 12 11 17.5',
+      layers: 'M12 4.5l8 4.2-8 4.2-8-4.2zM4 12.8l8 4.2 8-4.2',
+      link: 'M10.5 13.5a3.5 3.5 0 0 0 5 0l2.5-2.5a3.5 3.5 0 0 0-5-5l-1 1M13.5 10.5a3.5 3.5 0 0 0-5 0L6 13a3.5 3.5 0 0 0 5 5l1-1',
+      'shield-check': 'M12 3.8l7 2.4v5.4c0 4.2-2.8 7.4-7 8.6-4.2-1.2-7-4.4-7-8.6V6.2zM9 12l2.2 2.2L15.5 10',
+      bank: 'M12 4l8 5H4zM4 9h16M6.5 9v8M12 9v8M17.5 9v8M4 20h16',
+      calculator: 'M6.5 4h11v16h-11zM9.5 8h5M9.5 12h1.5M13 12h1.5M9.5 16h1.5M13 16h1.5',
+      sparkle: 'M12 4.5l1.5 4 4 1.5-4 1.5-1.5 4-1.5-4-4-1.5 4-1.5zM18.5 15.5l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z',
+      cpu: 'M8 8h8v8H8zM5 10h3M5 14h3M16 10h3M16 14h3M10 5v3M14 5v3M10 16v3M14 16v3',
+      zap: 'M13 4L6 13.5h5L10 20l7.5-9.5h-5z',
+      terminal: 'M5 6.5h14v11H5zM8.5 10l2 1.8-2 1.8M13 14h3',
+      circle: 'M12 5a7 7 0 1 0 0 14 7 7 0 0 0 0-14z',
+      loader: 'M12 4.5a7.5 7.5 0 1 0 7.5 7.5',
+    }
+
+    /** 图标只是装饰：文案与 title/aria-label 留在按钮上，屏幕阅读器不读它。 */
+    function Icon({ name, size = 16, className }) {
+      return h('svg', {
+        className: className ? `jw-icon ${className}` : 'jw-icon',
+        width: size,
+        height: size,
+        viewBox: '0 0 24 24',
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.6,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+        'aria-hidden': 'true',
+        'data-icon': name,
+      }, h('path', { d: ICONS[name] || ICONS.table }))
+    }
 
     // ── 组件 ──────────────────────────────────────────────────────────────
 
@@ -3352,7 +3472,7 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       apply,
       // 离线渲染测试用（浏览器里没人读它）：没有浏览器时靠它验证组件不炸。
-      __internals: { Workbench, JobView, Stages, ReviewTable, ResultPanel, EnvPanel,
+      __internals: { Icon, ICONS, Workbench, JobView, Stages, ReviewTable, ResultPanel, EnvPanel,
         SheetPreview, SheetTable, ReportFrame, windowOf, columnLayout, textWidth, TaskCreate, TaskRail, EnvCard,
         FeatureTile, Detail, featureState, chipClass, pollDelay, DICT, translate },
     }
