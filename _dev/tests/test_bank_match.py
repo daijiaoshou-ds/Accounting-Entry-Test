@@ -9,7 +9,8 @@
     ④ 未达路径     同一条待办判「未达账项」→ 导出标已确认未达、事实里计数
     ⑤ 没有候选     只有一边有剩余时复核阶段自动「无需复核」，不挡路
     ⑥ 多账户配对   两份流水按文件名配到两个科目，不会一笔流水配两次
-    ⑦ 配不上       一份都没配上（两份通用文件名）→ read 阶段直接失败
+    ⑦ 账号断写     科目名里账号被空格/括号断开（「75591 85931 10503」）也要配上
+    ⑧ 配不上       一份都没配上（两份通用文件名）→ read 阶段直接失败
 
 用法：
     venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_match.py
@@ -25,6 +26,7 @@ sys.path.insert(0, str(ROOT))
 import pandas as pd  # noqa: E402
 
 import features  # noqa: E402
+from features.bank_match import engine  # noqa: E402
 from jobflow import Job  # noqa: E402
 
 JOURNAL_COLUMNS = ["凭证号", "记账日期", "摘要", "一级科目", "明细科目",
@@ -231,7 +233,27 @@ def main() -> int:
     check(len(matched4) == 2 and matched4["明细科目"].nunique() == 2,
           f"两个科目各配一笔：{matched4.to_dict('records')}")
 
-    print("\n=== ⑦ 一份都配不上 → read 直接失败 ===")
+    print("\n=== ⑦ 科目名里的账号被空格/括号断开 ===")
+    # 真账里「招商银行深圳龙岗支行 75591 85931 10503」和流水账户
+    # 「755918593110503」是同一个账号，只是科目名中间被空格断开。
+    spaced = [
+        "招商银行深圳龙岗支行 75591 85931 10503",
+        "招商银行深圳分行（一般结算账户） 75591 85931 10702",
+        "中行莲塘支行757557934714(812407018208091001)",
+    ]
+    table7 = pd.DataFrame({
+        "_idx": [0, 1], "_file": [0, 0],
+        "account": ["755918593110503", "812407018208091001"],
+    })
+    pairing7 = engine.pair_accounts(spaced, table7, [("0.招行流水.xlsx", None)])
+    hit7 = [name for name, idxs in pairing7["map"].items() if idxs]
+    check(hit7 == [spaced[0], spaced[2]],
+          f"账号断写的科目没配上：{hit7}")
+    check(pairing7["map"][spaced[1]] == [],
+          "另一个招行账户被误配（尾号只差几位）")
+    check(pairing7["unpaired_units"] == 0, "账号断写不该算配不上")
+
+    print("\n=== ⑧ 一份都配不上 → read 直接失败 ===")
     generic1 = folder / "流水1.xlsx"
     generic2 = folder / "流水2.xlsx"
     pd.DataFrame([("2025-01-05", "甲", 0, 10000, "货款", "X1")],

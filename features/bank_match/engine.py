@@ -156,12 +156,33 @@ def build_bank_table(banks: Sequence[Tuple[str, journal_io.Bank]]) -> pd.DataFra
 # 配对：明细科目 ↔ 流水
 # ============================================================================
 
+_FW_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
+
+
+def _digits(text: str) -> str:
+    r"""只留数字，全角先折半。
+
+    科目名里的账号常被分隔符拆开（「招商银行深圳龙岗支行 75591 85931 10503」，
+    有的还带括号、连字符），按 `\d+` 逐段比会切成三段，和流水里的
+    「755918593110503」一段永远没有交集——等于账号这条最强的线索形同虚设。
+    """
+    return re.sub(r"\D", "", str(text or "").translate(_FW_DIGITS))
+
+
 def _score(account: str, hint: str) -> int:
     """账户名与文件名/账户列的相似度。数字命中权重最高（账号尾号）。"""
     a, h = str(account or ""), str(hint or "")
     if not a or not h:
         return 0
     score = 0
+    # 整串账号互相包含就是同一个账号：先把分隔符抹掉再比，比分词可靠。
+    da, dh = _digits(a), _digits(h)
+    if len(da) >= 6 and len(dh) >= 6:
+        if da in dh or dh in da:
+            score += 400 + min(len(da), len(dh))
+        elif da[-6:] == dh[-6:]:
+            # 有的科目只写尾号（「…支行10503」），也认，但比整串弱一档
+            score += 120
     common = set(re.findall(r"\d+", a)) & set(re.findall(r"\d+", h))
     score += 100 * len(common)
     for word_a in re.findall(r"[\u4e00-\u9fa5]+", a):
