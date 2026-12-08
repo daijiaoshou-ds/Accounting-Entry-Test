@@ -148,10 +148,10 @@ def run_match(ctx: Ctx) -> StageResult:
     accounts = [item["account"] for item in pairing["accounts"]]
 
     results = []
+    matcher = engine.open_matcher(frame, journal_map)
     for account in accounts:
         results.append(engine.run_account(
-            frame, journal_map, table, account,
-            pairing["map"].get(account, [])))
+            matcher, table, account, pairing["map"].get(account, [])))
 
     collected = engine.collect(frame, results)
     seen = collected["bank_seen"]
@@ -170,6 +170,7 @@ def run_match(ctx: Ctx) -> StageResult:
 
     methods = collected["matches"]["method"].astype(str)
     low = int(methods.str.startswith(LOW_CONFIDENCE_PREFIX).sum())
+    matched_bank = int(collected["matches"]["bank_idx"].nunique()) if len(collected["matches"]) else 0
     unpaired_rows = int((bank_only["_status"] == "unpaired").sum())
     no_block_rows = int((bank_only["_status"] == "no_block").sum())
     facts = {
@@ -178,6 +179,7 @@ def run_match(ctx: Ctx) -> StageResult:
         "gl_rows": int(len(collected["gl"])),
         "bank_rows": int(len(table)),
         "matched_pairs": int(len(collected["matches"])),
+        "matched_bank_rows": matched_bank,
         "unmatched_gl": int(len(collected["unmatched_gl"])),
         "unmatched_bank": int(len(collected["unmatched_bank"])),
         "bank_without_gl": no_block_rows,
@@ -186,7 +188,7 @@ def run_match(ctx: Ctx) -> StageResult:
         "pairing": pairing.get("accounts") or [],
         "warnings": pairing.get("warnings") or [],
     }
-    ctx.log(f"  匹配 {facts['matched_pairs']:,} 对；未匹配序时账 "
+    ctx.log(f"  匹配 {matched_bank:,} 笔流水（{facts['matched_pairs']:,} 对）；未匹配序时账 "
             f"{facts['unmatched_gl']:,} 笔、流水 {facts['unmatched_bank']:,} 笔；"
             f"账上无对应的流水 {no_block_rows:,} 笔")
     if unpaired_rows:
@@ -375,43 +377,67 @@ def _bank_amount(row: Dict[str, Any]) -> Tuple[float, str]:
     return expense, "expense"
 
 
+# 三张明细表的列。空表也要带表头：没有待办 / 全部匹配时，用户看到的是
+# "0 行 + 列名"，而不是一张不知道本来该有什么的空 sheet。
+MATCH_COLUMNS = ["明细科目", "类型", "匹配方式", "GL日期", "GL凭证号", "GL摘要",
+                 "GL金额", "GL客商", "Bank日期", "Bank交易方", "Bank金额", "Bank收支",
+                 "Bank摘要", "Bank流水号", "差额"]
+UNSETTLED_COLUMNS = ["明细科目", "类型", "日期", "凭证号", "流水号", "摘要",
+                     "客商/交易方", "收入金额", "支出金额", "复核结论", "说明"]
+REVIEW_COLUMNS = ["流水行", "日期", "交易方", "金额", "复核结论", "指向", "说明"]
+
+
 def _matched_rows(matches: List[Dict[str, Any]], gl: Dict[int, Dict[str, Any]],
                   bank: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """匹配明细。一对多时序时账信息只在第一行显示（和引擎原来的导出习惯一致）。"""
+    """匹配明细。
+
+    一对多（一笔账对多笔流水）和多对一（一笔流水拆给多笔账）都会让同一行的
+    金额在表里出现多次；这里**只在第一次出现时填金额**，第二次起留空——否则
+    按列求和会把一笔钱算两遍。差额只在一对一时填：拆分对应时差额本身没有意义。
+    """
     rows: List[Dict[str, Any]] = []
-    grouped: Dict[Tuple[int, str], int] = {}
+    seen_gl: set = set()
+    seen_bank: set = set()
     for item in matches:
         gl_row = gl.get(int(item["gl_idx"]))
         bank_row = bank.get(int(item["bank_idx"]))
         if gl_row is None or bank_row is None:
             continue
-        key = (int(item["gl_idx"]), str(item["method"]))
-        first = key not in grouped
-        grouped[key] = grouped.get(key, 0) + 1
+        gl_idx = int(item["gl_idx"])
+        bank_idx = int(item["bank_idx"])
+        first_gl = gl_idx not in seen_gl
+        first_bank = bank_idx not in seen_bank
+        seen_gl.add(gl_idx)
+        seen_bank.add(bank_idx)
         gl_amount = float(gl_row.get("amount") or 0.0)
         bank_amount, bank_direction = _bank_amount(bank_row)
         rows.append({
             "明细科目": item["account"],
             "类型": "匹配",
             "匹配方式": _method_label(str(item["method"])),
-            "GL日期": _fmt_day(gl_row.get("date")) if first else "",
-            "GL凭证号": _text(gl_row.get("voucher")) if first else "",
-            "GL摘要": _text(gl_row.get("summary")) if first else "",
-            "GL金额": round(gl_amount, 2) if first else None,
-            "GL客商": _text(gl_row.get("party")) if first else "",
+            "GL日期": _fmt_day(gl_row.get("date")) if first_gl else "",
+            "GL凭证号": _text(gl_row.get("voucher")) if first_gl else "",
+            "GL摘要": _text(gl_row.get("summary")) if first_gl else "",
+            "GL金额": round(gl_amount, 2) if first_gl else None,
+            "GL客商": _text(gl_row.get("party")) if first_gl else "",
             "Bank日期": _fmt_day(bank_row.get("date")),
             "Bank交易方": _text(bank_row.get("party")),
-            "Bank金额": round(bank_amount, 2),
+            "Bank金额": round(bank_amount, 2) if first_bank else None,
             "Bank收支": "收入" if bank_direction == "income" else "支出",
             "Bank摘要": _text(bank_row.get("summary")),
             "Bank流水号": _text(bank_row.get("serial")),
-            "差额": round(gl_amount - bank_amount, 2) if first else None,
+            "差额": (round(gl_amount - bank_amount, 2)
+                     if first_gl and first_bank else None),
         })
     return rows
 
 
-METHOD_LABELS = {
-    "1v1": "一对一", "csr_1v1": "一对一",
+def _matched_bank_count(matches: List[Dict[str, Any]]) -> int:
+    """匹配成功的**流水笔数**（同一笔流水拆给多笔账只算一笔）。"""
+    return len({int(item["bank_idx"]) for item in matches if item.get("bank_idx") is not None})
+
+
+METHOD_LABELS = {    "1v1": "一对一", "csr_1v1": "一对一",
     "gl_agg1": "GL聚合Bank-1级", "gl_agg2": "GL聚合Bank-2级",
     "gl_agg3": "GL聚合Bank-3级", "gl_agg4": "GL聚合Bank-4级",
     "agg1": "Bank聚合GL-1级", "agg2": "Bank聚合GL-2级",
@@ -436,7 +462,8 @@ def _method_label(method: str) -> str:
 def _unmatched_rows(gl_unmatched: pd.DataFrame, bank_unmatched: pd.DataFrame,
                     bank_only: pd.DataFrame, gl: Dict[int, Dict[str, Any]],
                     bank: Dict[int, Dict[str, Any]], decisions: Dict[str, str],
-                    notes: Dict[str, str], ai_gl: set, ai_bank: set
+                    notes: Dict[str, str], ai_gl: set, ai_bank: set,
+                    no_flow_accounts: set = frozenset()
                     ) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     for item in gl_unmatched.to_dict("records"):
@@ -445,11 +472,16 @@ def _unmatched_rows(gl_unmatched: pd.DataFrame, bank_unmatched: pd.DataFrame,
         gl_row = gl.get(int(item["gl_idx"]))
         if gl_row is None:
             continue
+        account = _text(gl_row.get("account"))
+        missing_flow = account in no_flow_accounts
         amount = float(gl_row.get("amount") or 0.0)
         income, expense = (amount, 0.0) if gl_row.get("direction") == "income" else (0.0, amount)
         rows.append({
-            "明细科目": _text(gl_row.get("account")),
-            "类型": "未达-序时账（流水未匹配）",
+            "明细科目": account,
+            # 整段没上传流水的科目，别把它的每一行都标成"未达"：未达是"两边都
+            # 有、只是时间差"，这里是"没有另一边"，性质完全不同。
+            "类型": ("流水未提供（该科目无法核对）" if missing_flow
+                     else "未达-序时账（流水未匹配）"),
             "日期": _fmt_day(gl_row.get("date")),
             "凭证号": _text(gl_row.get("voucher")),
             "流水号": "",
@@ -458,7 +490,9 @@ def _unmatched_rows(gl_unmatched: pd.DataFrame, bank_unmatched: pd.DataFrame,
             "收入金额": round(income, 2),
             "支出金额": round(expense, 2),
             "复核结论": "—",
-            "说明": "账上有、流水没有：银行未收/未付或本期未入账（未达账项）",
+            "说明": ("这个科目没有对应的银行流水，整段无法核对；"
+                     "不代表未达，补一份该账户的流水再跑" if missing_flow
+                     else "账上有、流水没有：银行未收/未付或本期未入账（未达账项）"),
         })
     for item in bank_unmatched.to_dict("records"):
         idx = int(item["bank_idx"])
@@ -542,12 +576,14 @@ def _monthly_diff(gl: pd.DataFrame, table: pd.DataFrame,
     merged = gl_side.merge(bank_side, on=["明细科目", "收支", "月"], how="outer")
 
     if not matches.empty:
-        counted = matches.copy()
+        # 「匹配笔数」按流水笔数算：一笔流水拆给多笔账只算一笔，
+        # 否则月度表里的匹配数会比流水笔数还多
+        counted = matches.drop_duplicates(subset=["bank_idx"]).copy()
         counted["月"] = pd.to_datetime(
             counted["bank_idx"].map(
                 table.set_index("_idx")["date"].to_dict())).dt.to_period("M")
         counted["direction"] = counted["bank_idx"].map(
-            table.set_index("_idx")["income"].to_dict()).map(
+            table.set_index("_idx")["income"].fillna(0).to_dict()).map(
                 lambda value: "income" if float(value or 0) > 0 else "expense")
         match_side = counted.groupby(["account", "月", "direction"], sort=False).size()
         match_side = pd.DataFrame({"匹配笔数": match_side}).reset_index().rename(
@@ -627,33 +663,40 @@ def run_export(ctx: Ctx) -> StageResult:
 
     ai_gl = {gl_idx for gl_idx, _ in applied["pairs"]}
     ai_bank = {bank_idx for _, bank_idx in applied["pairs"]}
+    no_flow = {str(account) for account, idxs in (pairing.get("map") or {}).items()
+               if not idxs}
     unmatched_rows = _unmatched_rows(
         unmatched_gl, unmatched_bank, bank_only, gl, bank,
-        decisions, notes, ai_gl, ai_bank)
+        decisions, notes, ai_gl, ai_bank, no_flow)
+    gl_without_flow = sum(1 for row in unmatched_rows
+                          if str(row.get("类型", "")).startswith("流水未提供"))
     monthly = _monthly_diff(gl_table, table, pairing, pd.DataFrame(pair_rows))
     review_rows = _review_rows(candidates, decisions, notes, bank)
 
     stem = str(ctx.job.state["input"]["filename"]).rsplit(".", 1)[0]
     out_dir = ctx.job.dir / "out" / "export"
     written = journal_io.write_sheets(
-        {"核对结果": pd.DataFrame(matched_rows),
-         "未达账项": pd.DataFrame(unmatched_rows),
+        {"核对结果": pd.DataFrame(matched_rows, columns=MATCH_COLUMNS),
+         "未达账项": pd.DataFrame(unmatched_rows, columns=UNSETTLED_COLUMNS),
          "月度差异": monthly,
-         "复核结论": pd.DataFrame(review_rows)},
+         "复核结论": pd.DataFrame(review_rows, columns=REVIEW_COLUMNS)},
         out_dir / f"{stem}_银行流水核对.xlsx",
         target="download", autofilter=True)
 
     unmatched_gl_left = max(0, len(unmatched_gl) - len(ai_gl))
     unmatched_bank_left = max(0, len(unmatched_bank) - len(ai_bank))
     confirmed = len(applied["confirmed"])
+    matched_bank = _matched_bank_count(pair_rows)
     unpaired_rows = int((bank_only.get("_status") == "unpaired").sum()) if len(bank_only) else 0
     no_block_rows = len(bank_only) - unpaired_rows
     summary = [
-        f"{len(pairing.get('accounts') or [])} 个银行科目：匹配 {len(matched_rows):,} 行"
-        f"（AI 指认 {len(applied['pairs'])} 笔）",
+        f"{len(pairing.get('accounts') or [])} 个银行科目：匹配 {matched_bank:,} 笔流水"
+        f"（{len(matched_rows):,} 对，AI 指认 {len(applied['pairs'])} 笔）",
         f"未匹配：序时账 {unmatched_gl_left:,} 笔、流水 {unmatched_bank_left:,} 笔"
         + (f"；账上无对应月/方向的流水 {no_block_rows:,} 笔" if no_block_rows else "")
         + (f"；没配上科目的流水 {unpaired_rows:,} 笔" if unpaired_rows else ""),
+        *([f"其中 {gl_without_flow:,} 笔序时账所在科目没有上传流水（整段无法核对）"]
+          if gl_without_flow else []),
         f"复核：确认未达 {confirmed} 条"
         + (f"，候选不足按未达落表 {len(applied['clamped'])} 条" if applied["clamped"] else ""),
     ]
@@ -666,9 +709,11 @@ def run_export(ctx: Ctx) -> StageResult:
     facts = {
         "accounts": len(pairing.get("accounts") or []),
         "matched_rows": len(matched_rows),
+        "matched_bank_rows": matched_bank,
         "ai_pairs": len(applied["pairs"]),
         "unmatched_gl": unmatched_gl_left,
         "unmatched_bank": unmatched_bank_left,
+        "gl_without_flow": gl_without_flow,
         "bank_without_gl": no_block_rows,
         "unpaired_bank_rows": unpaired_rows,
         "confirmed_unsettled": confirmed,

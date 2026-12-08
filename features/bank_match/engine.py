@@ -248,10 +248,14 @@ def pair_accounts(accounts: Sequence[str], bank_table: pd.DataFrame,
         warnings.append(
             f"流水{where}配不到银行明细科目（科目：{'、'.join(accounts)}），"
             "这份流水没有参与匹配。按账户拆成多份、或让流水带「账户」列后再传。")
-    for account in accounts:
-        if not assigned[account]:
-            warnings.append(
-                f"科目「{account}」没有对应流水：这个科目的序时账全部记为未达（流水未提供）。")
+    empty = [account for account in accounts if not assigned[account]]
+    if empty:
+        # 一个科目一行会把日志/报告刷屏：15 个账户只传了 1 份流水时有 14 行。
+        # 汇总成一条带前几个名字的提示，细节在配对表里逐科目都有。
+        head = "、".join(empty[:5]) + ("…" if len(empty) > 5 else "")
+        warnings.append(
+            f"{len(empty)} 个科目没有对应流水（{head}）：这些科目的序时账全部记为"
+            "未达（流水未提供）")
 
     records = [{
         "account": account,
@@ -278,20 +282,31 @@ def _account_bank_frame(bank_table: pd.DataFrame, idxs: Iterable[int]) -> pd.Dat
     return part
 
 
-def run_account(journal_frame_: pd.DataFrame, journal_map: Dict[str, str],
-                bank_table: pd.DataFrame, account: str, bank_idxs: Iterable[int],
-                *, tol: float = 0.01, date_window_days: int = 31) -> Dict[str, Any]:
+def open_matcher(journal_frame_: pd.DataFrame, journal_map: Dict[str, str],
+                 *, tol: float = 0.01, date_window_days: int = 31
+                 ) -> ReconciliationEngine:
+    """建一个引擎，**一份序时账只喂一次**。
+
+    引擎按明细科目调 `run(detail_account=…)`，每次换一份流水子集；序时账的
+    对方科目分析与清洗和流水无关，引擎内部会缓存。一个科目建一个引擎的话，
+    15 个科目就要把同一本账分析 15 遍（真账 1.1 万行实测 22 秒，缓存后 2 秒）。
+    """
+    matcher = ReconciliationEngine(tol=tol, date_window_days=date_window_days)
+    matcher.load_journal(journal_frame_, manual_map=journal_map)
+    return matcher
+
+
+def run_account(matcher: ReconciliationEngine, bank_table: pd.DataFrame,
+                account: str, bank_idxs: Iterable[int]) -> Dict[str, Any]:
     """跑一个明细科目，把引擎结果摊成 id + 对象。
 
     引擎按「月份 × 收支」分块；没有流水的块里，序时账全部进 unmatched_gl。
     流水在"账上没有该月/该方向"时引擎根本看不到——这些在后面按
     「全部流水 − 出现过的流水」补出来，不能指望结果里会有。
     """
-    engine = ReconciliationEngine(tol=tol, date_window_days=date_window_days)
-    engine.load_journal(journal_frame_, manual_map=journal_map)
     sub = _account_bank_frame(bank_table, bank_idxs)
-    engine.load_bank("bank", sub, manual_map=BANK_MAP)
-    results = engine.run(detail_account=account) or {}
+    matcher.load_bank("bank", sub, manual_map=BANK_MAP)
+    results = matcher.run(detail_account=account) or {}
     result = results.get(account)
 
     matches: List[Tuple[Any, List[Any], str]] = []

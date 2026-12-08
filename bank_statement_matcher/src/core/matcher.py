@@ -109,10 +109,21 @@ class ReconciliationEngine:
         perf_logger.counter("动态贪心", self.dynamic_greedy)
 
         # 1. 对方科目分析（在清洗之前，需要完整序时账）
+        #    一个 job 里会按明细科目反复调 run()（每个科目换一份流水子集）。
+        #    序时账那一段跟流水无关，缓一次就够——1 万行账 15 个科目时，
+        #    重跑 15 遍就是二十多秒，全花在同一件事上。
+        cache_key = (id(self.journal_df),
+                     tuple(sorted((self.field_mapper.journal_map or {}).items())))
+        cached = getattr(self, "_journal_cache", None)
         with perf_logger.stage("1-对方科目分析"):
-            transformed_journal_df, counterparty_stats = transform_journal_df(
-                self.journal_df, self.field_mapper.journal_map
-            )
+            if cached and cached.get("key") == cache_key:
+                transformed_journal_df = cached["transformed"]
+                counterparty_stats = cached["stats"]
+                perf_logger.info("复用序时账分析结果（同一份账，换了流水子集）")
+            else:
+                transformed_journal_df, counterparty_stats = transform_journal_df(
+                    self.journal_df, self.field_mapper.journal_map
+                )
             perf_logger.counter("序时账原始行数", len(self.journal_df))
             perf_logger.counter("变形后行数", len(transformed_journal_df))
             perf_logger.counter("简单拆分凭证数", counterparty_stats.get("simple_count", 0))
@@ -122,9 +133,21 @@ class ReconciliationEngine:
 
         # 2. 清洗变形后的序时账
         with perf_logger.stage("2-清洗序时账"):
-            journal_entries, journal_errors = clean_journal(
-                transformed_journal_df, self.field_mapper.journal_map
-            )
+            if cached and cached.get("key") == cache_key:
+                journal_entries = cached["entries"]
+                journal_errors = cached["errors"]
+                perf_logger.info("复用序时账清洗结果")
+            else:
+                journal_entries, journal_errors = clean_journal(
+                    transformed_journal_df, self.field_mapper.journal_map
+                )
+                self._journal_cache = {
+                    "key": cache_key,
+                    "transformed": transformed_journal_df,
+                    "stats": counterparty_stats,
+                    "entries": journal_entries,
+                    "errors": journal_errors,
+                }
             perf_logger.counter("序时账清洗成功", len(journal_entries))
             perf_logger.counter("序时账清洗失败", len(journal_errors))
 
