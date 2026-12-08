@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from typing import Any, Dict, List, Tuple
 
 import pandas as pd
@@ -399,12 +400,47 @@ def _matched_rows(matches: List[Dict[str, Any]], gl: Dict[int, Dict[str, Any]],
 
     一对多（一笔账对多笔流水）和多对一（一笔流水拆给多笔账）都会让同一行的
     金额在表里出现多次；这里**只在第一次出现时填金额**，第二次起留空——否则
-    按列求和会把一笔钱算两遍。差额只在一对一时填：拆分对应时差额本身没有意义。
+    按列求和会把一笔钱算两遍。
+
+    **差额按「组」算，不按行算**：聚合匹配是一侧一笔对另一侧多笔，行级相减
+    等于把同一笔钱重复减。真账里 GL 聚合 2,200 + 2,500 对流水 4,700，行级差额
+    -2,500、组级 0；按行算出来的差额全是噪声。差额写在这一组的最后一笔上，
+    像小计。
     """
+    bank_count = Counter(int(item["bank_idx"]) for item in matches)
+    gl_count = Counter(int(item["gl_idx"]) for item in matches)
+
+    # 分组：一笔流水对多笔账归到流水；一笔账对多笔流水归到账；其余各是一对一
+    groups: List[List[int]] = []          # 组号 → 原序列下标
+    group_of: Dict[int, int] = {}         # 原序列下标 → 组号
+    slots: Dict[Tuple[str, int], int] = {}
+    for position, item in enumerate(matches):
+        bank_idx, gl_idx = int(item["bank_idx"]), int(item["gl_idx"])
+        if bank_count[bank_idx] > 1:
+            key: Tuple[str, int] = ("bank", bank_idx)
+        elif gl_count[gl_idx] > 1:
+            key = ("gl", gl_idx)
+        else:
+            key = ("one", len(groups))
+        if key not in slots:
+            slots[key] = len(groups)
+            groups.append([])
+        group_of[position] = slots[key]
+        groups[slots[key]].append(position)
+
+    diffs: Dict[int, float] = {}
+    for group_index, positions in enumerate(groups):
+        gl_ids = {int(matches[i]["gl_idx"]) for i in positions}
+        bank_ids = {int(matches[i]["bank_idx"]) for i in positions}
+        gl_sum = sum(float(gl[i].get("amount") or 0.0) for i in gl_ids if i in gl)
+        bank_sum = sum(_bank_amount(bank[i])[0] for i in bank_ids if i in bank)
+        diffs[group_index] = round(gl_sum - bank_sum, 2)
+
+    last_in_group = Counter(group_of.values())
     rows: List[Dict[str, Any]] = []
     seen_gl: set = set()
     seen_bank: set = set()
-    for item in matches:
+    for position, item in enumerate(matches):
         gl_row = gl.get(int(item["gl_idx"]))
         bank_row = bank.get(int(item["bank_idx"]))
         if gl_row is None or bank_row is None:
@@ -417,6 +453,9 @@ def _matched_rows(matches: List[Dict[str, Any]], gl: Dict[int, Dict[str, Any]],
         seen_bank.add(bank_idx)
         gl_amount = float(gl_row.get("amount") or 0.0)
         bank_amount, bank_direction = _bank_amount(bank_row)
+        # 这一组的最后一笔到了 → 填组级差额；其余留空，免得看着像逐行差额
+        group_index = group_of[position]
+        last_in_group[group_index] -= 1
         rows.append({
             "明细科目": item["account"],
             "类型": "匹配",
@@ -432,8 +471,7 @@ def _matched_rows(matches: List[Dict[str, Any]], gl: Dict[int, Dict[str, Any]],
             "Bank收支": "收入" if bank_direction == "income" else "支出",
             "Bank摘要": _text(bank_row.get("summary")),
             "Bank流水号": _text(bank_row.get("serial")),
-            "差额": (round(gl_amount - bank_amount, 2)
-                     if first_gl and first_bank else None),
+            "差额": diffs[group_index] if last_in_group[group_index] == 0 else None,
         })
     return rows
 

@@ -11,7 +11,8 @@
     ⑥ 多账户配对   两份流水按文件名配到两个科目，不会一笔流水配两次
     ⑦ 账号断写     科目名里账号被空格/括号断开（「75591 85931 10503」）也要配上
     ⑧ 日期认反     老任务把「交易时间」当日期时，盖映射后要按值改回「交易日」
-    ⑨ 配不上       一份都没配上（两份通用文件名）→ read 阶段直接失败
+    ⑨ GL 聚合      一笔流水对多笔账时，差额按组算（不是逐行相减）
+    ⑩ 配不上       一份都没配上（两份通用文件名）→ read 阶段直接失败
 
 用法：
     venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_match.py
@@ -284,7 +285,36 @@ def main() -> int:
     if matched6 is not None:
         check(len(matched6) >= 1, "日期纠正后该配上一笔")
 
-    print("\n=== ⑨ 一份都配不上 → read 直接失败 ===")
+    print("\n=== ⑨ GL 聚合：差额按组算，不按行算 ===")
+    # 真账里的样子：两笔账 2,200 + 2,500 合起来对一笔流水 4,700。
+    # 行级相减会得到 -2,500 / +200（看着都像错账），组级差额才是 0。
+    agg = tmp / "agg"
+    agg.mkdir(parents=True, exist_ok=True)
+    agg_journal = agg / "序时账.xlsx"
+    pd.DataFrame([
+        ("记-0001", "2025-01-03", "付货款", "银行存款", "银行存款-建行0911", 0, 2200, "甲", ""),
+        ("记-0001", "2025-01-03", "付货款", "原材料", "原材料-钢材", 2200, 0, "", "甲"),
+        ("记-0002", "2025-01-03", "付货款", "银行存款", "银行存款-建行0911", 0, 2500, "甲", ""),
+        ("记-0002", "2025-01-03", "付货款", "原材料", "原材料-钢材", 2500, 0, "", "甲"),
+    ], columns=JOURNAL_COLUMNS).to_excel(agg_journal, index=False)
+    agg_bank = agg / "银行流水.xlsx"
+    pd.DataFrame([("2025-01-03", "甲", 0, 4700, "货款", "SN100")],
+                 columns=BANK_COLUMNS).to_excel(agg_bank, index=False)
+    job7 = Job.create("bank_match", agg_journal, inputs={"bank": [agg_bank]},
+                      root=tmp / "jobs_agg")
+    act = run_to_stop(job7)
+    check(act["status"] == "done", f"聚合场景该直接跑完：{act['status']}")
+    agg_rows = read_book(job7.outputs()["result"])["核对结果"]
+    check(len(agg_rows) == 2, f"两笔账该对付一笔流水：{agg_rows.to_dict('records')}")
+    check(agg_rows["匹配方式"].astype(str).str.contains("GL聚合").all(),
+          f"匹配方式应是 GL 聚合：{agg_rows['匹配方式'].tolist()}")
+    diffs7 = [value for value in agg_rows["差额"].tolist() if pd.notna(value)]
+    check(len(diffs7) == 1 and abs(float(diffs7[0])) < 0.005,
+          f"组级差额该只有一个 0.00，实际 {diffs7}")
+    check(abs(float(agg_rows["GL金额"].sum()) - 4700) < 0.005,
+          f"两笔 GL 金额合计该是 4,700：{agg_rows['GL金额'].tolist()}")
+
+    print("\n=== ⑩ 一份都配不上 → read 直接失败 ===")
     generic1 = folder / "流水1.xlsx"
     generic2 = folder / "流水2.xlsx"
     pd.DataFrame([("2025-01-05", "甲", 0, 10000, "货款", "X1")],
