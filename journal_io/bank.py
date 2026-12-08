@@ -19,13 +19,14 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
 from .fields import FieldSpec, labels
+from .header import BANK_WORDS
 from .journal import parse_dates
-from .readers import Source, read_frame
+from .readers import Source, read_frame_meta, sheet_names
 from .schema import detect_with
 
 # 折算列的名字：源表只有「金额 + 借贷方向」时由这里生成
@@ -92,6 +93,10 @@ BANK_FIELDS: Tuple[FieldSpec, ...] = (
 
 BANK_FIELD_BY_KEY: Dict[str, FieldSpec] = {f.key: f for f in BANK_FIELDS}
 
+# 表头行探测用的词表：字段别名（涵盖绝大多数叫法）+ 几个常见的非别名写法。
+BANK_HEADER_WORDS: Tuple[str, ...] = tuple(BANK_WORDS) + tuple(
+    alias for field in BANK_FIELDS for alias in field.aliases)
+
 # 一份表要跑银行流水核对，至少得认到这四个
 BANK_REQUIRED: Tuple[str, ...] = ("tx_date", "counterparty", "income", "expense")
 BANK_OPTIONAL: Tuple[str, ...] = ("summary", "serial_no", "account", "balance")
@@ -115,6 +120,9 @@ class BankSchema:
     source: str = ""
     unmapped: Tuple[str, ...] = ()
     derived: Tuple[str, ...] = ()
+    sheet: str = ""                         # 读的是哪张 sheet（空 = 第一张）
+    header_row: int = 0                     # 表头在第几行（0 基）
+    header_confident: bool = True           # 自动探测有没有把握
 
     def get(self, key: str) -> str:
         return self.mapping.get(key, "")
@@ -134,6 +142,9 @@ class BankSchema:
             "engine": self.engine,
             "columns": list(self.columns),
             "unmapped": list(self.unmapped),
+            "sheet": self.sheet,
+            "header_row": int(self.header_row),
+            "header_confident": bool(self.header_confident),
         }
 
 
@@ -197,7 +208,9 @@ def fix_date_mapping(df: pd.DataFrame, mapping: Dict[str, str]) -> Dict[str, str
     return fixed
 
 
-def build_schema(df: pd.DataFrame, engine: str = "", source: str = "") -> BankSchema:
+def build_schema(df: pd.DataFrame, engine: str = "", source: str = "",
+                 *, sheet: str = "", header_row: int = 0,
+                 confident: bool = True) -> BankSchema:
     mapping = fix_date_mapping(df, detect(df.columns))
     used = set(mapping.values())
     return BankSchema(
@@ -206,6 +219,9 @@ def build_schema(df: pd.DataFrame, engine: str = "", source: str = "") -> BankSc
         engine=engine,
         source=source,
         unmapped=tuple(str(c) for c in df.columns if c not in used),
+        sheet=sheet,
+        header_row=int(header_row),
+        header_confident=bool(confident),
     )
 
 
@@ -276,15 +292,25 @@ class Bank:
 
 def read_bank(source: Source, *, filename: str = "",
               requires: Iterable[str] = (), derive: bool = True,
+              sheet: Optional[str] = None, header_row: Optional[int] = None,
               **kwargs: Any) -> Bank:
     """读银行流水 → Bank。
 
     两条路和序时账一致：配过账的任务走内存表；命令行直接读原件。这里只做
     「文件 ↔ 表」「列名 ↔ 字段」，不认桶、不算匹配。
+
+    `sheet` / `header_row` 是"这张流水用哪张表、表头在第几行"。不给 header_row
+    时按 `BANK_HEADER_WORDS` 自动猜（银行导出的表头经常在第 3~6 行），猜不准
+    就退回第 0 行，`schema.header_confident=False` 让上层提示人工确认。
     """
-    df, engine = read_frame(source, filename=filename, **kwargs)
+    df, engine, meta = read_frame_meta(
+        source, filename=filename, sheet=sheet, header_row=header_row,
+        auto_header=header_row is None, words=BANK_HEADER_WORDS,
+        **kwargs)
     src = str(source) if isinstance(source, (str, Path)) else (filename or "")
-    schema = build_schema(df, engine=engine, source=src)
+    schema = build_schema(df, engine=engine, source=src,
+                          sheet=meta.sheet, header_row=meta.header_row,
+                          confident=meta.confident)
 
     if derive:
         df, schema = _derive_income_expense(df, schema)
@@ -328,3 +354,136 @@ def _derive_income_expense(df: pd.DataFrame, schema: BankSchema
     schema.mapping["expense"] = DERIVED_EXPENSE
     schema.derived = (DERIVED_INCOME, DERIVED_EXPENSE)
     return out, schema
+
+
+# ============================================================================
+# 规范化 + 多文件合并
+# ============================================================================
+
+# 规范列：一份流水不管原来多少列、怎么叫，落到这一组上；`_source/_row` 留底，
+# 合并之后还追得回"这笔来自哪个文件第几行"。
+MERGED_COLUMNS: Tuple[str, ...] = (
+    "_idx", "_file", "_source", "_row", "account", "date", "party",
+    "income", "expense", "summary", "serial", "balance",
+)
+
+
+def apply_mapping(bank: Bank, mapping: Dict[str, str]) -> None:
+    """把人工确认的映射盖到自动识别结果上，再按值纠正日期列。
+
+    日期列要重过一遍 `fix_date_mapping`：老任务里可能存着 `tx_date=交易时间`
+    （只有时分秒），那是列名认反，值上根本对不上账。
+    """
+    if not mapping:
+        return
+    for key, column in mapping.items():
+        if column not in bank.df.columns:
+            raise ValueError(f"bank_mapping {key}={column!r}：流水表里没有这一列")
+        bank.schema.mapping[str(key)] = str(column)
+    bank.schema.mapping = fix_date_mapping(bank.df, bank.schema.mapping)
+
+
+def normalize(bank: Bank, ordinal: int = 0, source: str = "") -> pd.DataFrame:
+    """一份流水 → 规范列。不丢行号、不丢来源文件。"""
+    name = source or Path(bank.source).name
+    frame = pd.DataFrame({
+        "_file": int(ordinal),
+        "_source": name,
+        "_row": list(range(len(bank.df))),
+        "account": bank.keys("account"),
+        "date": bank.dates("tx_date"),
+        "party": bank.keys("counterparty"),
+        "income": bank.money("income"),
+        "expense": bank.money("expense"),
+        "summary": bank.keys("summary"),
+        "serial": bank.keys("serial_no"),
+        "balance": bank.money("balance"),
+    })
+    return frame
+
+
+def _report_file(part: pd.DataFrame, name: str) -> Dict[str, Any]:
+    dates = pd.to_datetime(part["date"], errors="coerce")
+    accounts = [value for value in part["account"].tolist() if str(value).strip()]
+    return {
+        "file": name,
+        "rows": int(len(part)),
+        "date_from": str(dates.min())[:10] if dates.notna().any() else "",
+        "date_to": str(dates.max())[:10] if dates.notna().any() else "",
+        "accounts": sorted({str(value) for value in accounts})[:20],
+    }
+
+
+def find_duplicates(table: pd.DataFrame, limit: int = 20) -> Dict[str, Any]:
+    """跨文件重复的流水（同一笔被两份流水各导了一遍）。
+
+    按流水号认：银行流水号在一家银行内唯一，重复出现就是重复导入。没有流水号
+    的行比不出来，宁可不猜——报"可能重复"比悄悄删一行安全。
+    """
+    serial = table["serial"].fillna("").astype(str).str.strip()
+    hit = table[(serial != "") & serial.duplicated(keep=False)]
+    if hit.empty:
+        return {"groups": 0, "rows": 0, "extra": 0, "samples": []}
+    groups = []
+    for value, part in hit.groupby(serial[hit.index], sort=False):
+        groups.append({
+            "serial": str(value),
+            "rows": int(len(part)),
+            "sources": sorted({str(item) for item in part["_source"].tolist()}),
+        })
+    return {"groups": int(len(groups)), "rows": int(len(hit)),
+            # 去重会删掉的行数：比"涉及多少行"更接近用户关心的"多出来多少"
+            "extra": int(len(hit) - len(groups)),
+            "samples": groups[:limit]}
+
+
+def merge_banks(frames: Sequence[pd.DataFrame], *, dedupe: bool = False
+                ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """把若干份规范化后的流水拼成一张表，顺带出"每份多少行/日期范围/重复"。
+
+    `dedupe=True` 时按流水号去重（保留第一次出现的那行），默认**不删**：
+    重复多半是用户传重了，报出来让人自己决定；悄悄删钱比不删更危险。
+    """
+    if not frames:
+        table = pd.DataFrame(columns=MERGED_COLUMNS)
+        return table, {"rows": 0, "files": [],
+                       "duplicates": {"groups": 0, "rows": 0, "extra": 0, "samples": []}}
+
+    table = pd.concat(frames, ignore_index=True)
+    duplicates = find_duplicates(table)
+    if dedupe:
+        serial = table["serial"].fillna("").astype(str).str.strip()
+        keep = ~((serial != "") & serial.duplicated(keep="first"))
+        table = table[keep].reset_index(drop=True)
+
+    table.insert(0, "_idx", range(len(table)))
+    table = table.loc[:, list(MERGED_COLUMNS)]
+    report = {
+        "rows": int(len(table)),
+        "deduped": int(duplicates["extra"]) if dedupe else 0,
+        "duplicates": duplicates,
+        "files": [],
+    }
+    for _ordinal, part in table.groupby("_file", sort=True):
+        name = str(part["_source"].iloc[0]) if len(part) else ""
+        report["files"].append(_report_file(part, name))
+    return table, report
+
+
+def load_bank_files(specs: Sequence[Dict[str, Any]], *,
+                    dedupe: bool = False) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """多份流水文件 → (规范表, 报告)。
+
+    `specs` 每项：{path, name?, sheet?, header_row?, mapping?}。读取、认列、盖
+    人工映射、规范化都在这里；银行流水核对与银行流水合并共用这一段，不各写一套。
+    """
+    frames: List[pd.DataFrame] = []
+    for ordinal, spec in enumerate(specs):
+        path = spec["path"]
+        name = spec.get("name") or Path(str(path)).name
+        bank = read_bank(path, filename=name,
+                         sheet=spec.get("sheet"), header_row=spec.get("header_row"))
+        apply_mapping(bank, spec.get("mapping") or {})
+        bank.require(BANK_REQUIRED)
+        frames.append(normalize(bank, ordinal=ordinal, source=name))
+    return merge_banks(frames, dedupe=dedupe)

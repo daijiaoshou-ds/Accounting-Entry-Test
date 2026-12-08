@@ -58,17 +58,10 @@ LOW_CONFIDENCE_PREFIX = "wild_"
 def _apply_bank_mapping(bank: journal_io.Bank, mapping: Dict[str, str]) -> None:
     """把人工确认的流水字段映射盖到自动识别结果上。
 
-    盖完再看一眼日期列：早先建的任务可能把「交易时间」（只有时分秒）当成了
-    交易日期，那是列名认反，值上根本对不上账。这里按值纠正，省得老任务一直
-    匹配出 0 笔。
+    实现挪到 `journal_io.apply_bank_mapping`：合并功能也要盖同一份映射，
+    两处各写一遍迟早分叉。
     """
-    if not mapping:
-        return
-    for key, column in mapping.items():
-        if column not in bank.df.columns:
-            raise ValueError(f"bank_mapping {key}={column!r}：流水表里没有这一列")
-        bank.schema.mapping[str(key)] = str(column)
-    bank.schema.mapping = journal_io.fix_date_mapping(bank.df, bank.schema.mapping)
+    journal_io.apply_bank_mapping(bank, mapping)
 
 
 def run_read(ctx: Ctx) -> StageResult:

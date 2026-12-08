@@ -12,15 +12,23 @@
 | .parquet | pyarrow | job 内部复用，不重新解析原件 |
 
 calamine 缺装或解析失败 → 自动回退 openpyxl；两个都失败才抛错，报错里带两个引擎的原始信息。
+
+**表头不一定在第一行**：银行流水常见「标题行 → 账号行 → 空行 → 列名」。传
+`auto_header=True` 时先按无表头读进来，用 `journal_io.header` 给前 30 行打分，
+再从那一行切表头——只读一遍文件。探测没把握时退回第 0 行（和以前一样），
+并把 `confident=False` 交给上层提示人工确认。
 """
 
 from __future__ import annotations
 
 import io
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Tuple, Union
+from typing import Any, BinaryIO, Dict, List, Optional, Tuple, Union
 
 import pandas as pd
+
+from .header import SCAN_ROWS, detect_header_row
 
 Source = Union[str, Path, bytes, BinaryIO]
 
@@ -36,13 +44,55 @@ def suffix_of(source: Source, filename: str = "") -> str:
     return Path(str(name)).suffix.lower()
 
 
-def _read_csv(source: Source) -> pd.DataFrame:
-    """按编码回退读 csv；分隔符让 pandas 自己嗅探。
+@dataclass
+class FrameMeta:
+    """读表时顺带知道的事（表头在哪一行、用的是哪张 sheet）。"""
+    sheet: str = ""
+    header_row: int = 0
+    confident: bool = True
+    engine: str = ""
 
-    **一律 `dtype=str`**：csv 里没有类型信息，让 pandas 推断的代价是凭证号
-    `0001` 变成 `1`、日期变成 `2025/1/20` 这种不可逆的变形。要算数字走
-    `Journal.money()`（它自己去千分位转 float），要日期走 `Journal.dates()`。
+
+# ── 表头切分 ────────────────────────────────────────────────────────────────
+
+def _header_names(row: pd.Series) -> List[str]:
+    """表头行 → 列名。空格子给个占位，重名的加 .1 后缀。
+
+    不能直接把 header 行列表赋给 `df.columns`：重名列会让 `df[col]` 变成
+    DataFrame，后面每一处取列都炸；pandas 自己读的时候是会把重名加后缀的，
+    这里手工切表头就得把这件事一起做了。
     """
+    names: List[str] = []
+    seen: Dict[str, int] = {}
+    for index, value in enumerate(row.tolist()):
+        text = "" if value is None else str(value).strip()
+        if not text or text.lower() in ("nan", "none"):
+            text = f"列{index + 1}"
+        if text in seen:
+            seen[text] += 1
+            text = f"{text}.{seen[text]}"
+        else:
+            seen[text] = 0
+        names.append(text)
+    return names
+
+
+def _apply_header(df: pd.DataFrame, header_row: int) -> pd.DataFrame:
+    """把第 `header_row` 行切成列名，返回它下面的数据。"""
+    if df.empty or header_row < 0 or header_row >= len(df):
+        return df
+    body = df.iloc[header_row + 1:].reset_index(drop=True)
+    body.columns = _header_names(df.iloc[header_row])
+    return body
+
+
+def _frame_head(df: pd.DataFrame) -> List[List[Any]]:
+    return df.head(SCAN_ROWS).values.tolist()
+
+
+# ── CSV ─────────────────────────────────────────────────────────────────────
+
+def _decode_csv(source: Source) -> str:
     if isinstance(source, bytes):
         raw = source
     elif isinstance(source, (str, Path)):
@@ -59,18 +109,153 @@ def _read_csv(source: Source) -> pd.DataFrame:
     last: Exception | None = None
     for enc in CSV_ENCODINGS:
         try:
-            return pd.read_csv(io.BytesIO(raw), encoding=enc, sep=None,
-                               engine="python", dtype=str)
+            return raw.decode(enc)
         except UnicodeDecodeError as e:
             last = e
             continue
-        except Exception:
-            try:                     # sep=None 在大文件上偏慢，退回默认分隔符
-                return pd.read_csv(io.BytesIO(raw), encoding=enc, dtype=str)
-            except UnicodeDecodeError as e:
-                last = e
-                continue
     raise ValueError(f"无法识别 CSV 编码（已试 {', '.join(CSV_ENCODINGS)}）：{last}")
+
+
+def _read_csv(source: Source, *, header_row: Optional[int] = None,
+              auto_header: bool = False,
+              words=None) -> Tuple[pd.DataFrame, FrameMeta]:
+    """按编码回退读 csv；分隔符让 pandas 自己嗅探。
+
+    **一律 `dtype=str`**：csv 里没有类型信息，让 pandas 推断的代价是凭证号
+    `0001` 变成 `1`、日期变成 `2025/1/20` 这种不可逆的变形。要算数字走
+    `Journal.money()`（它自己去千分位转 float），要日期走 `Journal.dates()`。
+    """
+    text = _decode_csv(source)
+    manual = auto_header or header_row is not None
+    header = None if manual else 0
+
+    def parse(target_header):
+        try:
+            return pd.read_csv(io.StringIO(text), sep=None, engine="python",
+                               dtype=str, header=target_header)
+        except Exception:
+            # sep=None 在大文件上偏慢，也确实有嗅探不动的时候
+            return pd.read_csv(io.StringIO(text), dtype=str, header=target_header)
+
+    df = parse(header)
+    meta = FrameMeta(engine="csv")
+    if manual:
+        index = header_row if header_row is not None else 0
+        if header_row is None and auto_header:
+            index, meta.confident = detect_header_row(_frame_head(df), words or ())
+        meta.header_row = int(index)
+        df = _apply_header(df, index)
+    return df, meta
+
+
+# ── Excel ───────────────────────────────────────────────────────────────────
+
+def _read_excel(source: Source, *, header, sheet, kwargs) -> Tuple[pd.DataFrame, str]:
+    try:
+        return pd.read_excel(source, engine="calamine", header=header,
+                             sheet_name=sheet, **kwargs), "calamine"
+    except ImportError as e:
+        if suffix_of(source) == ".xls":
+            raise ValueError(
+                "读取 .xls 需要 python-calamine："
+                "pip install python-calamine -i https://mirrors.aliyun.com/pypi/simple/"
+            ) from e
+        # 没装 calamine：直接走 openpyxl
+        return pd.read_excel(source, engine="openpyxl", header=header,
+                             sheet_name=sheet, **kwargs), "openpyxl"
+    except Exception as fast_err:
+        # 回退 openpyxl：calamine 对合并单元格/加密/超链接表更挑剔
+        if isinstance(source, (io.BytesIO, io.BufferedReader)) or hasattr(source, "seek"):
+            try:
+                source.seek(0)
+            except Exception:
+                pass
+        try:
+            return pd.read_excel(source, engine="openpyxl", header=header,
+                                 sheet_name=sheet, **kwargs), "openpyxl"
+        except Exception as slow_err:
+            raise ValueError(
+                f"读取失败。calamine: {type(fast_err).__name__} {fast_err}；"
+                f"openpyxl: {type(slow_err).__name__} {slow_err}"
+            ) from slow_err
+
+
+def sheet_names(source: Source, filename: str = "") -> List[str]:
+    """工作簿里有哪些 sheet。不是 Excel 就没得选，返回空。"""
+    suffix = suffix_of(source, filename)
+    if suffix and suffix not in EXCEL_SUFFIXES:
+        return []
+    for engine in ("calamine", "openpyxl"):
+        try:
+            book = pd.ExcelFile(source, engine=engine)
+            names = list(book.sheet_names)
+            book.close()
+            return names
+        except Exception:
+            if isinstance(source, (io.BytesIO, io.BufferedReader)) or hasattr(source, "seek"):
+                try:
+                    source.seek(0)
+                except Exception:
+                    pass
+            continue
+    return []
+
+
+# ── 对外入口 ────────────────────────────────────────────────────────────────
+
+def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
+                    header_row: Optional[int] = None, auto_header: bool = False,
+                    words=None,
+                    **kwargs: Any) -> Tuple[pd.DataFrame, str, FrameMeta]:
+    """读成 (df, 引擎名, 读表元信息)。
+
+    Args:
+        sheet: sheet 名或序号；不给就第一张
+        header_row: 表头所在行（0 基）。给了就不探测
+        auto_header: 没给 header_row 时，用 `words` 猜表头行（银行流水用）
+        words: 表头词表（`journal_io.header.BANK_WORDS` / 字段别名）
+    """
+    if "sheet_name" in kwargs:                  # 老调用方：sheet_name=...
+        if sheet is None:
+            sheet = kwargs.pop("sheet_name")
+        else:
+            kwargs.pop("sheet_name")
+
+    suffix = suffix_of(source, filename)
+    sheet_index = sheet if sheet not in (None, "") else 0
+
+    if suffix == ".parquet":
+        return pd.read_parquet(source), "parquet", FrameMeta(sheet=str(sheet or ""))
+
+    if suffix in CSV_SUFFIXES:
+        df, meta = _read_csv(source, header_row=header_row,
+                             auto_header=auto_header, words=words)
+        return df, meta.engine, meta
+
+    if suffix and suffix not in EXCEL_SUFFIXES:
+        # 后缀被改过：先按 csv 试，失败再按 excel
+        try:
+            df, meta = _read_csv(source, header_row=header_row,
+                                 auto_header=auto_header, words=words)
+            return df, meta.engine, meta
+        except Exception:
+            pass
+
+    if isinstance(source, bytes):
+        source = io.BytesIO(source)
+
+    manual = auto_header or header_row is not None
+    df, engine = _read_excel(source, header=(None if manual else 0),
+                             sheet=sheet_index, kwargs=kwargs)
+    meta = FrameMeta(sheet=str(sheet) if sheet not in (None, "") else "",
+                     engine=engine)
+    if manual:
+        index = header_row if header_row is not None else 0
+        if header_row is None and auto_header:
+            index, meta.confident = detect_header_row(_frame_head(df), words or ())
+        meta.header_row = int(index)
+        df = _apply_header(df, index)
+    return df, engine, meta
 
 
 def read_frame(source: Source, filename: str = "",
@@ -80,48 +265,7 @@ def read_frame(source: Source, filename: str = "",
     Args:
         source: 路径 / bytes / 文件对象（Streamlit、FastAPI UploadFile 都行）
         filename: source 没有 .name 时用来判断后缀
-        **kwargs: 透传给 pd.read_excel（如 sheet_name）
+        **kwargs: 透传 `read_frame_meta`（sheet / header_row / auto_header / words）
     """
-    suffix = suffix_of(source, filename)
-
-    if suffix == ".parquet":
-        return pd.read_parquet(source), "parquet"
-
-    if suffix in CSV_SUFFIXES:
-        return _read_csv(source), "csv"
-
-    if suffix and suffix not in EXCEL_SUFFIXES:
-        # 后缀被改过：先按 csv 试，失败再按 excel
-        try:
-            return _read_csv(source), "csv"
-        except Exception:
-            pass
-
-    if isinstance(source, bytes):
-        source = io.BytesIO(source)
-
-    if suffix == ".xls":
-        try:
-            return pd.read_excel(source, engine="calamine", **kwargs), "calamine"
-        except ImportError as e:
-            raise ValueError(
-                "读取 .xls 需要 python-calamine："
-                "pip install python-calamine -i https://mirrors.aliyun.com/pypi/simple/"
-            ) from e
-
-    try:
-        return pd.read_excel(source, engine="calamine", **kwargs), "calamine"
-    except Exception as fast_err:
-        # 回退 openpyxl：calamine 对合并单元格/加密/超链接表更挑剔
-        if isinstance(source, (io.BytesIO, io.BufferedReader)) or hasattr(source, "seek"):
-            try:
-                source.seek(0)
-            except Exception:
-                pass
-        try:
-            return pd.read_excel(source, engine="openpyxl", **kwargs), "openpyxl"
-        except Exception as slow_err:
-            raise ValueError(
-                f"读取失败。calamine: {type(fast_err).__name__} {fast_err}；"
-                f"openpyxl: {type(slow_err).__name__} {slow_err}"
-            ) from slow_err
+    df, engine, _meta = read_frame_meta(source, filename, **kwargs)
+    return df, engine

@@ -36,6 +36,15 @@ from .bank import build_schema as build_bank_schema  # noqa: F401
 from .bank import describe_missing as describe_bank_missing  # noqa: F401
 from .bank import detect as detect_bank  # noqa: F401
 from .bank import fix_date_mapping  # noqa: F401
+from .bank import (  # noqa: F401
+    MERGED_COLUMNS,
+    apply_mapping as apply_bank_mapping,
+    load_bank_files,
+    merge_banks,
+    normalize as normalize_bank,
+)
+from .header import detect_header_row  # noqa: F401
+from .readers import sheet_names  # noqa: F401
 from .fields import (  # noqa: F401
     ALL_KEYS,
     FIELD_BY_KEY,

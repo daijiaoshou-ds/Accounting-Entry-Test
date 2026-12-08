@@ -414,6 +414,78 @@ def check_bank():
             check(False, "缺必需字段却没报错")
 
 
+def check_bank_layout():
+    """流水的表头、sheet、多文件合并。
+
+    真实导出的表头常在第 3~6 行：按 header=0 读，列名会是标题文字和 Unnamed，
+    认列全失败还不报错。这里钉住"表头能按值找到"和"多份不同表头能合成一张表"。
+    """
+    print("\n=== 流水表头与合并 ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        ccb = Path(tmp) / "建行.xlsx"
+        pd.DataFrame([
+            ["中国建设银行账户交易明细", None, None, None, None, None],
+            ["账号：442501000056", "户名：某公司", "期间：2025-01", None, None, None],
+            [None] * 6,
+            ["交易日期", "交易方名称", "借方金额", "贷方金额", "摘要", "流水号"],
+            ["2025-01-05", "甲", 1019.55, 0, "货款", "SN1"],
+            ["2025-01-06", "乙", 0, 5000, "收款", "SN2"],
+        ]).to_excel(ccb, index=False, header=False)
+
+        bank = J.read_bank(ccb, requires=J.BANK_REQUIRED)
+        check(bank.schema.header_row == 3,
+              f"表头该在第 4 行（0 基 3），实际 {bank.schema.header_row}")
+        check(bank.schema.header_confident, "表头探测没把握却直接用了")
+        check(bank.schema.mapping.get("tx_date") == "交易日期",
+              f"标题行没被跳过：{bank.schema.mapping}")
+        check(len(bank) == 2, f"数据行数不对：{len(bank)}")
+
+        book = Path(tmp) / "多sheet.xlsx"
+        with pd.ExcelWriter(book) as writer:
+            pd.DataFrame([["封面"]]).to_excel(writer, sheet_name="封面", index=False, header=False)
+            pd.DataFrame({
+                "交易日期": ["2025-02-01"], "交易方名称": ["丙"],
+                "借方金额": [100], "贷方金额": [0], "摘要": ["付"], "流水号": ["SN3"],
+            }).to_excel(writer, sheet_name="对账单", index=False)
+        check(J.sheet_names(book) == ["封面", "对账单"],
+              f"sheet 清单不对：{J.sheet_names(book)}")
+        sheeted = J.read_bank(book, sheet="对账单", requires=J.BANK_REQUIRED)
+        check(len(sheeted) == 1 and sheeted.schema.sheet == "对账单",
+              f"指定 sheet 没生效：{len(sheeted)} 行 / {sheeted.schema.sheet}")
+
+        cmb = Path(tmp) / "招行.xlsx"
+        pd.DataFrame({
+            "交易日": ["2025-01-07"], "交易方名称": ["丁"],
+            "收入金额": [200], "支出金额": [0], "摘要": ["收"], "流水号": ["SN4"],
+        }).to_excel(cmb, index=False)
+        table, report = J.load_bank_files([
+            {"path": str(ccb), "name": "建行.xlsx"},
+            {"path": str(cmb), "name": "招行.xlsx"},
+        ])
+        check(len(table) == 3, f"两份流水该合成 3 行：{len(table)}")
+        check(list(table.columns) == list(J.MERGED_COLUMNS),
+              f"规范列不对：{list(table.columns)}")
+        check(set(table["_source"]) == {"建行.xlsx", "招行.xlsx"},
+              f"来源文件没留住：{set(table['_source'])}")
+        check(report["rows"] == 3 and len(report["files"]) == 2,
+              f"合并报告不对：{report['files']}")
+        check(report["files"][0]["date_from"] == "2025-01-05",
+              f"每份的日期范围不对：{report['files'][0]}")
+
+        twice, dup = J.load_bank_files([
+            {"path": str(ccb), "name": "建行.xlsx"},
+            {"path": str(ccb), "name": "建行-副本.xlsx"},
+        ])
+        check(dup["duplicates"]["extra"] == 2,
+              f"同一笔被两份流水重复导入，该报多出 2 行：{dup['duplicates']}")
+        deduped, _ = J.load_bank_files([
+            {"path": str(ccb), "name": "建行.xlsx"},
+            {"path": str(ccb), "name": "建行-副本.xlsx"},
+        ], dedupe=True)
+        check(len(deduped) == 2, f"去重后该剩 2 行：{len(deduped)}")
+        check(len(twice) == 4 and len(deduped) == 2, "去重没生效")
+
+
 def main() -> int:
     check_detect()
     check_views()
@@ -422,6 +494,7 @@ def main() -> int:
     check_subject_norm()
     check_dates()
     check_bank()
+    check_bank_layout()
     check_real_file()
     print("\n" + "=" * 70)
     if fails:
