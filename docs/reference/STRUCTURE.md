@@ -18,6 +18,7 @@ features/<id>/   一个功能的全套实现，互相不 import
   cleaning         序时账清洗
   cashflow         现金流量表编写
   entry_test       会计分录测试
+  bank_match       银行流水匹配（两份输入：序时账 + 银行流水）
   cost             成本计算（占位，未接入）
 
 tools/train/     只在重训时用：微调循环、训练数据、分词可视化、评测
@@ -32,7 +33,7 @@ dsh_plugin/      插件包（JS + 一个表格预览脚本）
 
 | 目录 | 是什么 | 注意 |
 |---|---|---|
-| `bank_statement_matcher/` | 银行流水匹配的独立应用（自带 `app.py` / `start.bat`） | **还没接进 jobflow**；要接就按 `features/<id>/` 重写，别直接 import 它 |
+| `bank_statement_matcher/` | 银行流水匹配的**算法引擎**（独立子项目，自带 `app.py` / `start.bat` 是旧界面） | `features/bank_match/` 运行时 import 它的 `src/`；算法改动在这里，编排/复核/导出在功能目录 |
 | `training_case/` | 训练用真账 | **不进 git**（客户数据，`*.xlsx` 全局忽略），换机器要自己带 |
 | `_archive/` | 旧 Streamlit / FastAPI 界面、独立分发时的打包产物、模型副本 | 运行时不碰（见 `_archive/README.md`） |
 
@@ -136,6 +137,28 @@ detail.py        明细与标记列
 activity.py      业务活动归类
 engine.py        字段契约与数据视图
 ```
+
+### 银行流水匹配（`features/bank_match/`）
+
+阶段链：`read → match → review_unmatched → export`。唯一要**两份输入**的功能：
+建任务时按域 `bank` 的两个角色传「序时账 + 银行流水」，`ctx.input("bank")` 取第二份。
+
+- `read`：journal_io 认两份表（账用 `FIELDS`、流水用 `BANK_FIELDS`），按「账户列 →
+  文件名/账号关键字 → 唯一候选」把流水配到「银行存款-XX」明细科目；配不上不猜。
+- `match`：逐科目跑 `bank_statement_matcher` 的引擎（算法不改，只换字段名）；
+  一个引擎反复 run，引擎内部缓存序时账分析。
+- `review_unmatched`：只问「同科目同月同方向、两边都有剩余且有候选」的流水，
+  取值 `未达账项 / 配候选1-3`；一边剩余的不占待办。
+- `export`：核对结果 / 未达账项 / 月度差异 / 复核结论。
+
+```
+engine.py        两份表 → 引擎字段；账户配对；结果收集；复核候选
+stages.py        四阶段与导出
+review-guide.md  AI 复核指导（候选怎么读、什么情况判未达）
+```
+
+引擎本身仍在 `bank_statement_matcher/`（独立子项目，含旧 Streamlit 界面）；
+功能目录只放编排与判定，不把它抄一份。
 
 ---
 

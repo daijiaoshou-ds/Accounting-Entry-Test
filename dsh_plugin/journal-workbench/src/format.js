@@ -165,10 +165,13 @@ export function formatNext({ next, state, stages, request, requestPath, running 
     // 传 limit=60 也只给 10 条——参数是撒谎的。
     if (full.length > 0) {
       const vouchers = full.reduce((sum, item) => sum + (Number(item['张数']) || 1), 0)
+      // 清洗/现金流/分录测试的待办是"凭证"，银行流水核对的待办是"笔流水"
+      const unit = full.some((item) => Array.isArray(item['分录']) || item['张数'])
+        ? '张凭证' : '条'
       const window = shown.length && total > shown.length
         ? `（本次第 ${offset + 1}–${offset + shown.length} 组，共 ${total} 组）`
         : ''
-      lines.push('', `待办全貌：${full.length} 组 / ${vouchers} 张凭证${window}`)
+      lines.push('', `待办全貌：${full.length} 组 / ${vouchers} ${unit}${window}`)
       const byBucket = topCounts(full, (item) => item['模型桶'] || item['业务分类'])
       if (byBucket) lines.push(`  按模型桶：${byBucket}`)
       const byConf = topCounts(full, (item) => item['置信度'])
