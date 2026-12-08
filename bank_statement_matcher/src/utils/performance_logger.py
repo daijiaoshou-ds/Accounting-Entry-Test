@@ -30,6 +30,14 @@ class PerfLogger:
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         self.log_file = os.path.join(log_dir, f"perf_{timestamp}.log")
 
+    def disable(self):
+        """不再写文件（内存里的 _lines 照常记，需要时还能取）。
+
+        接进 jobflow 之后日志归任务目录管：没给目录就不该往引擎包目录里落文件。
+        """
+        self.log_dir = None
+        self.log_file = None
+
     def _write(self, msg: str):
         elapsed = time.time() - self.start_time
         prefix = "+{:>7.1f}s".format(elapsed)

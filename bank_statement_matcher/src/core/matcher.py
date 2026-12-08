@@ -21,10 +21,18 @@ class ReconciliationResult:
 class ReconciliationEngine:
     """序时账与银行流水核对引擎"""
 
-    def __init__(self, tol: float = 0.01, date_window_days: int = 31, dynamic_greedy: bool = True):
+    def __init__(self, tol: float = 0.01, date_window_days: int = 31,
+                 dynamic_greedy: bool = True, log_dir: str = None):
+        """
+        Args:
+            log_dir: 性能日志目录。默认 None = **不写日志**。
+                引擎原来无条件往包目录里的 `log/` 写 perf 日志：装进 jobflow 之后
+                任务目录才是该写的地方，而打包版引擎目录是只读的，写进去会失败。
+        """
         self.tol = tol
         self.date_window_days = date_window_days
         self.dynamic_greedy = dynamic_greedy
+        self.log_dir = log_dir
         self.field_mapper = FieldMapper()
 
     def load_journal(self, df: pd.DataFrame, manual_map: Dict[str, str] = None) -> List[str]:
@@ -87,13 +95,14 @@ class ReconciliationEngine:
 
     def _run_internal(self, detail_account: str = None):
         """内部执行方法，返回 results 和 diagnostics"""
-        import os
         from bank_statement_matcher.src.core.journal_opponent_analysis import transform_journal_df
         from bank_statement_matcher.src.utils.name_vectorizer import NameVectorizer
 
-        # 初始化性能日志
-        log_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "log")
-        perf_logger.set_log_dir(log_dir)
+        # 初始化性能日志（只在显式给了目录时写；默认一个字节都不落）
+        if self.log_dir:
+            perf_logger.set_log_dir(self.log_dir)
+        else:
+            perf_logger.disable()
         perf_logger.info(f"========== 核对开始 ==========")
         perf_logger.counter("金额容差(tol)", self.tol)
         perf_logger.counter("日期容差(天)", self.date_window_days)

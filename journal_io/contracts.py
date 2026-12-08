@@ -33,13 +33,16 @@ class InputSpec:
     """域的一个输入角色（槽位）。
 
     Attributes:
-        role: 角色 id（`ledger` / `purchase`）。功能只认角色，不认文件名。
+        role: 角色 id（`ledger` / `bank` / `purchase`）。功能只认角色，不认文件名。
         label: 中文标签，**新建任务的上传文案由它生成**，不在前端写死。
         fields: 判定"这份文件算不算这个角色"的必需字段。取功能契约里**最松**的
             那一份（能跑清洗就够），理由见模块注释。
         optional: 认到更好、缺了不拦的字段（给出映射表单里可折叠的那一段）。
         many: 是否允许多份（分月账、多家银行流水）。合并规则见 docs。
         hint: 表单副标题，写清要哪几列。
+        reader: 用哪份数据契约读这张表。`journal` = 序时账（`journal_io.fields`），
+            `bank` = 银行流水（`journal_io.bank`）。同一个域里两种表共存时，
+            `journal inspect` 靠它决定认哪套列名、缺哪个字段。
     """
     role: str
     label: str
@@ -47,6 +50,7 @@ class InputSpec:
     optional: Tuple[str, ...] = ()
     many: bool = False
     hint: str = ""
+    reader: str = "journal"
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,36 @@ DOMAINS: Tuple[DomainSpec, ...] = (
         # 对方科目放最前面是为了"只想看对方科目的人不必先把模型下下来"；
         # 放在清洗后面的话，档这道门就变成了模型。
         features=("contra", "cleaning", "cashflow", "entry_test"),
+    ),
+    # 银行流水核对：**第一个两个输入角色的域**。它跟账务域不共用数据配置 ——
+    # 建任务时要的是"这份账 + 它对应的流水"，不是"一份账"。所以单独成域，
+    # 页面按域的 inputs 渲染两个上传槽。
+    DomainSpec(
+        id="bank",
+        name="银行流水核对",
+        description="一份序时账 + 一份银行流水：按银行明细科目配对核对，未匹配的交 AI 复核",
+        inputs=(
+            InputSpec(
+                role="ledger",
+                label="序时账",
+                # 和账务域一致：能跑清洗就算一份账；银行流水核对另外要日期与明细科目
+                fields=("voucher_id", "subject_l1", "debit", "credit"),
+                optional=("date", "subject_l2", "summary", "customer", "supplier",
+                          "counterparty"),
+                many=True,
+                hint="凭证号 / 一级科目（含「银行存款」）/ 明细科目 / 借方 / 贷方",
+            ),
+            InputSpec(
+                role="bank",
+                label="银行流水",
+                reader="bank",
+                fields=("tx_date", "counterparty", "income", "expense"),
+                optional=("summary", "serial_no", "account", "balance"),
+                many=True,
+                hint="交易日期 / 交易方 / 收入金额 / 支出金额；多个账户可以分文件传",
+            ),
+        ),
+        features=("bank_match",),
     ),
     DomainSpec(
         id="cost",
@@ -160,9 +194,26 @@ def optional_of(domain_id: str) -> Tuple[str, ...]:
     return get(domain_id).primary.optional
 
 
-def ui_fields_of(domain_id: str) -> Tuple[str, ...]:
-    """映射表单要显示的字段（必需在前、可选在后、去重）。"""
-    spec = get(domain_id).primary
+def input_of(domain_id: str, role: str = "") -> InputSpec:
+    """域里某个输入角色；role 为空取主角色。role 写错直接报出来。"""
+    spec = get(domain_id)
+    key = str(role or "").strip()
+    if not key:
+        return spec.primary
+    for item in spec.inputs:
+        if item.role == key:
+            return item
+    raise KeyError(f"域 {domain_id} 没有输入角色 {key!r}"
+                   f"（有：{'、'.join(i.role for i in spec.inputs)}）")
+
+
+def ui_fields_of(domain_id: str, role: str = "") -> Tuple[str, ...]:
+    """映射表单要显示的字段（必需在前、可选在后、去重）。
+
+    `role` 决定看哪个输入角色：银行流水核对里序时账和流水的字段空间不同，
+    不分开就会把"收入金额"当成账上的列去认。
+    """
+    spec = input_of(domain_id, role)
     return tuple(spec.fields) + tuple(k for k in spec.optional if k not in spec.fields)
 
 
@@ -185,5 +236,7 @@ def manifests() -> List[dict]:
             "optional": list(i.optional),
             "many": i.many,
             "hint": i.hint,
+            "reader": i.reader,
+            "required": True,
         } for i in d.inputs],
     } for d in DOMAINS]

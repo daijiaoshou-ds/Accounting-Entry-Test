@@ -62,6 +62,16 @@ class Feature:
 
     def manifest(self) -> Dict[str, Any]:
         """给前端 / CLI 的元信息（不含函数对象）。"""
+        # 输入角色从域契约反查：功能不必把「我要两份文件」再声明一遍，
+        # 页面渲染上传槽、agent 判断该给几个文件都看这一份。
+        try:
+            from journal_io import contracts
+            inputs = [{"role": item.role, "label": item.label,
+                       "many": bool(item.many), "reader": item.reader,
+                       "fields": list(item.fields)}
+                      for item in contracts.get(self.domain).inputs]
+        except Exception:          # noqa: BLE001 - 契约被裁剪/自定义功能
+            inputs = []
         return {
             "id": self.id,
             "name": self.name,
@@ -69,6 +79,7 @@ class Feature:
             "domain": self.domain,
             "available": bool(self.available),
             "requires": list(self.requires),
+            "inputs": inputs,
             "accept": list(self.accept),
             "accepts_upstream": list(self.accepts_upstream),
             "exports": [dict(e) for e in self.exports],

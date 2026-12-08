@@ -234,19 +234,31 @@ def cmd_inspect(args) -> Dict[str, Any]:
     if not domain_id:
         domain_id = contracts.of_feature(feature_id or "cleaning")
     spec = contracts.get(domain_id)
-    primary = spec.primary
 
-    required = tuple(primary.fields)
-    keys = contracts.ui_fields_of(domain_id)
+    # 一个域可以有多个输入角色（银行流水核对：序时账 + 流水）。`--role` 决定
+    # 这次看的是哪个槽位：两边字段空间不同（账看借方/贷方，流水看收入/支出），
+    # 不分开就会拿流水的列去对账上的字段。
+    role = (getattr(args, "role", "") or "").strip()
+    try:
+        target = contracts.input_of(domain_id, role)
+    except KeyError as exc:
+        raise SystemExit(str(exc)) from None
 
-    j = journal_io.read(path, requires=())
+    required = tuple(target.fields)
+    keys = contracts.ui_fields_of(domain_id, target.role)
+
+    if target.reader == "bank":
+        j = journal_io.read_bank(path, requires=())
+        label_of = journal_io.bank_label_of
+        label_list = journal_io.bank_labels
+    else:
+        j = journal_io.read(path, requires=())
+        label_of = lambda key: (journal_io.FIELD_BY_KEY[key].label   # noqa: E731
+                                if key in journal_io.FIELD_BY_KEY else key)
+        label_list = journal_io.labels
     mapping = dict(j.schema.mapping)
     missing = [k for k in required if not mapping.get(k)]
-    typed = j.typed
-
-    def _label(key: str) -> str:
-        found = journal_io.FIELD_BY_KEY.get(key)
-        return found.label if found else key
+    typed = j.df
 
     def _samples(column: str, limit: int = 3):
         """这列长什么样 —— 比置信度百分比有用：人看一眼样例就知道对不对。"""
@@ -263,7 +275,7 @@ def cmd_inspect(args) -> Dict[str, Any]:
         column = mapping.get(key, "")
         return {
             "key": key,
-            "label": _label(key),
+            "label": label_of(key),
             "column": column,
             "required": key in required,
             # auto = 列名规则认出来的；missing = 没认到，要人看一眼
@@ -285,9 +297,11 @@ def cmd_inspect(args) -> Dict[str, Any]:
         "feature": feature_id or domain_id,
         "domain": domain_id,
         "domain_name": spec.name,
-        "input_label": primary.label,
-        "input_hint": primary.hint,
-        "input_many": primary.many,
+        "role": target.role,
+        "reader": target.reader,
+        "input_label": target.label,
+        "input_hint": target.hint,
+        "input_many": target.many,
         "rows": int(len(j)),
         "columns": list(j.columns),
         "engine": j.schema.engine,
@@ -298,7 +312,7 @@ def cmd_inspect(args) -> Dict[str, Any]:
         "optional": optional_rows,
         "unused": unused,
         "missing": missing,
-        "missing_labels": journal_io.labels(missing),
+        "missing_labels": label_list(missing),
         "mapping_complete": not missing,
         # 老结构：agent 侧文本渲染和早一版页面还在读它
         "fields": [{"key": r["key"], "label": r["label"], "required": r["required"],
@@ -652,7 +666,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     i = sub.add_parser("inspect", help="读表：列名 + 建议映射 + 缺哪些必需字段")
     i.add_argument("file")
-    i.add_argument("--feature", default="cleaning")
+    i.add_argument("--feature", default="",
+                   help="功能 id（决定看哪个域；默认按 cleaning 的域）")
+    i.add_argument("--role", default="",
+                   help="域里的输入角色（银行流水核对：ledger / bank；缺省=主角色）")
     # 域比功能高一层：域决定字段空间（5–8 个）和上传标的，功能只决定能不能跑
     i.add_argument("--domain", default="", help="数据域 id（ledger / cost），优先于 --feature")
     i.add_argument("--pretty", action="store_true")
