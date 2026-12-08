@@ -221,7 +221,7 @@ const running = render(React.createElement(I.JobView, {
   chain: [], review: null, api, t, busy: false,
   onDecide() {}, onWaive() {}, onWake() {}, onResume() {}, onStop() {},
 }))
-check(running.includes('■ 中止'), '在跑的任务没有中止按钮')
+check(running.includes('中止') && running.includes('data-icon="stop"'), '在跑的任务没有中止按钮')
 
 const stalled = render(React.createElement(I.JobView, {
   job: { ...job, status: 'running', stages: [], running: null, stalled: true },
@@ -229,7 +229,7 @@ const stalled = render(React.createElement(I.JobView, {
   onDecide() {}, onWaive() {}, onWake() {}, onResume() {}, onStop() {},
 }))
 check(stalled.includes('进程已经不在了'), '进程没了却没说清楚')
-check(stalled.includes('重试') && stalled.includes('■ 中止'), '进程没了没有重试/中止两条路')
+check(stalled.includes('重试') && stalled.includes('中止') && stalled.includes('data-icon="stop"'), '进程没了没有重试/中止两条路')
 
 const stopped = render(React.createElement(I.JobView, {
   job: { ...job, status: 'aborted', stages: [], running: null },

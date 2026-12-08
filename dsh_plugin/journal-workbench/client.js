@@ -44,7 +44,7 @@ window.__ModuleLoader__.load({
         title: '审计工作台',
         newJob: '新建任务',
         noRuns: '这个功能在这份账上还没跑过。',
-        startRun: '▶ 开始处理',
+        startRun: '开始处理',
         collapse: '收起任务栏',
         fieldsAuto: '字段读表时自动识别',
         // ── 分层 / 新建任务（域在前，功能在后）──
@@ -83,6 +83,7 @@ window.__ModuleLoader__.load({
         usesUpstream: '接着「{name}」的结果跑，已经做过的不再重做',
         stages: '阶段',
         running: '正在跑',
+        logTitle: '运行日志',
         awaiting: '等你复核',
         done: '已完成',
         failed: '失败',
@@ -95,7 +96,7 @@ window.__ModuleLoader__.load({
         submit: '提交改判',
         reviewChoice: '这一批怎么处理：可以让这个任务的 AI 复核，也可以不复核、直接按原判出结果。',
         waive: '不复核，直接用',
-        stop: '■ 中止',
+        stop: '中止',
         stopping: '中止中…',
         stopped: '已中止',
         stalled: '这个运行的进程已经不在了（被中止过，或者插件重启过），它不会再往前走。',
@@ -238,7 +239,7 @@ window.__ModuleLoader__.load({
         title: 'Journal workbench',
         newJob: 'New task',
         noRuns: 'This feature has not run on this ledger yet.',
-        startRun: '▶ Start',
+        startRun: 'Start',
         collapse: 'Collapse task list',
         fieldsAuto: 'columns auto-detected on read',
         pickDomain: 'What data are you working on?',
@@ -276,6 +277,7 @@ window.__ModuleLoader__.load({
         usesUpstream: 'Runs on the results of "{name}" — finished steps are not redone',
         stages: 'Stages',
         running: 'Running',
+        logTitle: 'Run log',
         awaiting: 'Awaiting review',
         done: 'Done',
         failed: 'Failed',
@@ -288,7 +290,7 @@ window.__ModuleLoader__.load({
         submit: 'Submit changes',
         reviewChoice: 'Two ways out of this stop: hand the batch to this task\'s AI reviewer, or skip review and use the model\'s own answers.',
         waive: 'Skip review, use as is',
-        stop: '■ Stop',
+        stop: 'Stop',
         stopping: 'Stopping…',
         stopped: 'Stopped',
         stalled: 'The process behind this run is gone (stopped earlier, or the plugin restarted), so it will not move on.',
@@ -967,17 +969,44 @@ window.__ModuleLoader__.load({
 .jw-empty .jw-btn{width:100%;margin-top:4px}
 
 /* ──  阶段链 / 配置步骤 / 表单  ───────────────────────────────────── */
-.jw-stages{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.jw-stage{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
-  border:1px solid var(--jw-line);background:var(--jw-sunken);
-  border-radius:999px;padding:3px 11px;font-size:12.5px}
-.jw-stage.done{border-color:color-mix(in srgb,var(--jw-good) 38%,transparent);
-  background:color-mix(in srgb,var(--jw-good) 9%,transparent);color:var(--jw-good)}
-.jw-stage.awaiting{border-color:color-mix(in srgb,var(--jw-warn) 45%,transparent);
-  background:color-mix(in srgb,var(--jw-warn) 10%,transparent);color:var(--jw-warn)}
-.jw-stage.failed{border-color:color-mix(in srgb,var(--jw-bad) 38%,transparent);
-  background:color-mix(in srgb,var(--jw-bad) 9%,transparent);color:var(--jw-bad)}
-.jw-stage.skipped{opacity:.55}
+/* 步骤条：节点 + 连接线。胶囊读起来像标签，流程要读得出先后与卡在哪一步。 */
+.jw-stepper{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:var(--jw-s4) 0}
+.jw-stepitem{display:flex;align-items:center;gap:var(--jw-s3);flex:1 1 150px;min-width:150px}
+.jw-stepnode{width:22px;height:22px;flex:none;border-radius:50%;display:flex;
+  align-items:center;justify-content:center;font-size:var(--jw-fs-11);
+  font-weight:var(--jw-fw-semibold);border:1.5px solid var(--jw-line-strong);
+  background:var(--jw-surface);color:var(--jw-dim);
+  transition:border-color var(--jw-dur) var(--jw-ease),
+    background var(--jw-dur) var(--jw-ease),color var(--jw-dur) var(--jw-ease)}
+.jw-stepbody{display:flex;flex-direction:column;gap:1px;min-width:0}
+.jw-steplabel{display:flex;align-items:center;gap:6px;font-size:var(--jw-fs-13);
+  font-weight:var(--jw-fw-medium);color:var(--jw-dim);line-height:var(--jw-lh-tight)}
+.jw-stepmeta{display:flex;gap:8px;font-size:var(--jw-fs-12);color:var(--jw-dim);opacity:.85}
+.jw-stepmeta:empty{display:none}
+.jw-stepconn{flex:1;min-width:16px;height:1px;margin:0 var(--jw-s3);
+  background:var(--jw-line-strong)}
+.jw-stepitem.done .jw-stepnode{border-color:color-mix(in srgb,var(--jw-good) 45%,transparent);
+  background:var(--jw-good-soft);color:var(--jw-good)}
+.jw-stepitem.done .jw-steplabel{color:var(--jw-ink)}
+.jw-stepitem.done .jw-stepconn{background:color-mix(in srgb,var(--jw-good) 40%,transparent)}
+.jw-stepitem.running .jw-stepnode{border-color:var(--jw-brand);color:var(--jw-brand);
+  background:var(--jw-brand-soft)}
+.jw-stepitem.running .jw-steplabel{color:var(--jw-ink);font-weight:var(--jw-fw-semibold)}
+.jw-stepitem.awaiting .jw-stepnode{border-color:color-mix(in srgb,var(--jw-warn) 55%,transparent);
+  background:var(--jw-warn-soft);color:var(--jw-warn);animation:jw-pulse 1.8s var(--jw-ease) infinite}
+.jw-stepitem.awaiting .jw-steplabel{color:var(--jw-ink);font-weight:var(--jw-fw-semibold)}
+.jw-stepitem.failed .jw-stepnode{border-color:color-mix(in srgb,var(--jw-bad) 45%,transparent);
+  background:var(--jw-bad-soft);color:var(--jw-bad)}
+.jw-stepitem.failed .jw-steplabel{color:var(--jw-bad)}
+.jw-stepitem.skipped{opacity:.55}
+@keyframes jw-pulse{
+  0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--jw-warn) 34%,transparent)}
+  50%{box-shadow:0 0 0 5px color-mix(in srgb,var(--jw-warn) 0%,transparent)}}
+/* 窄屏改竖排：连接线在换行处没法画得干净，索性不画，靠间距读先后 */
+@media (max-width:720px){
+  .jw-stepper{flex-direction:column;gap:var(--jw-s3)}
+  .jw-stepitem{flex:1 1 auto;min-width:0}
+  .jw-stepconn{display:none}}
 .jw-dot{font-size:11px;color:var(--jw-dim)}
 .jw-dot.on{color:var(--jw-good)}
 .jw-tabs{display:flex;gap:2px;padding:0 16px;border-bottom:1px solid var(--jw-line);
@@ -1214,7 +1243,40 @@ window.__ModuleLoader__.load({
 .jw-runchip.failed::before{content:none}
 .jw-runchip .jw-icon{opacity:.9}
 .jw-empty::before{content:none}
-.jw-empty-art{color:color-mix(in srgb,var(--jw-brand) 55%,var(--jw-dim));margin-bottom:2px}`
+.jw-empty-art{color:color-mix(in srgb,var(--jw-brand) 55%,var(--jw-dim));margin-bottom:2px}
+/* ──  作业头 / 状态徽标 / 运行进度 / 日志面板  ───────────────────── */
+.jw-jobhead{align-items:center;gap:var(--jw-s3)}
+.jw-jobid{padding:1px 7px;border-radius:6px;background:var(--jw-sunken);
+  border:1px solid var(--jw-line)}
+.jw-status{display:inline-flex;align-items:center;gap:5px;font-size:var(--jw-fs-12);
+  font-weight:var(--jw-fw-medium);line-height:1.7;padding:1px 9px;
+  border-radius:var(--jw-r-pill);border:1px solid var(--jw-line);
+  background:var(--jw-sunken);color:var(--jw-dim);white-space:nowrap}
+.jw-status.good{color:var(--jw-good);border-color:color-mix(in srgb,var(--jw-good) 35%,transparent);
+  background:var(--jw-good-soft)}
+.jw-status.warn{color:var(--jw-warn);border-color:color-mix(in srgb,var(--jw-warn) 38%,transparent);
+  background:var(--jw-warn-soft)}
+.jw-status.bad{color:var(--jw-bad);border-color:color-mix(in srgb,var(--jw-bad) 35%,transparent);
+  background:var(--jw-bad-soft)}
+.jw-status.brand{color:var(--jw-brand);border-color:var(--jw-brand-line);
+  background:var(--jw-brand-soft)}
+.jw-progress{margin-top:var(--jw-s5);display:flex;flex-direction:column;gap:var(--jw-s3)}
+.jw-progress-bar{height:3px;border-radius:2px;overflow:hidden;
+  background:color-mix(in srgb,var(--jw-ink) 6%,transparent)}
+.jw-progress-bar::after{content:'';display:block;width:34%;height:100%;border-radius:2px;
+  background:linear-gradient(90deg,var(--jw-brand),var(--jw-brand-2));
+  animation:jw-slide 1.5s var(--jw-ease) infinite}
+@keyframes jw-slide{from{transform:translateX(-100%)}to{transform:translateX(320%)}}
+.jw-progress-line{display:flex;align-items:center;gap:7px;font-size:var(--jw-fs-12);
+  color:var(--jw-dim)}
+.jw-terminal{margin-top:var(--jw-s5);border:1px solid var(--jw-line);
+  border-radius:var(--jw-r-row);overflow:hidden;background:var(--jw-sunken)}
+.jw-terminal-head{display:flex;align-items:center;gap:6px;padding:6px 10px;
+  font-size:var(--jw-fs-12);color:var(--jw-dim);border-bottom:1px solid var(--jw-line)}
+.jw-terminal .jw-log{border:0;border-radius:0;background:transparent;max-height:200px}
+/* 横幅统一带图标：图标在最左，文字自己换行 */
+.jw-banner{display:flex;align-items:flex-start;gap:8px}
+.jw-banner>.jw-icon{margin-top:2px}`
 
     // ── 图标 ──────────────────────────────────────────────────────────────
     /**
@@ -1284,23 +1346,38 @@ window.__ModuleLoader__.load({
       return h('style', { 'data-plugin': NS }, CSS)
     }
 
+    /** 步骤节点：完成打勾、在跑转圈、等你复核停下来、失败打叉、没轮到给序号。 */
+    function stepNode(status, index) {
+      if (status === 'done') return h(Icon, { name: 'check', size: 13 })
+      if (status === 'running') return h(Icon, { name: 'loader', size: 13, className: 'spin' })
+      if (status === 'awaiting') return h(Icon, { name: 'pause', size: 13 })
+      if (status === 'failed') return h(Icon, { name: 'x', size: 13 })
+      if (status === 'skipped') return h(Icon, { name: 'minus', size: 13 })
+      return String(index + 1)
+    }
+
     function Stages({ chain, t }) {
       if (!chain.length) return null
-      return h('div', { className: 'jw-stages' },
-        chain.map((stage) => {
+      return h('ol', { className: 'jw-stepper' },
+        chain.map((stage, index) => {
           const status = stage.status || 'pending'
           const label = status === 'awaiting' ? t('awaiting') : statusWord(t, mapStatus(status))
-          return h('span', {
+          return h('li', {
             key: stage.id,
-            className: `jw-stage ${status}`,
+            className: `jw-stepitem jw-stage ${status}`,
             title: stage.note || '',
           },
-          h('span', { className: 'jw-dot' }, STATUS_ICON[status] || '○'),
-          h('span', null, stage.title || stage.id),
-          stage.actor === 'ai' && h('span', { className: 'jw-tag' }, t('reviewTag')),
-          stage.count ? h('span', { className: 'jw-muted' }, `${stage.count} ${t('todo')}`) : null,
-          stage.elapsed ? h('span', { className: 'jw-muted jw-small' }, `${stage.elapsed}s`) : null,
-          status === 'failed' ? h('span', { className: 'jw-muted jw-small' }, label) : null)
+          h('span', { className: 'jw-stepnode', 'aria-hidden': 'true' }, stepNode(status, index)),
+          h('span', { className: 'jw-stepbody' },
+            h('span', { className: 'jw-steplabel' },
+              stage.title || stage.id,
+              stage.actor === 'ai' && h('span', { className: 'jw-tag' }, t('reviewTag'))),
+            h('span', { className: 'jw-stepmeta' },
+              stage.count ? `${stage.count} ${t('todo')}` : null,
+              stage.elapsed ? `${stage.elapsed}s` : null,
+              status === 'failed' ? label : null)),
+          index < chain.length - 1
+            && h('span', { className: 'jw-stepconn', 'aria-hidden': 'true' }))
         }))
     }
 
@@ -3210,9 +3287,15 @@ window.__ModuleLoader__.load({
         tasks.length > 0 && h('span', { className: 'jw-count' }, String(tasks.length))))
 
       const body = []
-      body.push(booting && !error && h('div', { className: 'jw-banner' }, t('connecting')))
-      body.push(error && h('div', { className: 'jw-banner err' }, error))
-      body.push(notice && !error && h('div', { className: 'jw-banner ok' }, notice))
+      // 连接中不摆一行字：摆三块正在读的形状，文案留给读屏
+      body.push(booting && !error && h('div', { className: 'jw-skeleton', 'aria-label': t('connecting') },
+        h('span', { className: 'jw-skeleton-line' }),
+        h('span', { className: 'jw-skeleton-line' }),
+        h('span', { className: 'jw-skeleton-line' })))
+      body.push(error && h('div', { className: 'jw-banner err' },
+        h(Icon, { name: 'alert', size: 15 }), h('span', null, error)))
+      body.push(notice && !error && h('div', { className: 'jw-banner ok' },
+        h(Icon, { name: 'check', size: 15 }), h('span', null, notice)))
 
       if (view === 'home') {
         // 主区 = 环境 + 功能。右栏全是任务：切任务是换一份账，跟功能不是一回事。
@@ -3363,12 +3446,12 @@ window.__ModuleLoader__.load({
             className: 'jw-btn jw-btn-ghost jw-btn-danger',
             disabled: !!busy,
             onClick: stop,
-          }, busy ? t('stopping') : t('stop')),
+          }, h(Icon, { name: 'stop', size: 13 }), busy ? t('stopping') : t('stop')),
           h('button', {
             className: 'jw-btn jw-btn-primary',
             disabled: state.disabled || state.startDisabled || !!busy,
             onClick: () => startFeature(currentFeature.id),
-          }, busy ? t('starting') : t('startRun')),
+          }, h(Icon, { name: 'play', size: 13 }), busy ? t('starting') : t('startRun')),
           // 跨层功能：这一页能做的不止"知道为什么不能跑"，直接把该建的任务开了
           state.otherDomain && h('button', {
             className: 'jw-btn',
@@ -3377,7 +3460,9 @@ window.__ModuleLoader__.load({
         up && h('div', { className: 'jw-muted jw-small' },
           fill(t('usesUpstream'), { name: up.name })),
         !job && !tabJobs.length && state.note
-          && h('div', { className: `jw-banner${state.otherDomain ? '' : ' err'}` }, state.note),
+          && h('div', { className: `jw-banner${state.otherDomain ? '' : ' err'}` },
+            h(Icon, { name: state.otherDomain ? 'info' : 'alert', size: 15 }),
+            h('span', null, state.note)),
         !job && tabJobs.length > 0 && h('div', { className: 'jw-muted jw-small' }, t('empty')),
         job && h(JobView, {
           job, chain, review, api, t, busy,
@@ -3431,45 +3516,67 @@ window.__ModuleLoader__.load({
      * effect 拉，SSR 不会跑 effect——只有把它做成纯组件，才能拿真账的 JSON
      * 渲染一遍确认不炸。
      */
+    /** 作业头的状态徽标：图标 + 词，颜色只是辅助。 */
+    const JOB_ICON = {
+      done: 'check', failed: 'x', awaiting_review: 'pause', aborted: 'minus',
+      running: 'loader', created: 'loader',
+    }
+
     function JobView({ job, chain, review, api, t, busy, onDecide, onWaive, onWake, onResume, onStop }) {
+      const live = job.status === 'running' || job.status === 'created'
+      const tone = job.status === 'done' ? 'good'
+        : job.status === 'failed' ? 'bad'
+          : job.status === 'awaiting_review' ? 'warn'
+            : live ? 'brand' : ''
+      const lastLog = (job.running?.log || []).slice(-1)[0] || job.running?.label || ''
       return h(React.Fragment, null,
-        h('div', { className: 'jw-card' },
-          h('header', null,
+        h('div', { className: 'jw-card jw-jobcard' },
+          h('header', { className: 'jw-jobhead' },
             h('h3', null, job.feature_name || job.feature),
-            h('span', { className: 'jw-mono jw-muted' }, job.job_id),
-            h('span', { className: 'jw-tag' }, statusWord(t, job.status)),
+            h('span', { className: `jw-status${tone ? ` ${tone}` : ''}` },
+              h(Icon, { name: JOB_ICON[job.status] || 'circle', size: 13,
+                className: live ? 'spin' : undefined }),
+              statusWord(t, job.status)),
+            h('span', { className: 'jw-spacer' }),
+            h('span', { className: 'jw-mono jw-muted jw-jobid' }, job.job_id),
             h('span', { className: 'jw-muted jw-small' },
               `${job.input?.filename || ''}${job.created_at ? ` · ${job.created_at}` : ''}`)),
           h(Stages, { chain: chain || job.stages || [], t }),
-          // 在跑的这一步：把最新一行进度垫在阶段链下面。CPU 上模型识别要
+          // 在跑的这一步：把最新一行进度垫在步骤条下面。CPU 上模型识别要
           // 几分钟，只显示一个"正在跑"人会以为卡死了。
-          job.running && h('div', { className: 'jw-muted jw-small', style: { marginTop: 6 } },
-            `${t('running')}：${(job.running.log || []).slice(-1)[0] || job.running.label}`
-            + ` · ${job.running.seconds}s`),
+          job.running && h('div', { className: 'jw-progress' },
+            h('div', { className: 'jw-progress-bar' }),
+            h('div', { className: 'jw-progress-line' },
+              h(Icon, { name: 'loader', size: 13, className: 'spin' }),
+              h('span', null, `${t('running')}：${lastLog} · ${job.running.seconds}s`))),
           job.status === 'failed' && h('div', { className: 'jw-banner err', style: { marginTop: 10 } },
-            job.error || t('failed')),
+            h(Icon, { name: 'alert', size: 15 }),
+            h('span', null, job.error || t('failed'))),
           // 状态还说"正在跑"、后台却没有这个进程：多半是被中止过或插件重启过。
           // 不写清楚，页面就一直转圈，人只会以为"卡了"。
           job.stalled && h('div', { className: 'jw-banner err', style: { marginTop: 10 } },
-            t('stalled'),
-            h('div', { className: 'jw-small' }, t('stalledHint'))),
+            h(Icon, { name: 'alert', size: 15 }),
+            h('span', null,
+              h('strong', null, t('stalled')),
+              h('div', { className: 'jw-small' }, t('stalledHint')))),
           (job.status === 'failed' || job.status === 'aborted' || job.stalled)
             && h('div', { className: 'jw-row', style: { marginTop: 8 } },
-              h('button', { className: 'jw-btn', disabled: !!busy, onClick: onResume }, t('resume')),
+              h('button', { className: 'jw-btn', disabled: !!busy, onClick: onResume },
+                h(Icon, { name: 'rotate-ccw', size: 14 }), t('resume')),
               job.stalled && h('button', {
                 className: 'jw-btn jw-btn-ghost jw-btn-danger', disabled: !!busy, onClick: onStop,
-              }, t('stop'))),
+              }, h(Icon, { name: 'stop', size: 13 }), t('stop'))),
           job.status === 'running' && !job.stalled && h('div', { className: 'jw-row', style: { marginTop: 8 } },
             h('button', { className: 'jw-btn jw-btn-ghost jw-btn-danger', disabled: !!busy, onClick: onStop },
-              t('stop'))),
+              h(Icon, { name: 'stop', size: 13 }), t('stop'))),
           job.status === 'aborted' && h('div', { className: 'jw-muted jw-small', style: { marginTop: 10 } },
             `${t('stopped')}。${t('stalledHint')}`),
-          job.running && h('div', { style: { marginTop: 10 } },
-            h('div', { className: 'jw-muted jw-small' },
-              `${t('running')}：${job.running.label} · ${job.running.seconds}s`),
-            job.running.log?.length
-              ? h('pre', { className: 'jw-log' }, job.running.log.join('\n'))
-              : null)),
+          job.running?.log?.length
+            && h('div', { className: 'jw-terminal' },
+              h('div', { className: 'jw-terminal-head' },
+                h(Icon, { name: 'terminal', size: 13 }),
+                h('span', null, t('logTitle'))),
+              h('pre', { className: 'jw-log' }, job.running.log.join('\n')))),
 
         job.status === 'awaiting_review' && review && h(ReviewTable, {
           review,
