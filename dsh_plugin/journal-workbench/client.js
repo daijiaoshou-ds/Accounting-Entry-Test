@@ -1309,7 +1309,30 @@ window.__ModuleLoader__.load({
 .jw-table tbody tr.jw-row-touched:hover>td{background:color-mix(in srgb,var(--jw-brand) 9%,transparent)}
 .jw-search{position:relative;display:inline-flex;align-items:center}
 .jw-search>.jw-icon{position:absolute;left:9px;color:var(--jw-dim);pointer-events:none}
-.jw-search-input{padding-left:28px;width:180px}`
+.jw-search-input{padding-left:28px;width:180px}
+/* ──  结果页：产物头、表格预览、报告框  ───────────────────────────── */
+.jw-sheet-head .jw-search{margin-left:auto;margin-bottom:5px}
+.jw-sheet-head .jw-search-input{width:190px}
+/* 斑马纹按行号奇偶给（虚拟滚动只渲一屏，nth-child 数不准） */
+.jw-sheet tbody tr.jw-sheet-odd td{background:color-mix(in srgb,var(--jw-ink) 2%,transparent)}
+.jw-sheet tbody tr:hover td{background:color-mix(in srgb,var(--jw-brand) 5%,transparent)}
+/* 表头与行号列吸住时给一点阴影，滚起来才分得清哪是表头 */
+.jw-sheet thead th{box-shadow:0 1px 0 var(--jw-line-strong),
+  0 8px 14px -12px color-mix(in srgb,var(--jw-ink) 34%,transparent)}
+.jw-sheet .jw-rn{box-shadow:inset 0 -1px 0 var(--jw-line),
+  3px 0 8px -6px color-mix(in srgb,var(--jw-ink) 28%,transparent)}
+.jw-sheet thead .jw-rn{box-shadow:0 1px 0 var(--jw-line-strong),
+  3px 0 8px -6px color-mix(in srgb,var(--jw-ink) 28%,transparent)}
+/* 复制过的格子闪一下，比一直挂着底色更像"刚点过" */
+.jw-sheet td.was-copied{animation:jw-flash 600ms var(--jw-ease)}
+@keyframes jw-flash{from{background:color-mix(in srgb,var(--jw-good) 34%,transparent)}
+  to{background:color-mix(in srgb,var(--jw-good) 14%,transparent)}}
+.jw-report{border-radius:var(--jw-r-row);box-shadow:var(--jw-shadow)}
+.jw-report-head{display:flex;align-items:center;gap:7px;padding:7px 10px;
+  background:var(--jw-sunken);border-bottom:1px solid var(--jw-line);
+  font-size:var(--jw-fs-12);color:var(--jw-dim)}
+.jw-report-name{color:var(--jw-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jw-report-foot{justify-content:flex-end}`
 
     // ── 图标 ──────────────────────────────────────────────────────────────
     /**
@@ -1882,12 +1905,14 @@ window.__ModuleLoader__.load({
               title: item.name,
               onClick: () => setSheet(item.name),
             }, item.name, h('b', null, ` ${fmtNumber(item.rows)}`)))),
-          h('input', {
-            className: 'jw-input',
-            placeholder: t('previewSearch'),
-            value: query,
-            onChange: (event) => setQuery(event.target.value),
-          })),
+          h('div', { className: 'jw-search' },
+            h(Icon, { name: 'search', size: 14 }),
+            h('input', {
+              className: 'jw-input jw-search-input',
+              placeholder: t('previewSearch'),
+              value: query,
+              onChange: (event) => setQuery(event.target.value),
+            }))),
 
         body,
 
@@ -1996,7 +2021,7 @@ window.__ModuleLoader__.load({
         const hit = rowAt(index)
         const number = hit ? hit.number : index
         const row = hit ? hit.row : []
-        rows.push(h('tr', { key: index },
+        rows.push(h('tr', { key: index, className: index % 2 ? 'jw-sheet-odd' : undefined },
           h('td', { className: 'jw-rn' }, fmtNumber(number + 1)),
           layout.map((col, colIndex) => h('td', {
             key: colIndex,
@@ -2043,6 +2068,14 @@ window.__ModuleLoader__.load({
      * 功能之间的结果形态也因此统一——不管哪个功能，跑完都是同一件事：
      * 这里有一份产物，看，或者拿走。
      */
+    /** 下载按钮的图标：按后缀认，认不出的给一个下载箭头。 */
+    function fileIcon(name) {
+      const ext = extOf(name)
+      if (ext === 'html' || ext === 'pdf') return 'file'
+      if (['xlsx', 'xls', 'xlsm', 'xlsb', 'csv', 'ods'].includes(ext)) return 'table'
+      return 'download'
+    }
+
     function ResultPanel({ job, t, api }) {
       const files = job.files || []
       // 报告优先：这份产物的正文就是它，别让人先点下载
@@ -2070,7 +2103,8 @@ window.__ModuleLoader__.load({
             className: 'jw-btn',
             href: api.downloadUrl(job.job_id, file.key),
             download: file.filename,
-          }, `${t('download')} ${labelOf(file)}${file.bytes ? ` · ${fmtBytes(file.bytes)}` : ''}`))),
+          }, h(Icon, { name: fileIcon(file.filename), size: 14 }),
+          `${t('download')} ${labelOf(file)}${file.bytes ? ` · ${fmtBytes(file.bytes)}` : ''}`))),
 
         report
           ? h(ReportFrame, { api, t, job, file: report })
@@ -2089,6 +2123,10 @@ window.__ModuleLoader__.load({
      */
     function ReportFrame({ api, t, job, file }) {
       return h('div', { className: 'jw-report' },
+        h('div', { className: 'jw-report-head' },
+          h(Icon, { name: 'file', size: 14 }),
+          h('span', { className: 'jw-report-name' }, file.filename),
+          file.bytes ? h('span', { className: 'jw-muted jw-small' }, fmtBytes(file.bytes)) : null),
         h('iframe', {
           className: 'jw-report-frame',
           title: t('reportFrame'),
@@ -2097,9 +2135,6 @@ window.__ModuleLoader__.load({
           loading: 'lazy',
         }),
         h('div', { className: 'jw-report-foot' },
-          h('span', { className: 'jw-muted jw-small' },
-            `${file.filename}${file.bytes ? ` · ${fmtBytes(file.bytes)}` : ''}`),
-          h('span', { className: 'jw-spacer' }),
           h('span', { className: 'jw-muted jw-small' }, t('reportNote'))))
     }
 
