@@ -230,7 +230,11 @@ export function createOps(settings, runner, notifier, tasks) {
         file: String(item.file),
       }))
       : []
-    if (!given.length && bank) given.push({ role: 'bank', file: String(bank) })
+    if (!given.length && bank) {
+      for (const item of (Array.isArray(bank) ? bank : [bank])) {
+        if (item) given.push({ role: 'bank', file: String(item) })
+      }
+    }
     const ledgerFile = file || (given.find((item) => item.role === 'ledger') || {}).file
 
     const args = ['create']

@@ -29,8 +29,7 @@ export function createTools(ops) {
           bank: {
             type: 'string',
             description: '银行流水文件路径；给了就同时看两份（流水用交易日期/交易方/收支两列那套字段）',
-          },
-          feature: { type: 'string', description: '功能 id，决定必需字段；默认 cleaning' },
+          },          feature: { type: 'string', description: '功能 id，决定必需字段；默认 cleaning' },
           role: {
             type: 'string',
             description: '域里的输入角色（银行流水核对：ledger / bank）；只查一份时用',
@@ -51,12 +50,14 @@ export function createTools(ops) {
           feature: { type: 'string', description: '功能 id（journal_features 列出的）' },
           file: { type: 'string', description: '序时账文件路径；给了 upstream 时可以不给' },
           bank: {
-            type: 'string',
-            description: '银行流水文件路径（只有 bank_match 这类两个输入的功能才需要）',
+            type: ['string', 'array'],
+            items: { type: 'string' },
+            description: '银行流水文件路径，可传多份（多银行 / 同一银行多月）。银行流水这一层先跑 '
+              + 'bank_merge 合并成规范表，再跑 bank_match；核对没合并会直接报错',
           },
           upstream: {
             type: 'string',
-            description: '接着哪个已完成任务的 job_id 跑，跳过读表与分类；给了就不必再给 file',
+            description: '接着哪个已完成任务的 job_id 跑（同任务的清洗/合并会自动接上，一般不用给）',
           },
           mapping: {
             type: 'object',
