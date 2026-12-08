@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence
 
@@ -41,13 +42,18 @@ _SERIAL_RANGE = (20000, 80000)
 
 
 def parse_dates(series: pd.Series) -> pd.Series:
-    """日期列 → datetime，**能认出 Excel 存成序列号的日期**。
+    """日期列 → datetime，**能认出 Excel 存成序列号的日期**，也能吃混合格式。
 
     有的系统导出时把日期存成天数（`45169`），读进来就是一列数字字符串。
     `pd.to_datetime("45169")` 不报错——它把这串数字当**纳秒**，返回 1970-01-01。
     于是整年的账并进一个"1970-01"，月度平衡表凭空多出一行、真实月份全丢。
 
     数字串在 Excel 区间内就按天数还原；其余照常解析（解析不了给 NaT）。
+
+    列里混着几种写法（`2025/1/3`、`20250105`、`2025-01-08 10:12:35`）时，
+    向量化解析会按第一种写法定格式、后面几种全成 NaT——真账（尤其银行流水）
+    经常混着导。所以向量化之后对仍是 NaT 的行逐个再解析一遍：只补它漏掉的，
+    不重算已经认出来的，整列同格式时一次都不多跑。
     """
     out = pd.to_datetime(series, errors="coerce")
     if pd.api.types.is_datetime64_any_dtype(series):
@@ -59,7 +65,29 @@ def parse_dates(series: pd.Series) -> pd.Series:
         fixed = pd.to_datetime(serial.where(looks_serial), unit="D",
                                origin=_EXCEL_EPOCH, errors="coerce")
         out = out.where(~looks_serial, fixed)
+
+    leftover = out.isna() & series.notna()
+    if leftover.any():
+        patched = series[leftover].map(_parse_one)
+        out = out.copy()
+        out.loc[leftover] = pd.to_datetime(patched, errors="coerce")
     return out
+
+
+def _parse_one(value):
+    """一个日期值 → Timestamp/None。只在向量化漏掉某几行时用。"""
+    text = str(value).strip()
+    if not text or text.lower() in ("nan", "nat", "none", "null", "-"):
+        return None
+    compact = re.fullmatch(r"(\d{4})[/\-.]?(\d{1,2})[/\-.]?(\d{1,2})", text)
+    if compact:
+        year, month, day = (int(g) for g in compact.groups())
+        try:
+            return pd.Timestamp(year=year, month=month, day=day)
+        except ValueError:
+            return None
+    stamp = pd.to_datetime(text, errors="coerce")
+    return stamp if pd.notna(stamp) else None
 
 
 class Journal:

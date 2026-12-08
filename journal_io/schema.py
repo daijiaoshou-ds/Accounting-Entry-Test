@@ -88,6 +88,16 @@ class JournalSchema:
 
 def detect(columns: Sequence[str]) -> Dict[str, str]:
     """列名 → canonical 字段。返回只含**认出来**的字段。"""
+    return detect_with(columns, FIELDS)
+
+
+def detect_with(columns: Sequence[str],
+                fields: Sequence[FieldSpec]) -> Dict[str, str]:
+    """同 `detect`，但字段空间由调用方给（银行流水用自己那份 `BANK_FIELDS`）。
+
+    识别算法只有一套：认列这件事分家过一次（四个地方各写一套别名表），
+    结果同一份表在不同功能里认成不同的列。字段表可以有多份，算法不许。
+    """
     cols = [str(c).strip() for c in columns]
     mapping: Dict[str, str] = {}
     taken: Dict[str, str] = {}          # 列名 → 字段
@@ -95,8 +105,8 @@ def detect(columns: Sequence[str]) -> Dict[str, str]:
     def free_field(spec: FieldSpec) -> bool:
         return spec.key not in mapping
 
-    # ① 精确匹配（优先级 = FIELDS 的定义顺序）
-    for spec in FIELDS:
+    # ① 精确匹配（优先级 = 字段表的定义顺序）
+    for spec in fields:
         if not spec.exact:
             continue
         for col in cols:
@@ -108,7 +118,7 @@ def detect(columns: Sequence[str]) -> Dict[str, str]:
 
     # ② 子串匹配：别名越长越可信；同长度按别名列表顺序；再按列顺序
     cands: List[Tuple[int, int, int, FieldSpec, str]] = []
-    for spec in FIELDS:
+    for spec in fields:
         for alias_idx, alias in enumerate(spec.aliases):
             for col_idx, col in enumerate(cols):
                 if col in taken:

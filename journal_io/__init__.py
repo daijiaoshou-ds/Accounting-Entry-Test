@@ -19,6 +19,22 @@
 """
 
 from . import contracts  # noqa: F401
+from .bank import (  # noqa: F401
+    BANK_FIELD_BY_KEY,
+    BANK_FIELDS,
+    BANK_OPTIONAL,
+    BANK_REQUIRED,
+    DERIVED_EXPENSE,
+    DERIVED_INCOME,
+    Bank,
+    BankSchema,
+    bank_labels,
+    label_of as bank_label_of,
+    read_bank,
+)
+from .bank import build_schema as build_bank_schema  # noqa: F401
+from .bank import describe_missing as describe_bank_missing  # noqa: F401
+from .bank import detect as detect_bank  # noqa: F401
 from .fields import (  # noqa: F401
     ALL_KEYS,
     FIELD_BY_KEY,
@@ -63,6 +79,11 @@ __all__ = [
     "FIELDS", "FIELD_BY_KEY", "ALL_KEYS", "FieldSpec",
     "labels", "detect", "build_schema", "validate", "preview",
     "to_legacy_mapping", "from_legacy_mapping", "legacy_key",
+    # 银行流水（第二份数据契约）
+    "read_bank", "Bank", "BankSchema", "BANK_FIELDS", "BANK_FIELD_BY_KEY",
+    "BANK_REQUIRED", "BANK_OPTIONAL", "bank_labels", "bank_label_of",
+    "detect_bank", "build_bank_schema", "describe_bank_missing",
+    "DERIVED_INCOME", "DERIVED_EXPENSE",
     "write_table", "write_sheets", "serialize_bytes", "to_records",
     "WriteResult", "estimate_xlsx_seconds", "parquet_safe", "will_be_slow", "too_large_hint",
     "XLSX_MAX_ROWS", "BUDGET_SECONDS", "CELLS_PER_SEC", "MIME_XLSX", "MIME_CSV",

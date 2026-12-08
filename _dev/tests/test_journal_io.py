@@ -337,6 +337,55 @@ def check_dates():
     check(int(got.dt.year.dropna().max()) == 2023, "不该出现 1970")
 
 
+def check_bank():
+    """银行流水是第二份数据契约：同一套认列算法，不同字段空间。
+
+    钉两件事：常见列名（交易日期/对方户名/收入/支出）能认到；只有「金额 + 方向」
+    时能折算成收入/支出。认错这两样，银行流水核对会把收付方向搞反。
+    """
+    print("\n=== 银行流水契约 ===")
+    mapping = J.detect_bank(["交易日期", "对方户名", "收入金额", "支出金额",
+                             "摘要", "交易流水号"])
+    check(mapping.get("tx_date") == "交易日期", f"交易日期认错：{mapping}")
+    check(mapping.get("counterparty") == "对方户名", f"交易方认错：{mapping}")
+    check(mapping.get("income") == "收入金额", f"收入列认错：{mapping}")
+    check(mapping.get("expense") == "支出金额", f"支出列认错：{mapping}")
+    check(mapping.get("summary") == "摘要", f"摘要认错：{mapping}")
+    check(mapping.get("serial_no") == "交易流水号", f"流水号认错：{mapping}")
+
+    with tempfile.TemporaryDirectory() as tmp:
+        one = Path(tmp) / "金额方向.xlsx"
+        pd.DataFrame({
+            "日期": ["2025/1/3", "20250105", "2025-01-08 10:12:35"],
+            "交易方": ["甲", "乙", "丙"],
+            "金额": [100, -50, 20],
+            "借贷标志": ["贷", "借", "贷"],
+            "摘要": ["收", "付", "收"],
+        }).to_excel(one, index=False)
+        bank = J.read_bank(one, requires=J.BANK_REQUIRED)
+        check(bank.schema.mapping.get("income") == J.DERIVED_INCOME,
+              f"没收/支列时该折算收入列：{bank.schema.mapping}")
+        check(list(bank.money("income")) == [100.0, 0.0, 20.0],
+              f"折算收入错：{list(bank.money('income'))}")
+        check(list(bank.money("expense")) == [0.0, 50.0, 0.0],
+              f"折算支出错：{list(bank.money('expense'))}")
+        days = bank.dates()
+        check(str(days[0])[:10] == "2025-01-03" and str(days[1])[:10] == "2025-01-05"
+              and str(days[2])[:10] == "2025-01-08",
+              f"混合日期格式该逐个认：{list(days)}")
+
+        broken = Path(tmp) / "缺字段.xlsx"
+        pd.DataFrame({"流水日期": ["2025-01-03"], "金额": [100]}).to_excel(broken, index=False)
+        try:
+            J.read_bank(broken, requires=J.BANK_REQUIRED)
+        except ValueError as exc:
+            text = str(exc)
+            check("交易方" in text and "必需字段缺失" in text,
+                  f"缺字段的报错该点名缺哪个：{text}")
+        else:
+            check(False, "缺必需字段却没报错")
+
+
 def main() -> int:
     check_detect()
     check_views()
@@ -344,6 +393,7 @@ def main() -> int:
     check_writers()
     check_subject_norm()
     check_dates()
+    check_bank()
     check_real_file()
     print("\n" + "=" * 70)
     if fails:
