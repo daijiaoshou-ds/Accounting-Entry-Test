@@ -35,6 +35,7 @@ from .bank import (  # noqa: F401
 from .bank import build_schema as build_bank_schema  # noqa: F401
 from .bank import describe_missing as describe_bank_missing  # noqa: F401
 from .bank import detect as detect_bank  # noqa: F401
+from .bank import fix_date_mapping  # noqa: F401
 from .fields import (  # noqa: F401
     ALL_KEYS,
     FIELD_BY_KEY,

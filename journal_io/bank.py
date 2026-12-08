@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
@@ -35,8 +36,8 @@ DERIVED_EXPENSE = "支出金额(折算)"
 BANK_FIELDS: Tuple[FieldSpec, ...] = (
     FieldSpec(
         key="tx_date", label="交易日期", kind="date",
-        aliases=("交易日期", "记账日期", "入账日期", "发生日期", "交易时间", "日期",
-                 "transaction_date", "tx_date", "date", "time"),
+        aliases=("交易日期", "交易日", "记账日期", "记账日", "入账日期", "入账日",
+                 "发生日期", "交易时间", "日期", "transaction_date", "tx_date", "date", "time"),
     ),
     FieldSpec(
         key="counterparty", label="交易方",
@@ -58,6 +59,10 @@ BANK_FIELDS: Tuple[FieldSpec, ...] = (
     FieldSpec(
         key="amount", label="交易金额", kind="money",
         aliases=("交易金额", "发生额", "金额", "amount"),
+        # 借方/贷方/收入/支出各是一列"方向金额"，不是一列带符号的总额。
+        # 不排除的话「借方金额」先被 amount 抢走（别名「金额」比「借方」靠前），
+        # 支出金额就再也认不到——招行流水正是这个列型。
+        excludes=("借", "贷", "收入", "支出", "转入", "转出", "余额"),
     ),
     FieldSpec(
         key="dc_flag", label="收支方向",
@@ -137,8 +142,63 @@ def detect(columns: Iterable[str]) -> Dict[str, str]:
     return detect_with(columns, BANK_FIELDS)
 
 
+_TIME_ONLY = re.compile(r"^\d{1,2}:\d{2}(:\d{2})?(\.\d+)?$")
+_DATE_LIKE = re.compile(r"^(\d{4}[-/.]\d{1,2}[-/.]\d{1,2}|\d{8})([ T].*)?$")
+
+
+def _values(series: pd.Series, limit: int = 60) -> List[str]:
+    texts: List[str] = []
+    for value in series.dropna().head(limit).tolist():
+        text = str(value).strip()
+        if text and text.lower() != "nan":
+            texts.append(text)
+    return texts
+
+
+def fix_date_mapping(df: pd.DataFrame, mapping: Dict[str, str]) -> Dict[str, str]:
+    """「交易时间」只有时分秒，真正的日期在「交易日」——认列只看列名，会认反。
+
+    招行流水这类表同时有 `交易日` 和 `交易时间`，按别名长度匹配时 `交易时间`
+    （4 个字）压过 `交易日`，而它里面没有年月日：`parse_dates` 会把 `17:09:29`
+    补成"今天"，于是整份流水都与账错开，一行都匹配不上，还不报错。
+
+    所以认完之后看一眼值：选的列只有时分秒就换一个真的日期列；一个都没有就把
+    `tx_date` 摘掉，让必需字段检查报出来，而不是拿"今天"去悄悄匹配。
+    """
+    col = mapping.get("tx_date")
+    if not col or col not in df.columns:
+        return mapping
+    texts = _values(df[col])
+    if not texts or not all(_TIME_ONLY.match(text) for text in texts):
+        return mapping
+
+    taken = set(mapping.values())
+    order = {name: index for index, name in enumerate(df.columns)}
+    cands: List[Tuple[int, int, str]] = []
+    for name in df.columns:
+        if name in taken:
+            continue
+        series = df[name]
+        is_date = pd.api.types.is_datetime64_any_dtype(series)
+        if not is_date:
+            sample = _values(series)
+            is_date = bool(sample) and all(_DATE_LIKE.match(text) for text in sample)
+        if is_date:
+            # 名字里带「日期 / …日」的优先，其次按列序（交易日 在 起息日 前面）
+            named = 0 if ("日期" in str(name) or str(name).endswith("日")) else 1
+            cands.append((named, order[name], str(name)))
+    if cands:
+        cands.sort()
+        fixed = dict(mapping)
+        fixed["tx_date"] = cands[0][2]
+        return fixed
+    fixed = dict(mapping)
+    fixed.pop("tx_date", None)
+    return fixed
+
+
 def build_schema(df: pd.DataFrame, engine: str = "", source: str = "") -> BankSchema:
-    mapping = detect(df.columns)
+    mapping = fix_date_mapping(df, detect(df.columns))
     used = set(mapping.values())
     return BankSchema(
         mapping=mapping,

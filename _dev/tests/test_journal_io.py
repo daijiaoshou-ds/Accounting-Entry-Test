@@ -374,6 +374,34 @@ def check_bank():
               and str(days[2])[:10] == "2025-01-08",
               f"混合日期格式该逐个认：{list(days)}")
 
+        # 招行流水这种列型：交易日才是日期，交易时间只有时分秒；收支拆在借方/贷方。
+        # 名字匹配会把「交易时间」当日期、「借方金额」当总额，结果日期全是今天、
+        # 支出金额认不出来——这里两个都要按值纠正。
+        two = Path(tmp) / "交易日与时间.xlsx"
+        pd.DataFrame({
+            "账号": ["755918593110503"] * 2,
+            "交易日": ["2025-10-09", "2025-10-14"],
+            "交易时间": ["17:09:29", "15:51:12"],
+            "借方金额": [1019.55, 0],
+            "贷方金额": [0, 5000],
+            "交易方名称": ["甲", "乙"],
+            "摘要": ["FOB费", "货款"],
+        }).to_excel(two, index=False)
+        real = J.read_bank(two, requires=J.BANK_REQUIRED)
+        check(real.schema.mapping.get("tx_date") == "交易日",
+              f"日期列认成了只有时分秒的那列：{real.schema.mapping}")
+        check(str(real.dates()[0])[:10] == "2025-10-09",
+              f"日期该取交易日：{list(real.dates())[:2]}")
+        check(real.schema.mapping.get("income") == "贷方金额"
+              and real.schema.mapping.get("expense") == "借方金额",
+              f"借/贷两列该当支出/收入：{real.schema.mapping}")
+        check(not real.schema.mapping.get("amount"),
+              f"借方金额被「交易金额」抢走了：{real.schema.mapping}")
+        # 老任务里存着 tx_date=交易时间：盖映射时也要按值纠正回来
+        fixed = J.fix_date_mapping(real.df, {"tx_date": "交易时间"})
+        check(fixed.get("tx_date") == "交易日",
+              f"人工映射里的时间列没有被纠正：{fixed}")
+
         broken = Path(tmp) / "缺字段.xlsx"
         pd.DataFrame({"流水日期": ["2025-01-03"], "金额": [100]}).to_excel(broken, index=False)
         try:

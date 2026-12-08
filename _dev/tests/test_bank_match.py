@@ -10,7 +10,8 @@
     ⑤ 没有候选     只有一边有剩余时复核阶段自动「无需复核」，不挡路
     ⑥ 多账户配对   两份流水按文件名配到两个科目，不会一笔流水配两次
     ⑦ 账号断写     科目名里账号被空格/括号断开（「75591 85931 10503」）也要配上
-    ⑧ 配不上       一份都没配上（两份通用文件名）→ read 阶段直接失败
+    ⑧ 日期认反     老任务把「交易时间」当日期时，盖映射后要按值改回「交易日」
+    ⑨ 配不上       一份都没配上（两份通用文件名）→ read 阶段直接失败
 
 用法：
     venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_match.py
@@ -253,7 +254,37 @@ def main() -> int:
           "另一个招行账户被误配（尾号只差几位）")
     check(pairing7["unpaired_units"] == 0, "账号断写不该算配不上")
 
-    print("\n=== ⑧ 一份都配不上 → read 直接失败 ===")
+    print("\n=== ⑧ 老任务把「交易时间」当日期：按值改回「交易日」 ===")
+    dated = tmp / "dated"
+    dated.mkdir(parents=True, exist_ok=True)
+    dated_journal = dated / "序时账.xlsx"
+    pd.DataFrame([
+        ("记-0001", "2025-10-09", "付货款", "银行存款", "招商银行深圳龙岗支行 75591 85931 10503", 0, 1000, "", "甲"),
+        ("记-0001", "2025-10-09", "付货款", "原材料", "原材料", 1000, 0, "", "甲"),
+    ], columns=JOURNAL_COLUMNS).to_excel(dated_journal, index=False)
+    dated_bank = dated / "招行流水.xlsx"
+    pd.DataFrame({
+        "交易日": ["2025-10-09"],
+        "交易时间": ["17:09:29"],
+        "借方金额": [1000],
+        "贷方金额": [0],
+        "交易方名称": ["甲"],
+        "摘要": ["货款"],
+    }).to_excel(dated_bank, index=False)
+    job6 = Job.create("bank_match", dated_journal, inputs={"bank": [dated_bank]},
+                      root=tmp / "jobs_dated",
+                      options={"bank_mapping": {"tx_date": "交易时间"}})
+    act = run_to_stop(job6)
+    facts6 = job6.stage_facts("read")
+    check((facts6.get("bank_mapping") or {}).get("tx_date") == "交易日",
+          f"日期列没按值纠正：{facts6.get('bank_mapping')}")
+    check(facts6.get("bank_bad_dates") == 0, f"纠正后不该有坏日期：{facts6.get('bank_bad_dates')}")
+    check(act["status"] in ("done", "awaiting_review"), f"该能往下跑：{act['status']}")
+    matched6 = read_book(job6.outputs()["result"])["核对结果"] if act["status"] == "done" else None
+    if matched6 is not None:
+        check(len(matched6) >= 1, "日期纠正后该配上一笔")
+
+    print("\n=== ⑨ 一份都配不上 → read 直接失败 ===")
     generic1 = folder / "流水1.xlsx"
     generic2 = folder / "流水2.xlsx"
     pd.DataFrame([("2025-01-05", "甲", 0, 10000, "货款", "X1")],
