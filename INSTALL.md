@@ -5,11 +5,11 @@
 | 目录 | 是什么 | 装吗 |
 |---|---|---|
 | **`core/`** | **运行时内核**：`ledger/`（读表、判桶、复核面、接上游）、`classify/`（桶表 + 规则 + 分类器）、`nn/`（模型推理，**交付物在这里**：`nn/_storage/`） | ✅ 必装 |
-| **`features/`** | **四个功能的实现**：`contra` / `cleaning` / `cashflow` / `entry_test`，每个目录自包含 | ✅ 用插件或命令行就装 |
+| **`features/`** | **五个功能的实现**：`contra` / `cleaning` / `cashflow` / `entry_test` / `bank_match`，每个目录自包含 | ✅ 用插件或命令行就装 |
 | `journal_io/` `accounting_domain/` `jobflow/` | 数据契约（字段字典、`Journal` 多视图、读写引擎）、阶段机与任务状态 | ✅ 必装 |
 | **`dsh_plugin/journal-workbench/`** | **DSH 插件**：`journal_*` 工具 + 「审计工作台」页面（左侧边栏 + 对话页签） | ✅ 要用工作台就装 |
 | `tools/train/` | 重训模型用的：微调循环、训练数据、分词可视化 | ⭕ 只有要重训才用 |
-| `bank_statement_matcher/` | 银行流水匹配（独立子项目，**还没接进 jobflow**） | ⭕ 暂时不装 |
+| `bank_statement_matcher/` | 银行流水匹配的算法引擎（`features/bank_match` 运行时 import 它） | ✅ 跑银行流水核对就要装 |
 | `_archive/` | 旧 Streamlit / FastAPI + React 界面、独立分发时的打包产物、模型副本、实验存储 | ❌ 不装（见 `_archive/README.md`） |
 
 ---

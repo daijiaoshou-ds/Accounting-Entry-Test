@@ -208,7 +208,7 @@ plugin_manager install_bundle
 改 Host 代码（`src/*.js`）要关一次再开插件；改 `client.js` 刷新页面即可。
 细节见 [`dsh_plugin/journal-workbench/README.md`](dsh_plugin/journal-workbench/README.md)。
 
-**四个功能串成一条管线。** 顺序是「对方科目分析 → 序时账清洗 → 现金流量表 / 会计分录测试」，
+**账务四个功能串成一条管线。** 顺序是「对方科目分析 → 序时账清洗 → 现金流量表 / 会计分录测试」，
 后一个自动接着前一个的产物，不用手选（同一任务里最近一次跑完的那个）：
 
 - **对方科目排在最前面**，是因为它不需要模型（纯算术穷举）。放在清洗后面的话，
