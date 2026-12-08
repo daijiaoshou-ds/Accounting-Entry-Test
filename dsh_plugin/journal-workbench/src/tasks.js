@@ -45,6 +45,14 @@ function summary(doc, runs) {
     domain: doc.domain || 'ledger',
     filename: doc.filename,
     file: doc.file,
+    // 角色化输入：银行流水核对要"序时账 + 流水"两份。老任务只有 file，
+    // 下面补一条 ledger，页面不用为两种形态各写一段。
+    inputs: Array.isArray(doc.inputs) && doc.inputs.length
+      ? doc.inputs.map((item) => ({
+        role: item.role, filename: item.filename, file: item.file,
+      }))
+      : [{ role: 'ledger', filename: doc.filename, file: doc.file }],
+    mappings: doc.mappings || (doc.mapping ? { ledger: doc.mapping } : {}),
     mapping: doc.mapping || {},
     bytes: doc.bytes || 0,
     sha256: doc.sha256 || '',
@@ -106,31 +114,67 @@ export function createTasks({ settings }) {
     return { tasks, jobs, trash: trashInfo(jobsDir) }
   }
 
-  async function save(agent, { file, name, mapping, domain }) {
-    const path = String(file || '').trim()
-    if (!path || !existsSync(path)) throw new Error(`文件不存在：${path}`)
+  async function save(agent, { file, name, mapping, files, mappings, domain }) {
+    // 两种调用形态：老的单文件 `{file, mapping}`；银行流水核对这类多输入
+    // `{files: [{role, file}], mappings: {role: {...}}}`。合成一张清单再往下走。
+    const list = []
+    if (Array.isArray(files)) {
+      for (const item of files) {
+        if (!item || !item.file) continue
+        const role = String(item.role || '').trim() || `input${list.length + 1}`
+        list.push({ role, path: String(item.file) })
+      }
+    }
+    if (!list.length && file) list.push({ role: 'ledger', path: String(file) })
+    if (!list.length) throw new Error('没有要保存的文件')
+
+    for (const item of list) {
+      if (!existsSync(item.path)) throw new Error(`文件不存在：${item.path}`)
+    }
     const { jobs: jobsDir } = await root(agent)
 
     const id = `task_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
     const folder = join(jobsDir, TASKS_DIR, id)
     mkdirSync(folder, { recursive: true })
 
-    // 文件名保持原样：导出产物叫 `<原名>_业务分类.xlsx`，别掺 ID
-    const filename = basename(path)
-    const target = join(folder, filename)
-    copyFileSync(path, target)
+    // 文件名保持原样：导出产物叫 `<原名>_业务分类.xlsx`，别掺 ID。两份文件同名时
+    // 第二份加角色前缀——覆盖掉一份是最坏的结果（谁都没发现）。
+    const inputs = []
+    for (const item of list) {
+      let filename = basename(item.path)
+      let target = join(folder, filename)
+      if (existsSync(target)) {
+        filename = `${item.role}_${filename}`
+        target = join(folder, filename)
+      }
+      copyFileSync(item.path, target)
+      inputs.push({
+        role: item.role,
+        filename,
+        file: target,
+        bytes: statSize(target),
+        sha256: sha256Of(target),
+      })
+    }
+
+    const primary = inputs.find((item) => item.role === 'ledger') || inputs[0]
+    const chosen = (mappings && typeof mappings === 'object') ? mappings : {}
+    const primaryMapping = (chosen[primary.role]
+      || (mapping && typeof mapping === 'object' ? mapping : {}))
 
     const doc = {
       id,
-      name: String(name || filename).trim() || filename,
+      name: String(name || primary.filename).trim() || primary.filename,
       // 层决定这份数据"是什么"：账务域 = 序时账，成本域 = 采购明细。
       // 缺省 ledger 是老调用方（命令行 / 早一版页面）的兼容。
       domain: String(domain || 'ledger').trim() || 'ledger',
-      filename,
-      file: target,
-      mapping: mapping && typeof mapping === 'object' ? mapping : {},
-      bytes: statSize(target),
-      sha256: sha256Of(target),
+      filename: primary.filename,
+      file: primary.file,
+      mapping: primaryMapping && typeof primaryMapping === 'object' ? primaryMapping : {},
+      mappings: { ...chosen, [primary.role]: primaryMapping || {} },
+      inputs,
+      bytes: statSize(primary.file),
+      sha256: sha256Of(primary.file),
       created_at: new Date().toISOString(),
     }
     // 配好就跑一次：解析这份账 + 算科目组合。之后所有功能都从这里载入

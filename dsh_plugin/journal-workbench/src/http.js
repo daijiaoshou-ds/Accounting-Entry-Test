@@ -186,7 +186,10 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
       }
       if (route === '/start') {
         const value = await ops.startRaw(payload, who)
-        await cleanupIncoming(payload.file, settings, who)
+        // 上传的临时文件（可能不止一份）在 create 之后就没人用了
+        for (const path of inputPaths(payload)) {
+          await cleanupIncoming(path, settings, who)
+        }
         return json({ ok: true, job_id: value.job_id, input: value.input })
       }
       if (route === '/decide') {
@@ -213,7 +216,9 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
         // 只在 /start 里清过是不对的：从任务起跑时 file 是任务目录里的那份，
         // 永远走不到清理，于是每建一个任务就在 .incoming 里留一份整账。
         const task = await tasks.save(who, payload)
-        await cleanupIncoming(payload.file, settings, who)
+        for (const path of inputPaths(payload)) {
+          await cleanupIncoming(path, settings, who)
+        }
         return json({ ok: true, task })
       }
       if (route === '/tasks/delete') {
@@ -270,6 +275,18 @@ async function cleanupIncoming(file, settings, agent) {
   } catch {
     // 已经被删/没用过，忽略
   }
+}
+
+/** 一个请求里出现的全部上传路径（老形态 file + 新形态 files[]）。 */
+function inputPaths(payload) {
+  const paths = []
+  if (payload?.file) paths.push(payload.file)
+  if (Array.isArray(payload?.files)) {
+    for (const item of payload.files) {
+      if (item?.file) paths.push(item.file)
+    }
+  }
+  return paths
 }
 
 function resolveAgent(ctx, sessionId) {

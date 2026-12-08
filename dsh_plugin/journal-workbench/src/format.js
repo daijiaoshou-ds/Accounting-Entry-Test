@@ -47,6 +47,8 @@ export function formatFeatures(payload) {
   for (const feature of features) {
     lines.push('')
     lines.push(`${feature.id} · ${feature.name}${feature.description ? ` —— ${feature.description}` : ''}`)
+    const inputs = (feature.inputs || []).map((item) => item.label).filter(Boolean)
+    if (inputs.length) lines.push(`  输入：${inputs.join(' + ')}`)
     const requires = (feature.requires || []).join('、') || '（无）'
     lines.push(`  必需字段：${requires}`)
     const stages = (feature.stages || []).map((stage) => (
@@ -61,6 +63,10 @@ export function formatFeatures(payload) {
 }
 
 export function formatInspect(payload) {
+  // 银行流水核对一次看两份表：各自一段，标签带角色名，别让人以为是一份表的字段
+  if (Array.isArray(payload?.inputs)) {
+    return payload.inputs.map((item) => formatInspect(item)).join('\n\n')
+  }
   const fields = payload?.fields || []
   const lines = [
     `${payload.filename} · ${num(payload.rows)} 行 · ${(payload.columns || []).length} 列 · 引擎 ${payload.engine || '?'}`,
@@ -88,9 +94,11 @@ export function formatInspect(payload) {
 }
 
 export function formatStart(payload) {
+  const files = Array.isArray(payload?.inputs) && payload.inputs.length
+    ? payload.inputs.map((item) => item.filename).filter(Boolean).join(' + ')
+    : payload?.input?.filename || ''
   return [
-    `任务 ${payload.job_id} 已建：${payload.feature_name || payload.feature} · `
-    + `${payload?.input?.filename || ''}`,
+    `任务 ${payload.job_id} 已建：${payload.feature_name || payload.feature} · ${files}`,
     '程序阶段在后台跑，用 journal_next 看进度（1 万行约 4 分钟，6 万行更久）。',
   ].join('\n')
 }

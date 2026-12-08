@@ -134,12 +134,21 @@ export function createOps(settings, runner, notifier, tasks) {
     return clamp(formatFeatures(value))
   }
 
-  async function inspect({ file, feature, domain }, agent) {
-    return clamp(formatInspect(await inspectRaw({ file, feature, domain }, agent)))
+  async function inspect({ file, feature, domain, role, bank }, agent) {
+    // 银行流水核对要两份表：给 `bank` 就一次看两份，各自用自己那份字段空间
+    // （账看借方/贷方，流水看收入/支出），不混在同一张映射表里。
+    if (bank) {
+      const base = { feature, domain }
+      const parts = []
+      parts.push(await inspectRaw({ ...base, file, role: role || 'ledger' }, agent))
+      parts.push(await inspectRaw({ ...base, file: bank, role: 'bank' }, agent))
+      return clamp(formatInspect({ inputs: parts }))
+    }
+    return clamp(formatInspect(await inspectRaw({ file, feature, domain, role }, agent)))
   }
 
   /** 和 `inspect` 同一个动作，只是把原始 JSON 交出去（页面要用它画映射表）。 */
-  async function inspectRaw({ file, feature, domain }, agent) {
+  async function inspectRaw({ file, feature, domain, role }, agent) {
     const ctx = await ctxFor(agent)
     const target = resolveInput(file, ctx.repo)
     // 按域看表：字段空间是一个域的（5–8 个），不是二十个功能并集的几百个。
@@ -148,17 +157,24 @@ export function createOps(settings, runner, notifier, tasks) {
     const domainId = String(domain || '').trim()
     if (domainId) args.push('--domain', domainId)
     else args.push('--feature', String(feature || 'cleaning').trim())
+    // 一个域有几个输入角色时，角色决定认哪套字段（序时账 / 银行流水）
+    const roleId = String(role || '').trim()
+    if (roleId) args.push('--role', roleId)
     return call(ctx, args, 300_000)
   }
 
   // ── 建任务 ──────────────────────────────────────────────────────────────
 
-  async function start({ feature, file, upstream, mapping, max_review, task }, agent) {
-    return clamp(formatStart(await startRaw({ feature, file, upstream, mapping, max_review, task }, agent)))
+  async function start({ feature, file, bank, inputs, upstream, mapping,
+                          bank_mapping, max_review, task }, agent) {
+    return clamp(formatStart(await startRaw({
+      feature, file, bank, inputs, upstream, mapping, bank_mapping, max_review, task,
+    }, agent)))
   }
 
   /** 建任务并在后台起跑，返回 `journal create` 的原始 payload（页面要 job_id）。 */
-  async function startRaw({ feature, file, upstream, mapping, max_review, task }, agent) {
+  async function startRaw({ feature, file, bank, inputs, upstream, mapping,
+                            bank_mapping, max_review, task }, agent) {
     const featureId = String(feature || '').trim()
     if (!featureId) throw new JournalError('要给 feature；先用 journal_features 看有哪些功能。')
 
@@ -176,9 +192,24 @@ export function createOps(settings, runner, notifier, tasks) {
       )
     }
 
+    // 角色化输入：页面从任务里带 `inputs`（按 role 的绝对路径），agent 侧给 `bank`。
+    // 主文件仍走位置参数，其余角色走 `--input 角色=文件`——两种调用方一个入口。
+    const given = Array.isArray(inputs)
+      ? inputs.filter((item) => item && item.file).map((item) => ({
+        role: String(item.role || '').trim(),
+        file: String(item.file),
+      }))
+      : []
+    if (!given.length && bank) given.push({ role: 'bank', file: String(bank) })
+    const ledgerFile = file || (given.find((item) => item.role === 'ledger') || {}).file
+
     const args = ['create']
-    if (file) args.push(resolveInput(file, ctx.repo))
+    if (ledgerFile) args.push(resolveInput(ledgerFile, ctx.repo))
     args.push('--feature', featureId)
+    for (const item of given) {
+      if (!item.role || item.role === 'ledger') continue
+      args.push('--input', `${item.role}=${resolveInput(item.file, ctx.repo)}`)
+    }
 
     // 上游：功能自己声明能接谁（`accepts_upstream`），这份账上那个功能跑完了就
     // 默认接上。不接的话现金流会把"业务分类"重算一遍，再问一遍已经判过的桶——
@@ -208,6 +239,9 @@ export function createOps(settings, runner, notifier, tasks) {
     if (max_review) args.push('--max-review', String(Math.max(1, Math.floor(Number(max_review)))))
     const map = normalizeMapping(mapping)
     if (map) args.push('--mapping', JSON.stringify(map))
+    // 流水那份表的映射单独传：两份表字段空间不同，混进 --mapping 会被账那边误用
+    const flowMap = normalizeMapping(bank_mapping)
+    if (flowMap) args.push('--bank-mapping', JSON.stringify(flowMap))
 
     // `create` 只建不跑：先拿到 job_id，才能在它跑的同时查状态（`run` 会阻塞到复核位）
     const value = await call(ctx, args, 300_000)

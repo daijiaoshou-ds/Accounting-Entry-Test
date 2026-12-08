@@ -448,7 +448,8 @@ def cmd_create(args) -> Dict[str, Any]:
     return {"ok": True, "job_id": job.id, "dir": str(job.dir),
             "feature": job.state["feature"],
             "feature_name": job.state.get("feature_name"),
-            "status": job.status, "input": job.state.get("input")}
+            "status": job.status, "input": job.state.get("input"),
+            "inputs": job.input_entries}
 
 
 def cmd_run(args) -> Dict[str, Any]:

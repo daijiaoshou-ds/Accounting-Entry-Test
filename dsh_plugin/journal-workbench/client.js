@@ -51,6 +51,8 @@ window.__ModuleLoader__.load({
         pickDomain: '你要处理什么数据？',
         pickDomainHint: '一份数据配一次；同一层下的功能都从这份数据起跑',
         uploadTo: '上传{name}',
+        changeFile: '换文件',
+        needFiles: '还差：{names}',
         changeDomain: '换一层',
         reqDone: '必需字段已识别',
         reqMissing: '还缺',
@@ -236,6 +238,8 @@ window.__ModuleLoader__.load({
         pickDomain: 'What data are you working on?',
         pickDomainHint: 'Configure it once; every feature in that layer runs on it',
         uploadTo: 'Upload {name}',
+        changeFile: 'Change file',
+        needFiles: 'Missing: {names}',
         changeDomain: 'Switch layer',
         reqDone: 'Required fields found',
         reqMissing: 'Still missing',
@@ -955,6 +959,11 @@ window.__ModuleLoader__.load({
   font-size:13.5px;
   transition:border-color .22s var(--jw-ease),background .22s var(--jw-ease)}
 .jw-drop:hover{border-color:var(--jw-brand);background:var(--jw-brand-soft)}
+/* 一个输入角色一块：账务层只有一块，银行流水核对是两块（账 + 流水）。
+   分隔线用虚线，读起来是"同一张表单里的两段"，不是两个独立卡片。 */
+.jw-inputblock{border-top:1px dashed var(--jw-line-strong);padding-top:12px;margin-top:12px}
+.jw-inputblock:first-child{border-top:none;padding-top:0;margin-top:0}
+.jw-inputlist{margin-top:4px}
 .jw-map{display:grid;grid-template-columns:minmax(96px,140px) minmax(0,1fr) auto;
   gap:8px 10px;align-items:center}
 .jw-map .jw-req{color:var(--jw-bad);margin-left:2px}
@@ -1981,66 +1990,111 @@ window.__ModuleLoader__.load({
      * 建任务和配账是同一步：没有账的任务没意义，半截的任务不落地。
      */
 
-    /** 新建任务：起名字 → 传账 → 认字段 → 创建。 */
+    /** 新建任务：起名字 → 按域声明的输入角色逐份传文件 → 认字段 → 创建。
+     *
+     * 输入**不由前端写死**：`domain.inputs` 说几份就是几份（账务层 1 份，
+     * 银行流水核对 2 份）。每个角色各读各的表、各确认各的映射——序时账看
+     * 借方/贷方，流水看收入/支出，混成一张表单只会让人对着错的字段名选列。
+     */
     function TaskCreate({ api, t, domains, features, initialDomain, onCreated, onError, setBusy, busy }) {
-      // 层先定，文件后传：层决定"上传的是什么"（序时账 / 采购明细），
+      // 层先定，文件后传：层决定"上传的是什么"（序时账 / 银行流水），
       // 也决定读表时看哪几个字段（域契约，5–8 个，不是所有功能的并集）。
       const [domainId, setDomainId] = useState(String(initialDomain || ""))
-      const [uploaded, setUploaded] = useState(null)
-      const [inspect, setInspect] = useState(null)
-      const [mapping, setMapping] = useState({})
+      // 一个输入角色一份：{uploaded, inspect, mapping}
+      const [slots, setSlots] = useState({})
       const [name, setName] = useState("")
-      const [working, setWorking] = useState("")
+      const [working, setWorking] = useState("")     // 正在读表的是哪个角色
       // 默认折叠：正常情况下一行"必需 4/4 已识别"就够了，不该让人先看一屏下拉
       const [adjust, setAdjust] = useState(false)
       // 配账时归一化之后仍不是标准一级科目的写法：先让人对一遍，再往下跑
       const [align, setAlign] = useState(null)
-      const inputRef = useRef(null)
 
       const domain = (domains || []).find((item) => item.id === domainId) || null
-      const input = domain?.inputs?.[0] || null
+      const inputs = domain?.inputs || []
       // 这一层有没有能跑的功能：没有就不让建，免得建出一份没人能跑的数据
       const ready = (features || []).some(
         (item) => item.domain === domainId && item.available !== false)
 
       const reset = () => {
-        setUploaded(null)
-        setInspect(null)
-        setMapping({})
+        setSlots({})
         setAdjust(false)
-        if (inputRef.current) inputRef.current.value = ""
       }
 
-      const pick = useCallback(async (file) => {
+      const stripExt = (filename) => String(filename || "").replace(/\.(xlsx|xls|xlsm|csv)$/i, "")
+
+      const pick = useCallback(async (role, file) => {
         if (!file || !domain) return
-        setWorking(t("inspecting"))
+        setWorking(role)
         onError("")
         try {
           const up = await api.upload(file)
-          setUploaded(up)
-          // 名字默认取文件名（去掉扩展名）：多数人就叫"序时账1"
-          setName((current) => current || String(up.name || "").replace(/\.(xlsx|xls|xlsm|csv)$/i, ""))
-          const data = await api.post("/inspect", { file: up.path, domain: domain.id })
-          setInspect(data.inspect)
-          setMapping(data.inspect.suggested_mapping || {})
+          // 名字默认取第一份的文件名（去掉扩展名）：多数人就叫"序时账1"
+          setName((current) => current || stripExt(up.name))
+          const data = await api.post("/inspect", { file: up.path, domain: domain.id, role })
+          setSlots((current) => ({
+            ...current,
+            [role]: {
+              uploaded: up,
+              inspect: data.inspect,
+              mapping: data.inspect.suggested_mapping || {},
+            },
+          }))
           // 缺字段就直接展开：还要再点一次才看见缺什么，等于没提示
-          setAdjust((data.inspect.missing || []).length > 0)
+          if ((data.inspect.missing || []).length) setAdjust(true)
         } catch (error) {
-          setInspect(null)
+          setSlots((current) => {
+            const next = { ...current }
+            delete next[role]
+            return next
+          })
           onError(`${t("loadFailed")}: ${error.message}`)
         } finally {
           setWorking("")
         }
       }, [api, domain, onError, t])
 
+      const setField = (role, key, value) => {
+        setSlots((current) => {
+          const slot = current[role]
+          if (!slot) return current
+          const mapping = { ...slot.mapping }
+          if (value) mapping[key] = value
+          else delete mapping[key]
+          return { ...current, [role]: { ...slot, mapping } }
+        })
+      }
+
+      const clearSlot = (role) => {
+        setSlots((current) => {
+          const next = { ...current }
+          delete next[role]
+          return next
+        })
+      }
+
+      const missingOf = (role) => {
+        const slot = slots[role]
+        if (!slot) return []
+        const mapping = slot.mapping || {}
+        return (slot.inspect?.required || []).filter((item) => !mapping[item.key])
+      }
+      const missingAll = inputs.flatMap((item) => missingOf(item.role)
+        .map((field) => ({ role: item.role, label: field.label })))
+      const notUploaded = inputs.filter((item) => !slots[item.role]?.uploaded)
+      const canCreate = !!domain && inputs.length > 0
+        && notUploaded.length === 0 && missingAll.length === 0
+
       const create = useCallback(async () => {
-        if (!uploaded || !domain) return
+        if (!canCreate) return
         setBusy(true)
         onError("")
         try {
-          const data = await api.post("/tasks", {
-            file: uploaded.path, name: name || uploaded.name, mapping, domain: domain.id,
-          })
+          const files = inputs.map((item) => ({
+            role: item.role, file: slots[item.role].uploaded.path,
+          }))
+          const mappings = Object.fromEntries(inputs.map((item) => (
+            [item.role, slots[item.role].mapping || {}])))
+          const data = await api.post("/tasks", { files, mappings, name, domain: domain.id })
           reset()
           setName("")
           // 归一化之后还有对不上的科目：先停下让人对一遍（这一步改的是全局别名表，
@@ -2055,7 +2109,7 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy(false)
         }
-      }, [api, uploaded, name, mapping, domain, onCreated, onError, setBusy, t])
+      }, [api, domain, inputs, slots, name, canCreate, onCreated, onError, setBusy])
 
       // 把选好的对应关系写进别名表，然后重新解析这份账（还剩的继续对）
       const applySubjects = useCallback(async () => {
@@ -2100,6 +2154,8 @@ window.__ModuleLoader__.load({
           h("div", { className: "jw-domcards" }, (domains || []).map((item) => {
             const live = (features || []).some(
               (feature) => feature.domain === item.id && feature.available !== false)
+            const labels = (item.inputs || []).map((input) => input.label)
+              .filter(Boolean).join(" + ")
             return h("button", {
               key: item.id,
               className: `jw-domcard${live ? "" : " off"}`,
@@ -2108,7 +2164,7 @@ window.__ModuleLoader__.load({
             h("span", { className: "jw-domcard-name" }, item.name),
             item.description && h("span", { className: "jw-domcard-desc" }, item.description),
             h("span", { className: "jw-domcard-meta" },
-              `${fill(t("uploadTo"), { name: item.inputs?.[0]?.label || t("file") })}`
+              `${fill(t("uploadTo"), { name: labels || t("file") })}`
               + ` · ${fill(t("domainCount"), { n: (item.features || []).length })}`),
             !live && h("span", { className: "jw-domcard-meta" }, t("soon")))
           })))
@@ -2155,40 +2211,94 @@ window.__ModuleLoader__.load({
             }, t("alignSkip"))))
       }
 
-      const required = inspect?.required || []
-      const optional = inspect?.optional || []
-      const unused = inspect?.unused || []
-      const columns = inspect?.columns || []
-      const preview = inspect?.preview || []
-      // 缺哪些：以"当前选择"为准，服务端给的 status 只是初值（人改过就不准了）
-      const miss = required.filter((item) => !mapping[item.key])
-      // 样例跟着选择走：选了别的列也能立刻看到那列长什么样
-      const samplesOf = (column) => {
-        if (!column) return ""
-        const values = preview.map((row) => row[column])
-          .filter((value) => value !== null && value !== undefined && String(value) !== "nan")
-        return values.slice(0, 2).map((value) => String(value)).join(" / ")
-      }
-      const fieldRow = (item) => h(React.Fragment, { key: item.key },
-        h("span", { className: "jw-muted jw-small" }, item.label,
-          item.required && h("span", { className: "jw-req" }, "*")),
-        h("select", {
-          className: "jw-select",
-          value: mapping[item.key] || "",
-          onChange: (event) => {
-            const value = event.target.value
-            setMapping((current) => {
-              const next = { ...current }
-              if (value) next[item.key] = value
-              else delete next[item.key]
-              return next
-            })
+      /** 一个输入角色的上传 + 认字段。单输入域渲染出来和以前一样，只是套了一层。 */
+      const slotBlock = (input) => {
+        const slot = slots[input.role] || null
+        const inspect = slot?.inspect || null
+        const mapping = slot?.mapping || {}
+        const required = inspect?.required || []
+        const optional = inspect?.optional || []
+        const unused = inspect?.unused || []
+        const columns = inspect?.columns || []
+        const preview = inspect?.preview || []
+        const miss = required.filter((item) => !mapping[item.key])
+        const samplesOf = (column) => {
+          if (!column) return ""
+          const values = preview.map((row) => row[column])
+            .filter((value) => value !== null && value !== undefined && String(value) !== "nan")
+          return values.slice(0, 2).map((value) => String(value)).join(" / ")
+        }
+        const fieldRow = (item) => h(React.Fragment, { key: `${input.role}:${item.key}` },
+          h("span", { className: "jw-muted jw-small" }, item.label,
+            item.required && h("span", { className: "jw-req" }, "*")),
+          h("select", {
+            className: "jw-select",
+            value: mapping[item.key] || "",
+            onChange: (event) => setField(input.role, item.key, event.target.value),
           },
-        },
-        h("option", { value: "" }, "—"),
-        columns.map((column) => h("option", { key: column, value: column }, column))),
-        h("span", { className: "jw-muted jw-small" },
-          samplesOf(mapping[item.key]) || (item.samples || []).slice(0, 2).join(" / ")))
+          h("option", { value: "" }, "—"),
+          columns.map((column) => h("option", { key: column, value: column }, column))),
+          h("span", { className: "jw-muted jw-small" },
+            samplesOf(mapping[item.key]) || (item.samples || []).slice(0, 2).join(" / ")))
+
+        return h("section", { key: input.role, className: "jw-inputblock" },
+          h("div", { className: "jw-row", style: { marginBottom: 6 } },
+            h("span", { className: "jw-chip" }, input.label),
+            h("span", { className: "jw-muted jw-small" }, input.hint || ".xlsx / .xls / .csv"),
+            h("span", { className: "jw-spacer" }),
+            inspect && h("button", {
+              className: "jw-btn jw-btn-ghost jw-btn-tiny",
+              onClick: () => clearSlot(input.role),
+            }, t("changeFile"))),
+
+          !inspect && h("label", { className: "jw-drop" },
+            h("input", {
+              type: "file", accept: ".xlsx,.xls,.xlsm,.csv",
+              style: { display: "none" },
+              onChange: (event) => {
+                const file = event.target.files?.[0]
+                if (file) pick(input.role, file)
+                event.target.value = ""
+              },
+            }),
+            h("div", null, fill(t("uploadTo"), { name: input.label || t("file") })),
+            h("div", { className: "jw-muted jw-small" },
+              input.hint || ".xlsx / .xls / .csv")),
+          working === input.role && h("div", {
+            className: "jw-muted jw-small", style: { marginTop: 8 },
+          }, t("inspecting")),
+
+          inspect && h("div", null,
+            h("div", { className: "jw-row", style: { marginBottom: 10 } },
+              h("strong", null, inspect.filename),
+              h("span", { className: "jw-muted jw-small" },
+                `${fmtNumber(inspect.rows)} ${t("rows")} · ${columns.length} 列`)),
+
+            // 配置页第一行就是结论：认全了就不展开，缺了自动展开
+            h("div", { className: "jw-maphead" },
+              h("span", { className: `jw-chip${miss.length ? " warn" : " on"}` },
+                miss.length
+                  ? `${t("reqMissing")} ${miss.length}`
+                  : `${t("reqDone")} ${required.length}/${required.length}`),
+              miss.length > 0 && h("span", { className: "jw-muted jw-small" },
+                miss.map((item) => item.label).join("、")),
+              h("span", { className: "jw-spacer" }),
+              h("button", {
+                className: "jw-btn jw-btn-ghost jw-btn-tiny",
+                onClick: () => setAdjust((value) => !value),
+              }, adjust ? t("fold") : t("expand"))),
+
+            // 表单只放"要确认的"：必需字段，加上人主动展开时才出现的可选字段
+            (adjust || miss.length > 0) && h("div", { className: "jw-map" },
+              required.concat(adjust ? optional : []).map(fieldRow)),
+
+            // 其余列默认"不参与"——这就是配置量不随列数增长的原因
+            unused.length > 0 && h("div", { className: "jw-unused" },
+              h("b", null, `${unused.length} ${t("unusedCols")}`), "：",
+              unused.slice(0, 8).map((item) => item.column).join("、"),
+              unused.length > 8 ? ` 等 ${unused.length} 列` : "",
+              ` —— ${t("unusedHint")}`)))
+      }
 
       return h("div", { className: "jw-card" },
         h("header", null,
@@ -2212,64 +2322,16 @@ window.__ModuleLoader__.load({
             onChange: (event) => setName(event.target.value),
           })),
 
-        !inspect && h("div", null,
-          h("label", { className: "jw-drop" },
-            h("input", {
-              ref: inputRef, type: "file", accept: ".xlsx,.xls,.xlsm,.csv",
-              style: { display: "none" },
-              onChange: (event) => {
-                const file = event.target.files?.[0]
-                if (file) pick(file)
-              },
-            }),
-            // 上传标的由层的输入角色生成，前端不写死"序时账"
-            h("div", null, fill(t("uploadTo"), { name: input?.label || t("file") })),
-            h("div", { className: "jw-muted jw-small" },
-              input?.hint || ".xlsx / .xls / .csv")),
-          working && h("div", { className: "jw-muted jw-small", style: { marginTop: 8 } }, working)),
+        h("div", { className: "jw-inputlist" }, inputs.map(slotBlock)),
 
-        inspect && h("div", null,
-          h("div", { className: "jw-row", style: { marginBottom: 10 } },
-            h("strong", null, inspect.filename),
-            h("span", { className: "jw-muted jw-small" },
-              `${fmtNumber(inspect.rows)} ${t("rows")} · ${columns.length} 列`),
-            h("span", { className: "jw-spacer" }),
-            h("button", {
-              className: "jw-btn jw-btn-ghost",
-              onClick: () => { setInspect(null); setUploaded(null) },
-            }, t("cancel"))),
-
-          // 配置页第一行就是结论：认全了就不展开，缺了自动展开
-          h("div", { className: "jw-maphead" },
-            h("span", { className: `jw-chip${miss.length ? " warn" : " on"}` },
-              miss.length
-                ? `${t("reqMissing")} ${miss.length}`
-                : `${t("reqDone")} ${required.length}/${required.length}`),
-            miss.length > 0 && h("span", { className: "jw-muted jw-small" },
-              miss.map((item) => item.label).join("、")),
-            h("span", { className: "jw-spacer" }),
-            h("button", {
-              className: "jw-btn jw-btn-ghost jw-btn-tiny",
-              onClick: () => setAdjust((value) => !value),
-            }, adjust ? t("fold") : t("expand"))),
-
-          // 表单只放"要确认的"：必需字段，加上人主动展开时才出现的可选字段
-          (adjust || miss.length > 0) && h("div", { className: "jw-map" },
-            required.concat(adjust ? optional : []).map(fieldRow)),
-
-          // 其余列默认"不参与"——这就是配置量不随列数增长的原因
-          unused.length > 0 && h("div", { className: "jw-unused" },
-            h("b", null, `${unused.length} ${t("unusedCols")}`), "：",
-            unused.slice(0, 8).map((item) => item.column).join("、"),
-            unused.length > 8 ? ` 等 ${unused.length} 列` : "",
-            ` —— ${t("unusedHint")}`),
-
-          h("div", { className: "jw-actions" },
-            h("button", {
-              className: "jw-btn jw-btn-primary",
-              disabled: miss.length > 0 || !!working || !!busy || !ready,
-              onClick: create,
-            }, busy ? t("creating") : t("taskCreate")))))
+        h("div", { className: "jw-actions" },
+          notUploaded.length > 0 && h("span", { className: "jw-muted jw-small" },
+            fill(t("needFiles"), { names: notUploaded.map((item) => item.label).join("、") })),
+          h("button", {
+            className: "jw-btn jw-btn-primary",
+            disabled: !canCreate || !!working || !!busy || !ready,
+            onClick: create,
+          }, busy ? t("creating") : t("taskCreate"))))
     }
 
     /**
@@ -2946,17 +3008,23 @@ window.__ModuleLoader__.load({
           onOpen: () => openFeature(feature.id),
         })
 
+        // 一个任务只能跑它那份数据支持的功能：账务任务里没有银行流水，
+        // 摆出「银行流水匹配」的卡片只会让人点进去、跑到 read 才报"缺流水"。
+        const visibleFeatures = task
+          ? features.filter((feature) => !feature.domain || feature.domain === task.domain)
+          : features
+
         // 按层分组：层的顺序和成员都来自后端的域契约（`journal_io/contracts.py`）。
         // 前端不维护第二份清单——否则加功能要改两处，迟早对不上。
         const seen = new Set()
         const groups = (domains.length ? domains : [{ id: '', name: t('sectionFeature'), features: [] }])
           .map((item) => {
-            const items = features.filter((feature) => feature.domain === item.id
+            const items = visibleFeatures.filter((feature) => feature.domain === item.id
               || (!!item.features?.includes(feature.id)))
             items.forEach((feature) => seen.add(feature.id))
             return { domain: item, items }
           })
-        const orphan = features.filter((feature) => !seen.has(feature.id))
+        const orphan = visibleFeatures.filter((feature) => !seen.has(feature.id))
         if (orphan.length) groups.push({ domain: { id: '', name: t('sectionFeature'), solo: true }, items: orphan })
 
         groups.filter((group) => group.items.length).forEach((group) => {
@@ -3010,10 +3078,17 @@ window.__ModuleLoader__.load({
         setBusy(true)
         setError('')
         try {
+          // 任务里存着这个功能要的全部输入（账务层一份；银行流水核对两份）。
+          // 按 role 传过去，后端只管拼 `--input 角色=路径`，不再按文件数猜。
+          const inputs = Array.isArray(task.inputs) && task.inputs.length
+            ? task.inputs.map((item) => ({ role: item.role, file: item.file }))
+            : [{ role: 'ledger', file: task.file }]
           const data = await api.post('/start', {
             feature: featureId,
             file: task.file,
+            inputs,
             mapping: task.mapping || {},
+            bank_mapping: (task.mappings || {}).bank || {},
             task: task.id,
           })
           setJobId(data.job_id)

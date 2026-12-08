@@ -324,6 +324,43 @@ check(top.topPad + (top.last - top.first) * 26 + top.bottomPad === TOTAL * 26,
 const huge = I.windowOf({ scrollTop: 99999999, boxH: BOX, headH: HEAD, total: 40 })
 check(huge.last === 40 && huge.first <= 40, '总行数比一屏还少时窗口算飞了')
 
+// ── ⑦ 新建任务：按域声明的输入角色渲染上传槽（银行流水核对要两份）──
+// 前端不写死"一份账"：`domain.inputs` 说几份就几份，每份各认各的字段。
+const bankDomain = {
+  id: 'bank', name: '银行流水核对', description: '一份序时账 + 一份银行流水',
+  inputs: [
+    { role: 'ledger', label: '序时账', hint: '凭证号 / 一级科目 / 借方 / 贷方' },
+    { role: 'bank', label: '银行流水', hint: '交易日期 / 交易方 / 收入 / 支出' },
+  ],
+  features: ['bank_match'],
+}
+const bankFeature = {
+  id: 'bank_match', name: '银行流水匹配', domain: 'bank', available: true,
+  inputs: [{ role: 'ledger', label: '序时账' }, { role: 'bank', label: '银行流水' }],
+  stages: [],
+}
+const createForm = render(React.createElement(I.TaskCreate, {
+  api, t, domains: [bankDomain], features: [bankFeature], initialDomain: 'bank',
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(createForm.includes('上传序时账') && createForm.includes('上传银行流水'),
+  '两个输入角色没有各给一个上传槽')
+check(createForm.includes('还差：序时账、银行流水'),
+  '没提示还差哪几份文件（两份都没传时）')
+
+const ledgerDomain = {
+  id: 'ledger', name: '序时账处理',
+  inputs: [{ role: 'ledger', label: '序时账', hint: '凭证号 / 一级科目 / 借方 / 贷方' }],
+  features: ['cleaning'],
+}
+const singleFeature = { id: 'cleaning', name: '序时账清洗', domain: 'ledger', available: true, stages: [] }
+const singleForm = render(React.createElement(I.TaskCreate, {
+  api, t, domains: [ledgerDomain], features: [singleFeature], initialDomain: 'ledger',
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(singleForm.includes('上传序时账'), '单输入域的上传槽没了')
+check(!singleForm.includes('上传银行流水'), '单输入域多出了一个流水槽')
+
 console.log(failures.length
   ? `\n${failures.map((item) => `FAIL ${item}`).join('\n')}`
   : '✅ 离线渲染全部通过')

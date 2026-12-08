@@ -19,13 +19,22 @@ export function createTools(ops) {
 
     textTool({
       name: 'journal_inspect',
-      description: '读一份序时账，报列名、建议的字段映射、必需字段缺哪些。建任务前先看这个，'
-        + '确认后用 journal_start 的 mapping 传回。不加载模型。',
+      description: '读一份表，报列名、建议的字段映射、必需字段缺哪些。建任务前先看这个，'
+        + '确认后用 journal_start 的 mapping 传回。不加载模型。'
+        + '银行流水核对要两份表：把流水路径放在 bank 里，一次看两份，各自一套字段空间。',
       parameters: {
         type: 'object',
         properties: {
           file: { type: 'string', description: '序时账文件路径（绝对路径，或相对项目根）' },
+          bank: {
+            type: 'string',
+            description: '银行流水文件路径；给了就同时看两份（流水用交易日期/交易方/收支两列那套字段）',
+          },
           feature: { type: 'string', description: '功能 id，决定必需字段；默认 cleaning' },
+          role: {
+            type: 'string',
+            description: '域里的输入角色（银行流水核对：ledger / bank）；只查一份时用',
+          },
         },
         required: ['file'],
         additionalProperties: false,
@@ -41,13 +50,21 @@ export function createTools(ops) {
         properties: {
           feature: { type: 'string', description: '功能 id（journal_features 列出的）' },
           file: { type: 'string', description: '序时账文件路径；给了 upstream 时可以不给' },
+          bank: {
+            type: 'string',
+            description: '银行流水文件路径（只有 bank_match 这类两个输入的功能才需要）',
+          },
           upstream: {
             type: 'string',
             description: '接着哪个已完成任务的 job_id 跑，跳过读表与分类；给了就不必再给 file',
           },
           mapping: {
             type: 'object',
-            description: '字段映射，canonical 名 → 列名，例如 {"voucher_id":"凭证字号"}；来自 journal_inspect',
+            description: '序时账字段映射，canonical 名 → 列名，例如 {"voucher_id":"凭证字号"}；来自 journal_inspect',
+          },
+          bank_mapping: {
+            type: 'object',
+            description: '银行流水字段映射，例如 {"income":"收入金额"}；来自 journal_inspect 的流水那一段',
           },
           max_review: { type: 'integer', description: '每个复核阶段最多给多少条待办，默认 100' },
           task: {

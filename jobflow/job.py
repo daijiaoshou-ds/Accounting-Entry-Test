@@ -255,7 +255,9 @@ class Job:
 
         if not provided:
             raise FileNotFoundError("没有输入文件：要么给来源文件，要么给 inputs")
-        if inputs is not None and roles:
+        # 域声明了几个输入角色就都要有。只在"多角色"时强制：单输入域的 source
+        # 已经落在主角色上了，不必再校验一次（老调用方不受影响）。
+        if roles and len(roles) > 1:
             missing = [label for role, label in roles if not provided.get(role)]
             if missing:
                 raise ValueError(
