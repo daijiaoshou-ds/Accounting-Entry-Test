@@ -218,6 +218,12 @@ def pair_accounts(accounts: Sequence[str], bank_table: pd.DataFrame,
 
     for unit in units:
         hint = unit["value"] or unit["filename"]
+        # 账上只有一个银行科目时，不管流水标的是哪个账户，都只能是它
+        if len(accounts) == 1:
+            only = accounts[0]
+            assigned[only].extend(unit["idx"])
+            sources[only].append(f"{unit['filename']}（账上只有一个银行科目）")
+            continue
         scored = sorted(((_score(account, hint), account) for account in accounts),
                         key=lambda item: (-item[0], item[1]))
         best = scored[0] if scored else (0, "")
@@ -226,11 +232,6 @@ def pair_accounts(accounts: Sequence[str], bank_table: pd.DataFrame,
             assigned[best[1]].extend(unit["idx"])
             sources[best[1]].append(
                 f"{unit['filename']}（{'账户列：' + unit['value'] if unit['value'] else '文件名'}）")
-            continue
-        if not unit["value"] and len(accounts) == 1:
-            only = accounts[0]
-            assigned[only].extend(unit["idx"])
-            sources[only].append(f"{unit['filename']}（只有一个银行科目）")
             continue
         pending.append(unit)
 
