@@ -265,11 +265,17 @@ def pair_accounts(accounts: Sequence[str], bank_table: pd.DataFrame,
         pending = []
 
     warnings: List[str] = []
-    for unit in pending:
-        where = f"账户「{unit['value']}」" if unit["value"] else f"文件「{unit['filename']}」"
+    # 科目多的时候别把 20 个名字全倒进一句报错：用户要的是"哪份流水没配上"和
+    # "怎么改"，不是一份科目清单（真账 20 个银行户，报错能占满一屏）。
+    shown = "、".join(accounts[:4]) + (f"…（共 {len(accounts)} 个）" if len(accounts) > 4 else "")
+    if pending:
+        wheres = "、".join(
+            f"「{unit['value']}」" if unit["value"] else f"文件「{unit['filename']}」"
+            for unit in pending[:4])
+        more = f" 等 {len(pending)} 份" if len(pending) > 4 else ""
         warnings.append(
-            f"流水{where}配不到银行明细科目（科目：{'、'.join(accounts)}），"
-            "这份流水没有参与匹配。按账户拆成多份、或让流水带「账户」列后再传。")
+            f"流水{wheres}{more}配不到银行明细科目（科目：{shown}），这些流水没有参与匹配。"
+            "按账户拆成多份、或让流水带「账户」列后再传。")
     empty = [account for account in accounts if not assigned[account]]
     if empty:
         # 一个科目一行会把日志/报告刷屏：15 个账户只传了 1 份流水时有 14 行。
