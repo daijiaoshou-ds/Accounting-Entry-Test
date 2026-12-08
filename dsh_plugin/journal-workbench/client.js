@@ -500,10 +500,6 @@ window.__ModuleLoader__.load({
 
     // ── 小工具 ────────────────────────────────────────────────────────────
 
-    const STATUS_ICON = {
-      done: '✓', skipped: '↷', awaiting: '⏸', running: '●', failed: '✕', pending: '○',
-    }
-
     function statusWord(t, status) {
       if (status === 'done') return t('done')
       if (status === 'awaiting_review') return t('awaiting')
@@ -1047,17 +1043,8 @@ window.__ModuleLoader__.load({
 .jw-mode:hover{border-color:var(--jw-line-strong)}
 .jw-mode.on{border-color:var(--jw-brand);background:var(--jw-brand-soft);
   box-shadow:0 0 0 3px var(--jw-brand-soft)}
-.jw-step{display:flex;gap:10px;padding:10px 0;border-bottom:1px dashed var(--jw-line);
-  align-items:flex-start}
-.jw-step:last-child{border-bottom:0;padding-bottom:0}
-.jw-step-body{min-width:0;display:flex;flex-direction:column;gap:2px}
 .jw-step-title{font-weight:600;font-size:13px}
 .jw-step-hint{font-size:12px;line-height:1.5;color:var(--jw-warn)}
-.jw-step-no{width:23px;height:23px;flex:none;border-radius:50%;display:flex;
-  align-items:center;justify-content:center;font-size:12px;
-  border:1px solid var(--jw-line-strong);color:var(--jw-dim);background:var(--jw-sunken)}
-.jw-step-no.ok{border-color:color-mix(in srgb,var(--jw-good) 50%,transparent);
-  color:var(--jw-good);background:color-mix(in srgb,var(--jw-good) 10%,transparent)}
 .jw-confirm{display:flex;gap:8px;align-items:center;flex-wrap:wrap;
   margin-top:12px;padding:10px 12px;border-radius:12px;
   background:var(--jw-sunken);border:1px dashed var(--jw-line-strong);font-size:13px}

@@ -124,19 +124,36 @@ const head = `<div class="jw-head">
   <button class="jw-btn jw-btn-ghost jw-side-toggle" aria-expanded="true">${icon('panel-right')}<span>任务</span><span class="jw-count">2</span></button>
 </div>`
 
-const shell = (main) => `<!doctype html><html lang="zh"><head><meta charset="utf-8">
-<style>
-/* 照 DSH 真实浅色主题：边框 token 近乎透明（这正是"看不见线"的根因），
-   品牌色接近黑，成功/警告是低饱和的绿与琥珀。预览必须用这一套，否则看不出问题。 */
-:root{
+// 深色变体：node _dev/tests/preview_client.mjs --dark
+// 两套 token 都是照 DSH 的取值模拟的，真机以 DSH 为准；这里只用来在改样式时
+// 提前看到"深色下会不会发光、会不会糊成一片"。
+const DARK = process.argv.includes('--dark')
+const SUFFIX = DARK ? '_dark' : ''
+const LIGHT_TOKENS = `:root{
   --dsw-alias-bg-base:#ffffff;--dsw-alias-bg-layer-1:#ffffff;--dsw-alias-bg-layer-2:#f6f7f8;
   --dsw-alias-label-primary:#1a1d21;--dsw-alias-label-secondary:#6b7280;
   --dsw-alias-border-l1:rgba(26,29,33,.03);--dsw-alias-border-l2:rgba(26,29,33,.07);
   --dsw-alias-brand-primary:#23262b;
   --dsw-alias-state-success-primary:#2f9e5e;--dsw-alias-state-warn-primary:#c98a1a;
   --dsw-alias-state-error-primary:#cf4438;
-}
-body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:#fff}
+}`
+const DARK_TOKENS = `:root{
+  --dsw-alias-bg-base:#14161a;--dsw-alias-bg-layer-1:#1b1e24;--dsw-alias-bg-layer-2:#22262d;
+  --dsw-alias-label-primary:#e8eaee;--dsw-alias-label-secondary:#9aa1ad;
+  --dsw-alias-border-l1:rgba(232,234,238,.04);--dsw-alias-border-l2:rgba(232,234,238,.08);
+  --dsw-alias-brand-primary:#e8eaee;
+  --dsw-alias-state-success-primary:#4cb782;--dsw-alias-state-warn-primary:#e0a93a;
+  --dsw-alias-state-error-primary:#e2635a;
+}`
+const TOKENS = DARK ? DARK_TOKENS : LIGHT_TOKENS
+const BODY_BG = DARK ? '#14161a' : '#fff'
+
+const shell = (main) => `<!doctype html><html lang="zh"><head><meta charset="utf-8">
+<style>
+/* 照 DSH 真实主题：边框 token 近乎透明（这正是"看不见线"的根因），
+   品牌色接近黑，成功/警告是低饱和的绿与琥珀。预览必须用这一套，否则看不出问题。 */
+${TOKENS}
+body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:${BODY_BG}}
 .jw-root{height:100vh}
 ${css}
 </style></head><body>
@@ -149,7 +166,7 @@ ${css}
 </div></body></html>`
 
 const home = shell(`${envc}${domains.map(domainHtml).join('')}`)
-const out = join(process.env.TEMP || '/tmp', 'jw_preview.html')
+const out = join(process.env.TEMP || '/tmp', `jw_preview${SUFFIX}.html`)
 writeFileSync(out, home, 'utf8')
 console.log(out)
 
@@ -201,7 +218,7 @@ const detail = renderToStaticMarkup(React.createElement(React.Fragment, null,
     },
   })))
 
-const out2 = join(process.env.TEMP || '/tmp', 'jw_preview_detail.html')
+const out2 = join(process.env.TEMP || '/tmp', `jw_preview_detail${SUFFIX}.html`)
 writeFileSync(out2, shell(detail), 'utf8')
 console.log(out2)
 
@@ -266,6 +283,6 @@ const create = `<div class="jw-stack">
   </div>
 </div>`
 
-const out3 = join(process.env.TEMP || '/tmp', 'jw_preview_create.html')
+const out3 = join(process.env.TEMP || '/tmp', `jw_preview_create${SUFFIX}.html`)
 writeFileSync(out3, shell(create), 'utf8')
 console.log(out3)
