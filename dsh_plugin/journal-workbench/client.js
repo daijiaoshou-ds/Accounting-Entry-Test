@@ -1391,7 +1391,78 @@ window.__ModuleLoader__.load({
   border-color:var(--jw-brand-line)}
 .jw-row-touched>td{background:color-mix(in srgb,var(--jw-brand) 8%,transparent)}
 .jw-btn-primary{box-shadow:0 1px 2px color-mix(in srgb,var(--jw-brand) 30%,transparent),
-  0 12px 22px -14px color-mix(in srgb,var(--jw-brand) 80%,transparent)}`
+  0 12px 22px -14px color-mix(in srgb,var(--jw-brand) 80%,transparent)}
+/* ──  氛围层：渐变晕染、玻璃质感、带色阴影  ───────────────────────── */
+/* 背景三处晕染：左上品牌、右上青绿、底部托底，卡片才有得浮 */
+.jw-split{background:
+  radial-gradient(900px 420px at 8% -10%,color-mix(in srgb,var(--jw-brand) 15%,transparent),transparent 60%),
+  radial-gradient(820px 380px at 96% -6%,color-mix(in srgb,var(--jw-brand-2) 10%,transparent),transparent 58%),
+  radial-gradient(760px 520px at 50% 112%,color-mix(in srgb,var(--jw-brand) 7%,transparent),transparent 60%),
+  var(--jw-sunken)}
+/* 页头：一条从左往右淡出的品牌带，标题放大一号 */
+.jw-head{background:
+  linear-gradient(90deg,color-mix(in srgb,var(--jw-brand) 11%,transparent),transparent 44%),
+  var(--dsw-alias-bg-base);
+  border-bottom-color:color-mix(in srgb,var(--jw-brand) 24%,var(--jw-line))}
+.jw-title{font-size:var(--jw-fs-22);font-weight:var(--jw-fw-display)}
+.jw-mark{width:30px;height:30px;border-radius:9px;
+  box-shadow:0 2px 12px -3px color-mix(in srgb,var(--jw-brand) 85%,transparent)}
+/* 卡片：半透明 + 顶部一线高光 + 带品牌味的阴影；支持才上毛玻璃 */
+.jw-card,.jw-side-card{
+  background:
+    linear-gradient(180deg,color-mix(in srgb,var(--jw-ink) 2.5%,transparent),transparent 38%),
+    color-mix(in srgb,var(--jw-surface) 92%,transparent);
+  border-color:color-mix(in srgb,var(--jw-ink) 10%,transparent);
+  box-shadow:0 1px 2px color-mix(in srgb,var(--jw-ink) 4%,transparent),
+    0 14px 30px -20px color-mix(in srgb,var(--jw-brand) 45%,transparent)}
+@supports ((backdrop-filter:blur(2px)) or (-webkit-backdrop-filter:blur(2px))){
+  .jw-card,.jw-side-card{
+    -webkit-backdrop-filter:blur(10px) saturate(1.15);
+    backdrop-filter:blur(10px) saturate(1.15)}
+}
+/* 功能卡：图标块渐变、竖条渐变、hover 抬得更高并带自己那个色的光 */
+.jw-tile{border-color:color-mix(in srgb,var(--jw-tone) 18%,var(--jw-line))}
+.jw-tile-icon{background:linear-gradient(135deg,
+  color-mix(in srgb,var(--jw-tone) 24%,transparent),
+  color-mix(in srgb,var(--jw-tone) 9%,transparent));
+  border-color:color-mix(in srgb,var(--jw-tone) 34%,transparent)}
+.jw-tile::before{background:linear-gradient(180deg,var(--jw-tone),
+  color-mix(in srgb,var(--jw-tone) 18%,transparent))}
+.jw-tile:hover{transform:translateY(-3px);
+  border-color:color-mix(in srgb,var(--jw-tone) 48%,var(--jw-line));
+  box-shadow:0 2px 6px color-mix(in srgb,var(--jw-ink) 5%,transparent),
+    0 18px 34px -22px color-mix(in srgb,var(--jw-tone) 75%,transparent)}
+.jw-tile:hover .jw-tile-icon{background:linear-gradient(135deg,
+  color-mix(in srgb,var(--jw-tone) 34%,transparent),
+  color-mix(in srgb,var(--jw-tone) 14%,transparent))}
+/* 主按钮：斜向渐变 + 更实的光 */
+.jw-btn-primary{background:linear-gradient(135deg,
+  color-mix(in srgb,var(--jw-brand) 86%,#fff 14%),var(--jw-brand));
+  box-shadow:0 1px 2px color-mix(in srgb,var(--jw-brand) 35%,transparent),
+    0 14px 26px -14px color-mix(in srgb,var(--jw-brand) 88%,transparent)}
+.jw-btn-primary:hover:enabled{background:linear-gradient(135deg,
+  color-mix(in srgb,var(--jw-brand) 78%,#fff 22%),
+  color-mix(in srgb,var(--jw-brand) 94%,var(--jw-ink) 6%))}
+/* 步骤条：已完成的连接线走渐变 */
+.jw-stepitem.done .jw-stepconn{background:linear-gradient(90deg,var(--jw-good),
+  color-mix(in srgb,var(--jw-good) 28%,transparent))}
+/* 当前任务：品牌淡底 + 带品牌味的阴影 */
+.jw-taskrow.on{background:
+  linear-gradient(120deg,color-mix(in srgb,var(--jw-brand) 13%,transparent),transparent 62%),
+  var(--jw-surface);
+  box-shadow:0 10px 24px -20px color-mix(in srgb,var(--jw-brand) 85%,transparent)}
+/* 置信度条：填充走渐变 */
+.jw-meter.good .jw-meter-fill{background:linear-gradient(90deg,
+  color-mix(in srgb,var(--jw-good) 50%,transparent),var(--jw-good))}
+.jw-meter.warn .jw-meter-fill{background:linear-gradient(90deg,
+  color-mix(in srgb,var(--jw-warn) 50%,transparent),var(--jw-warn))}
+.jw-meter.bad .jw-meter-fill{background:linear-gradient(90deg,
+  color-mix(in srgb,var(--jw-bad) 50%,transparent),var(--jw-bad))}
+/* 环境卡：主卡再实一点 */
+.jw-env{background:
+  linear-gradient(120deg,color-mix(in srgb,var(--jw-brand) 12%,transparent),transparent 62%),
+  color-mix(in srgb,var(--jw-surface) 88%,transparent);
+  border-color:color-mix(in srgb,var(--jw-brand) 26%,var(--jw-line))}`
 
     // ── 图标 ──────────────────────────────────────────────────────────────
     /**
