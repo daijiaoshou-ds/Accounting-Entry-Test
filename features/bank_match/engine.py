@@ -469,11 +469,18 @@ def build_candidates(gl: pd.DataFrame, unmatched_gl: pd.DataFrame,
                         left_on="idx", right_on="gl_idx", how="inner")
     gl_table["ym"] = pd.to_datetime(gl_table["date"]).dt.to_period("M")
 
+    # 先按（科目, 月, 方向）把剩下的账上记录分好组：几千条未匹配时，
+    # 每条流水再全表过滤一遍就是平方级，页面会以为卡死
+    pools: Dict[tuple, pd.DataFrame] = {
+        key: group for key, group in gl_table.groupby(
+            ["account", "ym", "direction"], sort=False)
+    }
+
     out: Dict[str, List[Dict[str, Any]]] = {}
     for _, row in bank_table.iterrows():
-        pool = gl_table[(gl_table["account"] == row["matched_account"])
-                        & (gl_table["ym"] == row["ym"])
-                        & (gl_table["direction"] == row["direction"])]
+        pool = pools.get((row["matched_account"], row["ym"], row["direction"]))
+        if pool is None or pool.empty:
+            continue
         found = candidates_for(row.to_dict(), pool)
         if found:
             out[f"B{int(row['bank_idx'])}"] = found
