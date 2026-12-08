@@ -228,8 +228,12 @@ const create = `<div class="jw-stack">
     <div class="jw-maphead"><span class="jw-chip on">必需字段已识别 4/4</span>
       <span class="jw-spacer"></span>
       <button class="jw-btn jw-btn-ghost jw-btn-tiny">展开调整</button></div>
-    <div class="jw-unused"><b>10 列未使用</b>：会计分录特征、审核人、主管签字人、出纳签字人、
-      审核日期、记账人、系统名、备注 —— 不参与计算，导出时原样保留</div>
+    <div class="jw-unused"><b>10 列未使用</b>
+      <span class="jw-tag">会计分录特征</span><span class="jw-tag">审核人</span>
+      <span class="jw-tag">主管签字人</span><span class="jw-tag">出纳签字人</span>
+      <span class="jw-tag">审核日期</span><span class="jw-tag">记账人</span>
+      <span class="jw-tag">系统名</span><span class="jw-tag">备注</span>
+      <div class="jw-unused-hint">不参与计算，导出时原样保留</div></div>
     <div class="jw-actions"><button class="jw-btn jw-btn-primary">创建任务</button></div>
   </div>
 
@@ -254,7 +258,10 @@ const create = `<div class="jw-stack">
       ['数量', '—', { cols: ['—', '入库数', '装箱数', '金额'], value: '' }],
       ['单价', '—', { cols: ['—', '含税价', '不含税价', '金额'], value: '' }],
     ])}</div>
-    <div class="jw-unused"><b>4 列未使用</b>：规格、供应商、备注、录入人 —— 不参与计算，导出时原样保留</div>
+    <div class="jw-unused"><b>4 列未使用</b>
+      <span class="jw-tag">规格</span><span class="jw-tag">供应商</span>
+      <span class="jw-tag">备注</span><span class="jw-tag">录入人</span>
+      <div class="jw-unused-hint">不参与计算，导出时原样保留</div></div>
     <div class="jw-actions"><button class="jw-btn jw-btn-primary" disabled>创建任务</button></div>
   </div>
 </div>`

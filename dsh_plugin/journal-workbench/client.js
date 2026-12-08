@@ -59,6 +59,8 @@ window.__ModuleLoader__.load({
         expand: '展开调整',
         fold: '收起',
         unusedCols: '列未使用',
+        andMore: '等',
+        cols: '列',
         unusedHint: '不参与计算，导出时原样保留',
         soon: '未接入',
         soonHint: '这个功能还没接入，先把位置占上',
@@ -253,6 +255,8 @@ window.__ModuleLoader__.load({
         expand: 'Adjust',
         fold: 'Done',
         unusedCols: 'columns unused',
+        andMore: 'and',
+        cols: 'columns',
         unusedHint: 'not used in the calculation, kept as-is on export',
         soon: 'Not wired',
         soonHint: 'This feature is not wired up yet',
@@ -1332,7 +1336,37 @@ window.__ModuleLoader__.load({
   background:var(--jw-sunken);border-bottom:1px solid var(--jw-line);
   font-size:var(--jw-fs-12);color:var(--jw-dim)}
 .jw-report-name{color:var(--jw-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.jw-report-foot{justify-content:flex-end}`
+.jw-report-foot{justify-content:flex-end}
+/* ──  新建任务：域卡片图标、拖拽上传、未使用列  ───────────────────── */
+.jw-domcard-head{display:flex;align-items:center;gap:8px}
+.jw-domcard-head>.jw-icon{color:var(--jw-brand)}
+.jw-domcard.off .jw-domcard-head>.jw-icon{color:var(--jw-dim)}
+.jw-drop{display:flex;flex-direction:column;align-items:center;gap:6px}
+.jw-drop-icon{color:var(--jw-dim);transition:color var(--jw-dur) var(--jw-ease)}
+.jw-drop.drag{border-color:var(--jw-brand);background:var(--jw-brand-soft)}
+.jw-drop.drag .jw-drop-icon{color:var(--jw-brand)}
+/* 样例值等宽 + 截断：长摘要不该把选择器挤走 */
+.jw-map>.jw-muted.jw-small{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);
+  font-size:var(--jw-fs-12);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jw-unused{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.jw-unused-hint{flex-basis:100%;color:var(--jw-dim)}
+
+/* ──  环境配置页：纵向步骤条、模式卡图标  ─────────────────────────── */
+.jw-vsteps{list-style:none;margin:12px 0 0;padding:0;display:flex;flex-direction:column}
+.jw-vstep{position:relative;display:flex;gap:var(--jw-s4);padding:0 0 14px}
+.jw-vstep:last-child{padding-bottom:0}
+.jw-vstep-node{width:22px;height:22px;flex:none;border-radius:50%;display:flex;
+  align-items:center;justify-content:center;font-size:var(--jw-fs-11);
+  font-weight:var(--jw-fw-semibold);border:1.5px solid var(--jw-line-strong);
+  background:var(--jw-surface);color:var(--jw-dim)}
+.jw-vstep.ok .jw-vstep-node{border-color:color-mix(in srgb,var(--jw-good) 45%,transparent);
+  background:var(--jw-good-soft);color:var(--jw-good)}
+.jw-vstep-conn{position:absolute;left:10.5px;top:26px;bottom:2px;width:1px;
+  background:var(--jw-line-strong)}
+.jw-vstep.ok .jw-vstep-conn{background:color-mix(in srgb,var(--jw-good) 35%,transparent)}
+.jw-vstep-body{min-width:0;display:flex;flex-direction:column;gap:2px}
+.jw-mode-head{display:flex;align-items:center;gap:7px}
+.jw-mode-head>.jw-icon{color:var(--jw-brand)}`
 
     // ── 图标 ──────────────────────────────────────────────────────────────
     /**
@@ -2240,7 +2274,8 @@ window.__ModuleLoader__.load({
       ]
 
       const readyTag = (ok) => h('span', { className: `jw-tag${ok ? ' on' : ''}` },
-        ok ? '✓ ' + t('envReady') : '✗ ' + t('envNotReady'))
+        h(Icon, { name: ok ? 'check' : 'x', size: 12 }),
+        ok ? t('envReady') : t('envNotReady'))
 
       return h('div', { className: 'jw-stack' },
         h('div', { className: 'jw-card' },
@@ -2252,16 +2287,24 @@ window.__ModuleLoader__.load({
           h('p', { className: 'jw-muted jw-small', style: { marginTop: 0 } }, t('envHint')),
 
           (env.blockers || []).length > 0 && h('div', { className: 'jw-banner err' },
-            t('envBlockers') + env.blockers.join('；'))),
+            h(Icon, { name: 'alert', size: 15 }),
+            h('span', null, t('envBlockers') + env.blockers.join('；')))),
 
         h('div', { className: 'jw-card' },
           h('div', { className: 'jw-section' }, t('envSteps')),
-          (env.steps || []).map((step, index) => h('div', { className: 'jw-step', key: step.id },
-            h('span', { className: `jw-step-no${step.ok ? ' ok' : ''}` }, step.ok ? '✓' : String(index + 1)),
-            h('div', { className: 'jw-step-body' },
+          h('ol', { className: 'jw-vsteps' },
+            (env.steps || []).map((step, index) => h('li', {
+              key: step.id,
+              className: `jw-vstep${step.ok ? ' ok' : ''}`,
+            },
+            h('span', { className: 'jw-vstep-node', 'aria-hidden': 'true' },
+              step.ok ? h(Icon, { name: 'check', size: 13 }) : String(index + 1)),
+            h('div', { className: 'jw-vstep-body' },
               h('div', { className: 'jw-step-title' }, step.label),
               h('div', { className: 'jw-muted jw-small' }, step.detail),
-              step.hint && h('div', { className: 'jw-step-hint' }, step.hint)))))
+              step.hint && h('div', { className: 'jw-step-hint' }, step.hint)),
+            index < (env.steps || []).length - 1
+              && h('span', { className: 'jw-vstep-conn', 'aria-hidden': 'true' })))))
 
         ,
 
@@ -2274,7 +2317,9 @@ window.__ModuleLoader__.load({
               disabled: running,
               onClick: () => setMode(id),
             },
-            h('strong', null, id === 'cpu' ? 'CPU' : 'GPU'),
+            h('span', { className: 'jw-mode-head' },
+              h(Icon, { name: id === 'cpu' ? 'cpu' : 'zap', size: 15 }),
+              h('strong', null, id === 'cpu' ? 'CPU' : 'GPU')),
             h('span', { className: 'jw-muted jw-small' }, env.modes?.[id]?.detail || ''),
             h('span', { className: `jw-dot${env.modes?.[id]?.ready ? ' on' : ''}` },
               env.modes?.[id]?.ready ? t('envReady') : t('envNotReady'))))),
@@ -2311,28 +2356,43 @@ window.__ModuleLoader__.load({
             h('button', { className: 'jw-btn jw-btn-danger', onClick: stop }, t('envStop')))),
 
         h('div', { className: 'jw-card' },
-          h('div', { className: 'jw-row', style: { marginBottom: 8 } },
-            h('div', { className: 'jw-section' }, t('envLog')),
-            task && h('span', { className: `jw-tag${task.status === 'done' ? ' on' : ''}` },
-              task.status === 'running' ? t('envRunning')
-                : task.status === 'done' ? '✓' : task.status === 'cancelled' ? t('envCancelled')
-                  : `✗ ${task.error || ''}`)),
-          task?.log?.length
-            ? h('pre', { className: 'jw-log' }, task.log.join('\n'))
-            : h('span', { className: 'jw-muted jw-small' }, t('envNone')),
+          // 日志做成终端面板：标题栏带状态，正文等宽、限高、跟着滚到底
+          h('div', { className: 'jw-terminal' },
+            h('div', { className: 'jw-terminal-head' },
+              h(Icon, { name: 'terminal', size: 13 }),
+              h('span', null, t('envLog')),
+              h('span', { className: 'jw-spacer' }),
+              task && h('span', { className: `jw-tag${task.status === 'done' ? ' on' : ''}` },
+                task.status === 'running' ? h(Icon, { name: 'loader', size: 12, className: 'spin' })
+                  : task.status === 'done' ? h(Icon, { name: 'check', size: 12 })
+                    : task.status === 'cancelled' ? h(Icon, { name: 'minus', size: 12 })
+                      : h(Icon, { name: 'x', size: 12 }),
+                task.status === 'running' ? t('envRunning')
+                  : task.status === 'done' ? t('envReady')
+                    : task.status === 'cancelled' ? t('envCancelled')
+                      : (task.error || ''))),
+            task?.log?.length
+              ? h('pre', { className: 'jw-log' }, task.log.join('\n'))
+              : h('div', { className: 'jw-sheet-msg' }, t('envNone'))),
 
           h('div', { className: 'jw-muted jw-small', style: { marginTop: 10 } },
             h('div', null, t('envLeave')),
             h('div', null, `${t('envModelNote')}`),
-            h('div', null, `Python ${env.pythonVersion || '—'} · venv ${env.venv?.ok ? '✓' : '✗'}`
-              + ` · torch ${env.packages?.torch?.version || '—'}${env.torchCuda ? `（CUDA ${env.torchCuda}）` : ''}`))))
+            h('div', { className: 'jw-row' },
+              h('span', null, `Python ${env.pythonVersion || '—'}`),
+              h('span', { className: 'jw-row' }, 'venv',
+                h(Icon, { name: env.venv?.ok ? 'check' : 'x', size: 12,
+                  className: env.venv?.ok ? 'jw-ok' : 'jw-bad' })),
+              h('span', null, `torch ${env.packages?.torch?.version || '—'}`
+                + `${env.torchCuda ? `（CUDA ${env.torchCuda}）` : ''}`)))))
     }
 
     // ── 详情页的通用外壳：标题 + 返回 ───────────────────────────────────
     function Detail({ title, hint, t, onBack, children }) {
       return h('div', { className: 'jw-stack' },
         h('div', { className: 'jw-row' },
-          h('button', { className: 'jw-btn jw-btn-ghost', onClick: onBack }, '← ' + t('back')),
+          h('button', { className: 'jw-btn jw-btn-ghost', onClick: onBack },
+            h(Icon, { name: 'arrow-left', size: 15 }), t('back')),
           h('strong', null, title),
           hint && h('span', { className: 'jw-muted jw-small' }, hint)),
         children)
@@ -2409,6 +2469,9 @@ window.__ModuleLoader__.load({
      * 建任务和配账是同一步：没有账的任务没意义，半截的任务不落地。
      */
 
+    /** 层（域）的图标：按 id 认，认不出的给一张表。 */
+    const DOMAIN_ICON = { ledger: 'table', bank: 'bank', cost: 'calculator' }
+
     /** 新建任务：起名字 → 按域声明的输入角色逐份传文件 → 认字段 → 创建。
      *
      * 输入**不由前端写死**：`domain.inputs` 说几份就是几份（账务层 1 份，
@@ -2423,6 +2486,7 @@ window.__ModuleLoader__.load({
       const [slots, setSlots] = useState({})
       const [name, setName] = useState("")
       const [working, setWorking] = useState("")     // 正在读表的是哪个角色
+      const [dragRole, setDragRole] = useState("")   // 正在往哪个上传区拖文件
       // 默认折叠：正常情况下一行"必需 4/4 已识别"就够了，不该让人先看一屏下拉
       const [adjust, setAdjust] = useState(false)
       // 配账时归一化之后仍不是标准一级科目的写法：先让人对一遍，再往下跑
@@ -2580,7 +2644,9 @@ window.__ModuleLoader__.load({
               className: `jw-domcard${live ? "" : " off"}`,
               onClick: () => { setDomainId(item.id); reset(); setName("") },
             },
-            h("span", { className: "jw-domcard-name" }, item.name),
+            h("span", { className: "jw-domcard-head" },
+              h(Icon, { name: DOMAIN_ICON[item.id] || "table", size: 16 }),
+              h("span", { className: "jw-domcard-name" }, item.name)),
             item.description && h("span", { className: "jw-domcard-desc" }, item.description),
             h("span", { className: "jw-domcard-meta" },
               `${fill(t("uploadTo"), { name: labels || t("file") })}`
@@ -2670,7 +2736,18 @@ window.__ModuleLoader__.load({
               onClick: () => clearSlot(input.role),
             }, t("changeFile"))),
 
-          !inspect && h("label", { className: "jw-drop" },
+          !inspect && h("label", {
+            className: `jw-drop${dragRole === input.role ? " drag" : ""}`,
+            // 拖进来就该有反应：以前只能点，拖上去像没这回事
+            onDragOver: (event) => { event.preventDefault(); setDragRole(input.role) },
+            onDragLeave: () => setDragRole(""),
+            onDrop: (event) => {
+              event.preventDefault()
+              setDragRole("")
+              const file = event.dataTransfer?.files?.[0]
+              if (file) pick(input.role, file)
+            },
+          },
             h("input", {
               type: "file", accept: ".xlsx,.xls,.xlsm,.csv",
               style: { display: "none" },
@@ -2680,6 +2757,7 @@ window.__ModuleLoader__.load({
                 event.target.value = ""
               },
             }),
+            h(Icon, { name: "upload", size: 22, className: "jw-drop-icon" }),
             h("div", null, fill(t("uploadTo"), { name: input.label || t("file") })),
             h("div", { className: "jw-muted jw-small" },
               input.hint || ".xlsx / .xls / .csv")),
@@ -2712,11 +2790,15 @@ window.__ModuleLoader__.load({
               required.concat(adjust ? optional : []).map(fieldRow)),
 
             // 其余列默认"不参与"——这就是配置量不随列数增长的原因
+            // 未使用的列：一颗一颗摆出来，比一长串顿号好扫
             unused.length > 0 && h("div", { className: "jw-unused" },
-              h("b", null, `${unused.length} ${t("unusedCols")}`), "：",
-              unused.slice(0, 8).map((item) => item.column).join("、"),
-              unused.length > 8 ? ` 等 ${unused.length} 列` : "",
-              ` —— ${t("unusedHint")}`)))
+              h("b", null, `${unused.length} ${t("unusedCols")}`),
+              unused.slice(0, 8).map((item) => h("span", {
+                key: item.column, className: "jw-tag",
+              }, item.column)),
+              unused.length > 8
+                && h("span", null, `${t("andMore")} ${unused.length} ${t("cols")}`),
+              h("div", { className: "jw-unused-hint" }, t("unusedHint")))))
       }
 
       return h("div", { className: "jw-card" },
