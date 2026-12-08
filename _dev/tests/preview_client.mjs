@@ -37,6 +37,7 @@ const features = [
   { id: 'cashflow', name: '现金流量表编写', description: '桶 + 货币资金方向 → 现金流项目', domain: 'ledger' },
   { id: 'contra', name: '对方科目分析', description: '多借多贷拆成一对一', domain: 'ledger' },
   { id: 'entry_test', name: '会计分录测试', description: '业务群聚类打异常分', domain: 'ledger' },
+  { id: 'bank_match', name: '银行流水匹配', description: '账 + 流水按科目配对，剩下的交复核', domain: 'bank' },
   { id: 'cost', name: '成本计算', description: '采购明细 → 物料成本；尚未接入', domain: 'cost', available: false },
 ]
 
@@ -49,6 +50,12 @@ const domains = [
     inputs: [{ label: '序时账', hint: '凭证号 / 一级科目 / 借方 / 贷方，多个月分表也行' }],
   },
   {
+    id: 'bank', name: '银行流水核对', solo: true,
+    description: '一份序时账 + 一份银行流水：按银行明细科目配对核对',
+    features: ['bank_match'],
+    inputs: [{ label: '序时账' }, { label: '银行流水' }],
+  },
+  {
     id: 'cost', name: '成本计算', solo: true,
     description: '采购明细等成本资料，与序时账完全独立',
     features: ['cost'],
@@ -57,7 +64,7 @@ const domains = [
 ]
 const tasks = [
   {
-    id: 'task_a', name: '11 月账', filename: '序时账1.xlsx', mapping: { a: 1, b: 2, c: 3 },
+    id: 'task_a', name: '11 月账', filename: '序时账1.xlsx', domain: 'ledger', mapping: { a: 1, b: 2, c: 3 },
     combo: { ok: true, rows: 11604, l1_patterns: 136, l1l2_patterns: 402 },
     session: 'session-abc',
     runs: {
@@ -75,7 +82,7 @@ const env = {
   ready: { basic: true, model: true }, pythonVersion: '3.13.5',
   venv: { exists: true }, packages: { torch: { version: '2.13.0+cu126' } }, torchCuda: '12.6',
 }
-const stateOf = (feature) => I.featureState(t, feature, { env, task: tasks[0], features })
+const stateOf = (feature) => I.featureState(t, feature, { env, task: tasks[0], features, domains })
 const api = { get: async () => ({}), post: async () => ({}) }
 
 const gridOf = (items) => renderToStaticMarkup(React.createElement('div', { className: 'jw-grid' },

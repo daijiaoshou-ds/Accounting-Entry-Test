@@ -54,14 +54,14 @@ const t = (key) => I.DICT.zh[key] ?? key
 
 // ── 假数据：四功能、两任务，覆盖"没跑过 / 跑完 / 复核中 / 失败"──
 const features = [
-  { id: 'cleaning', name: '序时账清洗', description: '模型判业务桶', stages: [] },
-  { id: 'cashflow', name: '现金流量表编写', description: '桶+方向 → 项目', stages: [] },
-  { id: 'contra', name: '对方科目分析', description: '拆一对一', stages: [] },
-  { id: 'entry_test', name: '会计分录测试', description: '异常打分', stages: [] },
+  { id: 'cleaning', name: '序时账清洗', description: '模型判业务桶', domain: 'ledger', stages: [] },
+  { id: 'cashflow', name: '现金流量表编写', description: '桶+方向 → 项目', domain: 'ledger', stages: [] },
+  { id: 'contra', name: '对方科目分析', description: '拆一对一', domain: 'ledger', stages: [] },
+  { id: 'entry_test', name: '会计分录测试', description: '异常打分', domain: 'ledger', stages: [] },
 ]
 const tasks = [
   {
-    id: 'task_a', name: '11 月账', filename: '序时账1.xlsx',
+    id: 'task_a', name: '11 月账', filename: '序时账1.xlsx', domain: 'ledger',
     mapping: { voucher_id: '凭证号' }, created_at: '2026-11-13T02:00:00Z',
     combo: { ok: true, rows: 11604, l1_patterns: 136, l1l2_patterns: 402 },
     session: 'session-abc',
@@ -72,7 +72,7 @@ const tasks = [
     },
   },
   {
-    id: 'task_b', name: '全年账', filename: '序时账-全年.xlsx',
+    id: 'task_b', name: '全年账', filename: '序时账-全年.xlsx', domain: 'ledger',
     mapping: {}, created_at: '2026-11-12T02:00:00Z', combo: { ok: false }, runs: {},
   },
 ]
@@ -90,7 +90,38 @@ const env = {
 }
 const stateOf = (feature) => I.featureState(t, feature, { env, task: tasks[0], features })
 
-// ── ① 功能框：只有名字 + 状态，不带描述 ──
+// ── ① 跨层功能：当前的账务任务里也要画出来（藏了就等于功能不存在）──
+const layerDomains = [
+  { id: 'ledger', name: '序时账处理' }, { id: 'bank', name: '银行流水核对' },
+  { id: 'cost', name: '成本计算' },
+]
+const crossBankFeature = {
+  id: 'bank_match', name: '银行流水匹配', description: '一份账 + 一份流水对照',
+  domain: 'bank', available: true, stages: [],
+}
+const crossCostFeature = { id: 'cost', name: '成本计算', description: '占位', domain: 'cost', available: false, stages: [] }
+
+const bankState = I.featureState(t, crossBankFeature, {
+  env, task: tasks[0], features, domains: layerDomains,
+})
+check(bankState.disabled && bankState.startDisabled, '跨层的功能卡还能点进去开跑')
+check(bankState.chip === '换个任务', '跨层功能卡没有说"换个任务"')
+check(bankState.note.includes('银行流水核对') && bankState.note.includes('11 月账'),
+  '跨层提示没说清要建哪一层、当前是哪一份账')
+const bankTile = render(React.createElement(I.FeatureTile, {
+  feature: crossBankFeature, state: bankState, active: false, onOpen() {},
+}))
+check(bankTile.includes('银行流水匹配') && bankTile.includes('换个任务'), '账务任务下看不到银行流水匹配')
+check(bankTile.includes('jw-tile off'), '跨层功能卡没有置灰')
+
+const costState = I.featureState(t, crossCostFeature, {
+  env, task: tasks[0], features, domains: layerDomains,
+})
+check(costState.chip === '未接入', '成本计算的占位卡又没了')
+const noTaskBank = I.featureState(t, crossBankFeature, { env, task: null, features, domains: layerDomains })
+check(noTaskBank.chip === '还没建任务', '没有任务时功能卡状态说错了')
+
+// ── ② 功能框：只有名字 + 状态，不带描述 ──
 const tile = render(React.createElement(I.FeatureTile, {
   feature: features[0], state: stateOf(features[0]), active: false, onOpen() {},
 }))

@@ -187,6 +187,9 @@ window.__ModuleLoader__.load({
         cardBlocked: '依赖未完成',
         cardDeps: '需要先完成：',
         cardReady: '可以开始',
+        cardOtherTask: '换个任务',
+        cardOtherTaskHint: '这个功能要在「{layer}」任务里跑：当前任务是「{task}」，身上没有它要的数据。',
+        createForLayer: '新建「{name}」任务',
         taskTab: '任务',
         taskNew: '新建任务',
         taskNewHint: '先起个名字，再把这份账传上来；创建时会解析一次（认列、读表、算科目组合），之后四个功能都直接用这份解析结果',
@@ -373,6 +376,9 @@ window.__ModuleLoader__.load({
         cardBlocked: 'Dependencies pending',
         cardDeps: 'Finish first: ',
         cardReady: 'Ready',
+        cardOtherTask: 'Other task',
+        cardOtherTaskHint: 'This feature runs in a “{layer}” task; “{task}” does not carry its inputs.',
+        createForLayer: 'New “{name}” task',
         taskTab: 'Tasks',
         taskNew: 'New task',
         taskNewHint: 'Name it, then upload the ledger; it is parsed once on creation (columns, table, subject combos) and every feature reads that result',
@@ -2505,13 +2511,25 @@ window.__ModuleLoader__.load({
      * 抽成纯函数是因为功能框、"跑一个功能"面板、功能页的横幅要说同一句话——
      * 三处各写一遍，迟早出现"框里说能跑、面板说不能"。
      */
-    function featureState(t, feature, { env, task, features }) {
+    function featureState(t, feature, { env, task, features, domains }) {
       // 占位功能（成本计算）：卡片留在层里，但不给"能点"的错觉。建任务那边用
       // 同一个判据（`available`）挡住，两处口径一致。
       if (feature.available === false) {
         return {
           chip: t('soon'), chipOn: false, disabled: true, startDisabled: true,
           note: t('soonHint'), tone: 'warn',
+        }
+      }
+      // 跨层：当前任务是序时账，而银行流水匹配要两份数据。卡片不能藏——藏了
+      // 就等于这个功能不存在（用户只会问"我的银行流水匹配哪去了"）；但也不能
+      // 让人点进去、跑到 read 才报"缺流水"。画出来、置灰、说清去哪跑。
+      const layer = (domains || []).find((item) => item.id === feature.domain) || null
+      if (task && feature.domain && task.domain && feature.domain !== task.domain) {
+        const other = layer || { id: feature.domain, name: feature.domain }
+        return {
+          chip: t('cardOtherTask'), chipOn: false, disabled: true, startDisabled: true,
+          note: fill(t('cardOtherTaskHint'), { layer: other.name, task: task.name || '' }),
+          tone: 'warn', otherDomain: other,
         }
       }
       const needsModel = NEEDS_MODEL.has(feature.id)
@@ -2921,7 +2939,7 @@ window.__ModuleLoader__.load({
       }, [features, job])
 
       // ── 功能卡片的状态（和「新建任务」面板共用 featureState）──
-      const cardState = (feature) => featureState(t, feature, { env, task, features })
+      const cardState = (feature) => featureState(t, feature, { env, task, features, domains })
 
       const currentFeature = view.startsWith('feature:')
         ? features.find((item) => item.id === view.slice(8)) || null
@@ -3008,23 +3026,20 @@ window.__ModuleLoader__.load({
           onOpen: () => openFeature(feature.id),
         })
 
-        // 一个任务只能跑它那份数据支持的功能：账务任务里没有银行流水，
-        // 摆出「银行流水匹配」的卡片只会让人点进去、跑到 read 才报"缺流水"。
-        const visibleFeatures = task
-          ? features.filter((feature) => !feature.domain || feature.domain === task.domain)
-          : features
+        // 所有层都画出来：选中的是账务任务，不代表"银行流水核对"这一层不存在。
+        // 按任务过滤只会让人找不到功能；置灰和一句"去哪跑"交给 featureState。
 
         // 按层分组：层的顺序和成员都来自后端的域契约（`journal_io/contracts.py`）。
         // 前端不维护第二份清单——否则加功能要改两处，迟早对不上。
         const seen = new Set()
         const groups = (domains.length ? domains : [{ id: '', name: t('sectionFeature'), features: [] }])
           .map((item) => {
-            const items = visibleFeatures.filter((feature) => feature.domain === item.id
+            const items = features.filter((feature) => feature.domain === item.id
               || (!!item.features?.includes(feature.id)))
             items.forEach((feature) => seen.add(feature.id))
             return { domain: item, items }
           })
-        const orphan = visibleFeatures.filter((feature) => !seen.has(feature.id))
+        const orphan = features.filter((feature) => !seen.has(feature.id))
         if (orphan.length) groups.push({ domain: { id: '', name: t('sectionFeature'), solo: true }, items: orphan })
 
         groups.filter((group) => group.items.length).forEach((group) => {
@@ -3150,11 +3165,16 @@ window.__ModuleLoader__.load({
             className: 'jw-btn jw-btn-primary',
             disabled: state.disabled || state.startDisabled || !!busy,
             onClick: () => startFeature(currentFeature.id),
-          }, busy ? t('starting') : t('startRun'))),
+          }, busy ? t('starting') : t('startRun')),
+          // 跨层功能：这一页能做的不止"知道为什么不能跑"，直接把该建的任务开了
+          state.otherDomain && h('button', {
+            className: 'jw-btn',
+            onClick: () => openCreate(state.otherDomain.id),
+          }, fill(t('createForLayer'), { name: state.otherDomain.name }))),
         up && h('div', { className: 'jw-muted jw-small' },
           fill(t('usesUpstream'), { name: up.name })),
         !job && !tabJobs.length && state.note
-          && h('div', { className: 'jw-banner err' }, state.note),
+          && h('div', { className: `jw-banner${state.otherDomain ? '' : ' err'}` }, state.note),
         !job && tabJobs.length > 0 && h('div', { className: 'jw-muted jw-small' }, t('empty')),
         job && h(JobView, {
           job, chain, review, api, t, busy,
