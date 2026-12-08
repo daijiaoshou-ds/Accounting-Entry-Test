@@ -1276,7 +1276,40 @@ window.__ModuleLoader__.load({
 .jw-terminal .jw-log{border:0;border-radius:0;background:transparent;max-height:200px}
 /* 横幅统一带图标：图标在最左，文字自己换行 */
 .jw-banner{display:flex;align-items:flex-start;gap:8px}
-.jw-banner>.jw-icon{margin-top:2px}`
+.jw-banner>.jw-icon{margin-top:2px}
+/* ──  复核表：置信度条、小账页、已改判行  ─────────────────────────── */
+/* 列宽交给 colgroup：原来 nth-child 的最小宽度和内容互相顶，窄屏就挤出卡片 */
+.jw-table td:nth-child(3),.jw-table td:nth-child(4),.jw-table td:nth-child(6){min-width:0}
+.jw-table td:nth-child(4){white-space:normal}
+.jw-reason{display:inline-block;font-size:var(--jw-fs-12);line-height:1.55;
+  padding:2px 8px;border-radius:8px;color:var(--jw-warn);background:var(--jw-warn-soft);
+  border-left:2px solid color-mix(in srgb,var(--jw-warn) 55%,transparent)}
+.jw-now{display:flex;flex-direction:column;gap:5px;align-items:flex-start}
+.jw-now-conf{display:flex;align-items:center;gap:6px}
+.jw-meter{display:inline-block;width:56px;height:4px;border-radius:2px;overflow:hidden;
+  flex:none;background:color-mix(in srgb,var(--jw-ink) 9%,transparent)}
+.jw-meter-fill{display:block;height:100%;border-radius:2px;background:var(--jw-dim)}
+.jw-meter.good .jw-meter-fill{background:var(--jw-good)}
+.jw-meter.warn .jw-meter-fill{background:var(--jw-warn)}
+.jw-meter.bad .jw-meter-fill{background:var(--jw-bad)}
+.jw-tabnum{font-variant-numeric:tabular-nums}
+.jw-ledger{display:flex;flex-direction:column;gap:2px}
+.jw-ledger-row{display:grid;grid-template-columns:minmax(0,1fr) auto auto;
+  gap:8px;align-items:baseline;font-size:var(--jw-fs-12);line-height:1.6}
+.jw-ledger-subject{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jw-ledger-side{font-size:var(--jw-fs-11);padding:0 5px;border-radius:5px;
+  background:var(--jw-sunken);color:var(--jw-dim)}
+.jw-ledger-side.debit{color:var(--jw-ink)}
+.jw-ledger-amount{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.jw-ledger-note{margin-left:4px;color:var(--jw-dim);font-size:var(--jw-fs-11)}
+.jw-ledger-raw{display:block;white-space:pre-wrap;color:var(--jw-dim)}
+/* 改过判的行整行标出来，扫一眼就知道哪几条已经动过手 */
+.jw-row-touched>td{background:color-mix(in srgb,var(--jw-brand) 5%,transparent)}
+.jw-row-touched>td:first-child{box-shadow:inset 2px 0 0 var(--jw-brand)}
+.jw-table tbody tr.jw-row-touched:hover>td{background:color-mix(in srgb,var(--jw-brand) 9%,transparent)}
+.jw-search{position:relative;display:inline-flex;align-items:center}
+.jw-search>.jw-icon{position:absolute;left:9px;color:var(--jw-dim);pointer-events:none}
+.jw-search-input{padding-left:28px;width:180px}`
 
     // ── 图标 ──────────────────────────────────────────────────────────────
     /**
@@ -1409,6 +1442,76 @@ window.__ModuleLoader__.load({
       return typeof value === 'number' ? fmtNumber(value) : String(value)
     }
 
+    /** 分录行解析成「科目 | 方向 | 金额」；认不出的写法原样回退，不猜。 */
+    const LEDGER_RE = /^(.+?)\s+(借|贷)\s+([-\d.,]+)(（.*）)?$/
+
+    function parseEntry(line) {
+      const hit = LEDGER_RE.exec(String(line ?? '').trim())
+      if (!hit) return null
+      return { subject: hit[1], side: hit[2], amount: hit[3], note: hit[4] || '' }
+    }
+
+    /**
+     * 置信度条：宽度就是校准概率，颜色跟着「高 / 中 / 低」走。
+     * 没有概率就不画条——画一条长度不明的条比不画更糟。
+     */
+    function confidenceMeter(item) {
+      const raw = item?.['校准概率']
+      const prob = typeof raw === 'number' ? raw : Number(raw)
+      if (!Number.isFinite(prob)) return null
+      const level = String(item?.['置信度'] || '')
+      const tone = level.includes('高') ? 'good'
+        : level.includes('低') ? 'bad'
+          : level.includes('中') ? 'warn'
+            : prob >= 0.8 ? 'good' : prob >= 0.5 ? 'warn' : 'bad'
+      const width = Math.max(3, Math.min(100, Math.round(prob * 100)))
+      return h('span', { className: `jw-meter ${tone}`, title: String(raw) },
+        h('span', { className: 'jw-meter-fill', style: { width: `${width}%` } }))
+    }
+
+    /** 分录一栏：能解析的排成小账页（借贷分栏、金额右对齐），解析不了的原样列出。 */
+    function entriesCell(item) {
+      const lines = Array.isArray(item['分录']) ? item['分录'] : []
+      if (!lines.length) {
+        return h('span', { className: 'jw-muted jw-small' },
+          String(item['摘要'] || '').slice(0, 80))
+      }
+      return h('div', { className: 'jw-ledger' },
+        lines.map((line, index) => {
+          const parsed = parseEntry(line)
+          // 原始串留在 title 上：悬停能看到它原本怎么写的，也好对着账查
+          if (!parsed) {
+            return h('div', {
+              key: index, className: 'jw-ledger-row jw-ledger-raw', title: String(line),
+            }, String(line))
+          }
+          return h('div', { key: index, className: 'jw-ledger-row', title: String(line) },
+            h('span', { className: 'jw-ledger-subject' }, parsed.subject),
+            h('span', {
+              className: `jw-ledger-side ${parsed.side === '借' ? 'debit' : 'credit'}`,
+            }, parsed.side),
+            h('span', { className: 'jw-ledger-amount' },
+              parsed.amount,
+              parsed.note && h('span', { className: 'jw-ledger-note' }, parsed.note)))
+        }))
+    }
+
+    /** 现状一栏：桶 + 置信度（文字 + 条 + 概率），不再拼成一行让人自己拆。 */
+    function currentCell(item, now) {
+      const level = item['置信度']
+      const prob = item['校准概率']
+      const meter = confidenceMeter(item)
+      return h('div', { className: 'jw-now' },
+        now ? h('span', { className: 'jw-chip' }, now)
+          : h('span', { className: 'jw-muted' }, '—'),
+        (level || meter || prob != null) && h('div', { className: 'jw-now-conf' },
+          level ? h('span', { className: 'jw-small jw-muted' }, level) : null,
+          meter,
+          prob != null
+            ? h('span', { className: 'jw-small jw-muted jw-tabnum' }, String(prob))
+            : null))
+    }
+
     function ReviewTable({ review, submitted, t, onSubmit, onWaive, onWake, busy }) {
       const [edits, setEdits] = useState({})
       const [query, setQuery] = useState('')
@@ -1446,19 +1549,27 @@ window.__ModuleLoader__.load({
           h('span', { className: 'jw-muted jw-small' }, `${review.title || review.stage}`),
           h('span', { className: 'jw-tag' }, `${review.total} ${t('todo')}`),
           h('span', { className: 'jw-spacer' }),
-          h('input', {
-            className: 'jw-input',
-            placeholder: t('search'),
-            value: query,
-            onChange: (event) => setQuery(event.target.value),
-            style: { width: 160 },
-          })),
+          h('div', { className: 'jw-search' },
+            h(Icon, { name: 'search', size: 14 }),
+            h('input', {
+              className: 'jw-input jw-search-input',
+              placeholder: t('search'),
+              value: query,
+              onChange: (event) => setQuery(event.target.value),
+            }))),
 
         review.help && h('p', { className: 'jw-muted jw-small', style: { whiteSpace: 'pre-wrap', marginTop: 0 } },
           review.help),
 
         h('div', { className: 'jw-tablewrap' },
           h('table', { className: 'jw-table' },
+            h('colgroup', null,
+              h('col', { style: { width: '16%' } }),
+              h('col', { style: { width: '17%' } }),
+              h('col', { style: { width: '27%' } }),
+              h('col', { style: { width: '14%' } }),
+              h('col', { style: { width: '13%' } }),
+              h('col', { style: { width: '13%' } })),
             h('thead', null, h('tr', null,
               h('th', null, review.key_name || 'key'),
               h('th', null, t('why')),
@@ -1472,27 +1583,26 @@ window.__ModuleLoader__.load({
               const edit = edits[key] || {}
               const selected = edit.value || submitted[key] || ''
               const now = currentValue(item)
-              return h('tr', { key },
+              // 改过判的行整行标出来：扫一眼就知道哪几条已经动过手
+              const touched = !!(edit.value && edit.value !== now) || !!done
+              const why = item['为什么要看'] || item['原因'] || ''
+              return h('tr', { key, className: touched ? 'jw-row-touched' : undefined },
                 h('td', null,
                   h('div', { className: 'jw-mono' }, key),
                   done && h('span', { className: 'jw-tag on' }, `${t('changed')} ${done}`)),
-                h('td', { className: 'jw-small' }, item['为什么要看'] || item['原因'] || ''),
                 h('td', null,
-                  Array.isArray(item['分录']) && item['分录'].length
-                    ? h('ul', { className: 'jw-entries jw-small' },
-                      item['分录'].map((line, index) => h('li', { key: index }, line)))
-                    : h('span', { className: 'jw-muted jw-small' },
-                      String(item['摘要'] || '').slice(0, 80)),
+                  why
+                    ? h('span', { className: 'jw-reason' }, why)
+                    : h('span', { className: 'jw-muted' }, '—')),
+                h('td', null,
+                  entriesCell(item),
                   extraFields(item).map(([name, value]) => h('div', { key: name, className: 'jw-small' },
                     h('span', { className: 'jw-muted' }, `${name}：`),
                     Array.isArray(value)
                       ? h('ul', { className: 'jw-entries jw-small' },
                         value.map((row, index) => h('li', { key: index }, String(row))))
                       : cellValue(value)))),
-                h('td', { className: 'jw-small' },
-                  [now, item['置信度'],
-                    item['校准概率'] != null ? String(item['校准概率']) : '']
-                    .filter(Boolean).join(' ') || h('span', { className: 'jw-muted' }, '—')),
+                h('td', null, currentCell(item, now)),
                 h('td', null, h('select', {
                   className: 'jw-select',
                   value: selected,
