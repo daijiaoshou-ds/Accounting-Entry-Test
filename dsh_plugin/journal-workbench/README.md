@@ -123,7 +123,9 @@ plugin_manager install_bundle  target = <本目录绝对路径>
   「这里有一份产物，看，或者拿走」。
 - **表就铺在页面上**：sheet 页签、搜索（在整张表上搜，窗口跳到命中行，行号仍是
   原表位置）、点单元格复制、滚到哪儿读哪儿。虚拟滚动只渲看得见的那几十行，
-  四万行的表和四十行的表一样顺。只读；改结论仍旧走复核表。
+  滚起来是顺的。**但预览只给前 300 行**：结果表动辄几千行，整表铺开没人真去
+  看第 4,000 行，页脚会写明"只预览了多少行"，要看全部就下载。只读；改结论仍旧
+  走复核表。
   **HTML 报告走另一种读法**：直接 iframe 在页面上打开（`/download?...&inline=1`，
   iframe 带 sandbox），不用先下载；PDF 是归档件，只给下载。
   能预览的表格是 xlsx/xls/xlsm/ods/csv；parquet 之类只给下载。
@@ -157,7 +159,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 | GET | `/plugin/journal/review?id=&stage=` | 待办条目 + 合法取值 + 已交结论 |
 | GET | `/plugin/journal/features` | 功能清单（含阶段链） |
 | GET | `/plugin/journal/download?id=&key=` | 产物（只认 state 里登记过的路径） |
-| GET | `/plugin/journal/preview?id=&key=&sheet=&q=&offset=&limit=` | 产物预览：一页表格（默认 500 行）+ 搜索 |
+| GET | `/plugin/journal/preview?id=&key=&sheet=&q=&offset=&limit=` | 产物预览：一页表格（默认 500 行，整表最多给前 300 行）+ 搜索 |
 | POST | `/plugin/journal/upload?name=` | 上传原件（写进 `_storage_jobs/.incoming/`，建任务后自动删） |
 | POST | `/plugin/journal/inspect` | 读表（不加载模型） |
 | POST | `/plugin/journal/tasks` | 建任务：复制原件 + **解析一次账**（`prepared/`）+ 算科目组合 + 报出对不上的科目 |
@@ -268,10 +270,11 @@ agent.followup(message)   → 投进 inbox 的 next-turn 并唤醒 driver
 - 页面只覆盖"从零建任务 + 复核 + 下载"；批量删任务、看历史导出还没做。
 - 预览是**一次性把整张表读进 Host 内存**（按文件缓存两份，切 sheet 不用重读）：
   42,683 行 × 22 列 约 2 秒、之后翻页与搜索是毫秒级。闸门是 120 万格 / 6 万行，
-  超过的只留前若干行并在页脚说明——完整内容仍以下载为准。
+  超过的只留前若干行；**页面只露前 300 行**（所有功能一样，`PREVIEW_ROWS`），
+  两种截断都会在页脚说明——完整内容仍以下载为准。
 - 虚拟滚动的行高写死在两处（`client.js` 的 `PREVIEW_ROW_H` 与 CSS 的
   `.jw-sheet tbody tr`），改样式要一起改：只改一边，滚到底会差出几十行。
-- 还没做的：**银行流水匹配**（要两个输入文件，jobflow 现在只收一个）。
+- 还没做的：多份流水的人工配对界面、低置信「时序兜底」匹配的二轮复核。
 
 ## 目前接进来的五个功能
 

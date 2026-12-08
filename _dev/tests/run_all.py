@@ -19,8 +19,9 @@
     改了分层/挪了目录 → 跑 1；改了 journal_io → 跑 2；改了 jobflow → 跑 3；
     改了任务的归属/配账 → 跑 4、5；改了现金流映射/判定 → 跑 6；
     改了对方科目分析 → 跑 7；改了分录测试 → 跑 8；改了银行流水核对 → 跑 10。
-    插件那半边的链路另有 JS 测试：`node _dev/tests/test_bank_plugin.mjs`
-    与 `node _dev/tests/test_format_next.mjs`（不进这个 runner，需要 node）。
+    插件那半边的链路另有 JS 测试：`node _dev/tests/test_bank_plugin.mjs`、
+    `node _dev/tests/test_format_next.mjs` 与 `node _dev/tests/test_preview_cap.mjs`
+    （不进这个 runner，需要 node）。
 （接口层的 test_flow_api 与真 HTTP 的 e2e_flow_http 依赖旧 api/，已随旧界面归档。）
 
 用法：

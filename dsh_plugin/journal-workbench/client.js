@@ -121,6 +121,7 @@ window.__ModuleLoader__.load({
         previewRange: '第 {a}–{b} 行 / 共 {n} 行',
         previewHits: '命中 {n} 行',
         previewTruncated: '表太大，预览只含前 {n} 行（原表 {m} 行）；完整内容用下载',
+        previewHitsCap: '命中较多，只显示前 {n} 行；完整内容用下载',
         previewReadonly: '只读 · 点单元格复制',
         previewCopied: '已复制：{text}',
         reportNote: '报告就在下面，看完用 PDF 归档',
@@ -316,6 +317,7 @@ window.__ModuleLoader__.load({
         previewRange: 'Rows {a}–{b} of {n}',
         previewHits: '{n} matches',
         previewTruncated: 'Too large: preview holds the first {n} of {m} rows. Download for the rest',
+        previewHitsCap: 'Too many hits: showing the first {n} rows. Download for the rest',
         previewReadonly: 'Read-only · click a cell to copy',
         previewCopied: 'Copied: {text}',
         reportNote: 'The report is below; take the PDF for the file',
@@ -1937,6 +1939,7 @@ window.__ModuleLoader__.load({
             sheet: view.sheet || '',
             header: view.header || [],
             truncated: !!view.truncated,
+            hits: Number(view.hits) || 0,
           })
           setTotal(Number(view.total) || 0)
           setPages((prev) => ({
@@ -2049,13 +2052,17 @@ window.__ModuleLoader__.load({
 
         meta && h('div', { className: 'jw-sheet-foot' },
           needle
-            ? h('span', null, fill(t('previewHits'), { n: fmtNumber(total) }))
+            ? h('span', null, fill(t('previewHits'), { n: fmtNumber(meta.hits || total) }))
             : range && h('span', null, fill(t('previewRange'), {
-              a: fmtNumber(range.from), b: fmtNumber(range.to), n: fmtNumber(total),
+              a: fmtNumber(range.from), b: fmtNumber(range.to),
+              // 被截断时「共 N 行」说的是原表，不是预览这 300 行
+              n: fmtNumber(meta.truncated && realRows ? realRows : total),
             })),
-          meta.truncated && h('span', null, fill(t('previewTruncated'), {
-            n: fmtNumber(total), m: fmtNumber(realRows || total),
-          })),
+          meta.truncated && h('span', null, needle
+            ? fill(t('previewHitsCap'), { n: fmtNumber(total) })
+            : fill(t('previewTruncated'), {
+              n: fmtNumber(total), m: fmtNumber(realRows || total),
+            })),
           h('span', { className: 'jw-spacer' }),
           copied
             ? h('span', { className: 'jw-ok' }, fill(t('previewCopied'), {

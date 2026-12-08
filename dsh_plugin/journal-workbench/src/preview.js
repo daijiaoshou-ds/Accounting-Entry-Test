@@ -27,6 +27,15 @@ const CACHE_FILES = 2
 const DEFAULT_LIMIT = 300
 const MAX_LIMIT = 2_000
 
+/**
+ * 预览最多给多少行。
+ *
+ * 结果表动辄几千行（银行流水核对的「核对结果」真账 5,000 行），全量能滚，
+ * 但没人真去滚第 4,000 行看；反而让"这是一张多大的表"变成一次长滚。只给前
+ * 300 行，要看全部去下载——页脚会写明只预览了多少行。
+ */
+const PREVIEW_ROWS = 300
+
 /** 读 6 万行要一两秒，给足余量；真卡住就别让请求永远挂着。 */
 const PARSE_TIMEOUT_MS = 120_000
 const PARSE_MAX_BYTES = 128 * 1024 * 1024
@@ -117,18 +126,22 @@ export function createPreview({ ops, settings }) {
       indexes = hits
     }
 
-    const start = Math.max(0, Math.min(Number(offset) || 0, source.length))
+    const shown = Math.min(source.length, PREVIEW_ROWS)
+    const start = Math.max(0, Math.min(Number(offset) || 0, shown))
     const size = Math.max(1, Math.min(Number(limit) || DEFAULT_LIMIT, MAX_LIMIT))
-    const page = source.slice(start, start + size)
+    const page = source.slice(start, Math.min(start + size, shown))
     return {
       sheets: entry.sheets,
       sheet,
       header,
       rows: page,
-      rowIndexes: indexes ? indexes.slice(start, start + size) : null,
+      rowIndexes: indexes ? indexes.slice(start, start + page.length) : null,
       offset: start,
-      total: source.length,
-      truncated: !!data.truncated,
+      total: shown,
+      // 搜索时命中的是整张表，但只显示前 PREVIEW_ROWS 行；命中数单独报，
+      // 否则页脚会把"300"说成命中数
+      hits: needle ? source.length : null,
+      truncated: !!data.truncated || source.length > PREVIEW_ROWS,
       q: needle ? String(q).trim() : '',
     }
   }
