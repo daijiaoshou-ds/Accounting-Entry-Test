@@ -92,7 +92,8 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 - **主区**：环境配置压在左上角（配一次就不动），下面是一个功能一个框、一行四个。
   框里只有名字和状态；描述、阶段链、为什么现在不能跑，都在点开之后那一页——
   不能跑也点得动，进去会写清原因。
-- **右栏**：全部属于任务。一个任务装一份账，四个功能共用它；每块下面的 chip 显示
+- **右栏**：全部属于任务。账务任务装一份账，四个功能共用它；银行流水核对的任务
+  装两份文件（账 + 流水）。每块下面的 chip 显示
   各功能跑到哪，点一下直接进那个功能。删除、重算科目组合也在这里。
 - **建任务时先对一次科目**：上传后解析账，顺带把一级科目归一化（剥二级后缀 +
   查别名表），归一完仍不是标准一级科目的写法（客户名、银行账户名、临时科目…）
@@ -118,7 +119,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
   不够时往右拖一下就行。
 - 点功能后，主区换成那个功能的阶段时间线 + 复核表 + 结果，右栏不动。
 - **结果页只有两件东西：产物的表和下载**。统计条、业务桶分布那些汇总都拿掉了——
-  表里本来就有，摆两遍只是让人多划两屏。四个功能因此长得一样：跑完就是
+  表里本来就有，摆两遍只是让人多划两屏。五个功能因此长得一样：跑完就是
   「这里有一份产物，看，或者拿走」。
 - **表就铺在页面上**：sheet 页签、搜索（在整张表上搜，窗口跳到命中行，行号仍是
   原表位置）、点单元格复制、滚到哪儿读哪儿。虚拟滚动只渲看得见的那几十行，
@@ -176,8 +177,8 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 | 工具 | 什么时候用 |
 |---|---|
 | `journal_features` | 先看有哪些功能、每个功能的阶段链与必需字段 |
-| `journal_inspect` | 读一份账，拿列名/建议映射/缺哪些必需字段（不加载模型，约 1s） |
-| `journal_start` | 建任务并后台跑，立刻返 `job_id`；同一任务的现金流自动接最近一次清洗，也可显式 `upstream=<job_id>` |
+| `journal_inspect` | 读一份账：列名/建议映射/缺哪些必需字段；两个输入的功能把流水放 `bank` 一次看两份 |
+| `journal_start` | 建任务并后台跑，立刻返 `job_id`；同一任务的现金流自动接最近一次清洗，也可显式 `upstream=<job_id>`；`bank_match` 用 `bank` / `bank_mapping` 传第二份文件 |
 | `journal_next` | 给 `job_id` → 阶段链 + **待办全貌**（组数/张数、桶与置信度分布）+ 本次 `limit` 条（带整张凭证的分录）；不给 → 列在等的任务 |
 | `journal_todos` | **只读**翻页（offset/limit）：把 100 多条待办一次读完，不改变任务状态，也不用先交前一批 |
 | `journal_submit` | 交一批结论（或 `waive` 不改），然后后台继续 |
@@ -191,7 +192,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 典型一轮：
 
 ```text
-journal_features                       → 知道有哪些功能（cleaning / cashflow / contra / entry_test）
+journal_features                       → 知道有哪些功能（cleaning / cashflow / contra / entry_test / bank_match）
 journal_inspect  case/序时账1.xlsx      → 确认映射（--feature 决定要哪些字段）
 journal_start    feature=cleaning file=case/序时账1.xlsx
 journal_next     job_id=...            → 停在 review_bucket，12 条
@@ -272,7 +273,7 @@ agent.followup(message)   → 投进 inbox 的 next-turn 并唤醒 driver
   `.jw-sheet tbody tr`），改样式要一起改：只改一边，滚到底会差出几十行。
 - 还没做的：**银行流水匹配**（要两个输入文件，jobflow 现在只收一个）。
 
-## 目前接进来的四个功能
+## 目前接进来的五个功能
 
 按管线的顺序（也是页面上的顺序）：
 
@@ -282,6 +283,7 @@ agent.followup(message)   → 投进 inbox 的 next-turn 并唤醒 driver
 | `cleaning` | 序时账清洗 | `contra` | 中/低置信凭证的业务桶 | 2,216 凭证 → 29 条 |
 | `cashflow` | 现金流量表编写 | `cleaning` | 业务桶方向冲突 + 现金流条目 | 视账而定 |
 | `entry_test` | 会计分录测试 | `cleaning`（它已带对方科目） | 科目组合异常 / 活动科目是不是误报 | 视账而定 |
+| `bank_match` | 银行流水匹配 | —（**两份输入**：账 + 流水） | 匹配完剩下的：流水与候选是不是同一笔 / 未达 | 视账而定 |
 
 `entry_test` 出一份 HTML：完整性 → 画像 → 异常线索。AI 复核并进 03 表，不另开
 一节；表里原列原序不动，最前面多五列
@@ -291,7 +293,9 @@ agent.followup(message)   → 投进 inbox 的 next-turn 并唤醒 driver
 「AI复核后修改=未复核」是没交结论（保持原判），不是 AI 保留；=程序直出 是金额 /
 跨期 / 现金三类，不进 AI 队列。
 
-四个功能都是"程序阶段跑完 → 停在 AI 阶段 → agent 判 → 程序继续出表"。加一个功能
+五个功能都是"程序阶段跑完 → 停在 AI 阶段 → agent 判 → 程序继续出表"。
+`bank_match` 是唯一要两份输入的：建任务时按域声明的两个角色各给一个上传槽，
+起跑时动作层拼 `--input bank=<流水>`。加一个功能
 不用改插件：功能清单、阶段链、必需字段、复核取值全部从 `journal features` 与
 `review.request.json` 读。待办里插件不认识的字段会原样输出（`候选方案`、`异常类型`
 就是这么显示出来的），页面复核表把「模型桶 / 置信度」并成一列「现状」，其余字段

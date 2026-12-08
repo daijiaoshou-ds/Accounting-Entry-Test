@@ -21,7 +21,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-RUNTIME = ("core", "features", "jobflow", "journal_io", "accounting_domain")
+RUNTIME = ("core", "features", "jobflow", "journal_io", "accounting_domain",
+           # 银行流水匹配的引擎：运行时被 features/bank_match import，
+           # 同样不许依赖 tools/
+           "bank_statement_matcher")
 
 
 def python_files(base: Path):
