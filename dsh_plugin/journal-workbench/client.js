@@ -42,7 +42,7 @@ window.__ModuleLoader__.load({
       zh: {
         tab: '审计工作台',
         title: '审计工作台',
-        newJob: '＋ 新建任务',
+        newJob: '新建任务',
         noRuns: '这个功能在这份账上还没跑过。',
         startRun: '▶ 开始处理',
         collapse: '收起任务栏',
@@ -63,7 +63,7 @@ window.__ModuleLoader__.load({
         soon: '未接入',
         soonHint: '这个功能还没接入，先把位置占上',
         domainNoFeature: '这一层还没有可用的功能，配好的数据暂时没人能跑',
-        newJobShort: '＋ 新建',
+        newJobShort: '新建',
         domainCount: '{n} 个功能',
         refresh: '刷新',
         job: '任务',
@@ -181,6 +181,9 @@ window.__ModuleLoader__.load({
         open: '打开',
         fix: '去配置',
         connectingShort: '检测中',
+        envSpecPython: '解释器',
+        envSpecVenv: '虚拟环境',
+        envSpecTorch: '模型依赖',
         cardEnv: '环境还没配好',
         cardNoTask: '还没建任务',
         cardNoTaskHint: '先去「新建任务」建一个，它的账就是这几个功能要用的',
@@ -233,7 +236,7 @@ window.__ModuleLoader__.load({
       en: {
         tab: 'Journal',
         title: 'Journal workbench',
-        newJob: '+ New task',
+        newJob: 'New task',
         noRuns: 'This feature has not run on this ledger yet.',
         startRun: '▶ Start',
         collapse: 'Collapse task list',
@@ -253,7 +256,7 @@ window.__ModuleLoader__.load({
         soon: 'Not wired',
         soonHint: 'This feature is not wired up yet',
         domainNoFeature: 'No usable feature in this layer yet, so a task would have nothing to run',
-        newJobShort: '+ New',
+        newJobShort: 'New',
         domainCount: '{n} features',
         refresh: 'Refresh',
         job: 'Task',
@@ -370,6 +373,9 @@ window.__ModuleLoader__.load({
         open: 'Open',
         fix: 'Fix',
         connectingShort: 'checking',
+        envSpecPython: 'Interpreter',
+        envSpecVenv: 'Virtual env',
+        envSpecTorch: 'Model deps',
         cardEnv: 'Environment not ready',
         cardNoTask: 'No task yet',
         cardNoTaskHint: 'Create a task first — its ledger is what every feature reads',
@@ -1163,7 +1169,52 @@ window.__ModuleLoader__.load({
   .jw-root *,.jw-root *::before,.jw-root *::after{
     animation-duration:.01ms!important;animation-iteration-count:1!important;
     transition-duration:.01ms!important;scroll-behavior:auto!important}
-}`
+}
+/* ──  页头：路径胶囊 + 任务切换器 + 图标按钮  ─────────────────────── */
+.jw-head{gap:var(--jw-s3);padding:12px 22px;
+  box-shadow:inset 0 1px 0 color-mix(in srgb,var(--jw-ink) 4%,transparent)}
+.jw-head::after{content:none}
+.jw-path{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);
+  font-size:var(--jw-fs-12);color:var(--jw-dim);padding:2px 10px;
+  border-radius:var(--jw-r-pill);background:var(--jw-sunken);
+  border:1px solid var(--jw-line);max-width:34%;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jw-switcher{position:relative;display:inline-flex;align-items:center}
+.jw-switcher>.jw-icon:first-child{position:absolute;left:9px;color:var(--jw-dim);pointer-events:none}
+.jw-switcher-caret{position:absolute;right:8px;color:var(--jw-dim);pointer-events:none}
+.jw-switcher-select{appearance:none;padding-left:28px;padding-right:26px;min-width:136px}
+/* 按钮里 icon + 文字：改成 flex 才不会一个偏上一个偏下 */
+.jw-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px}
+.jw-btn-hint{margin-left:0}
+
+/* ──  环境卡：三格规格  ─────────────────────────────────────────── */
+.jw-env{grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--jw-s4) var(--jw-s5)}
+.jw-env-spec{display:flex;flex-direction:column;gap:3px;min-width:0;
+  padding:8px 11px;border:1px solid var(--jw-line);border-radius:var(--jw-r-ctl);
+  background:var(--jw-sunken)}
+.jw-env-spec-label{font-size:var(--jw-fs-11);color:var(--jw-dim);letter-spacing:.04em}
+.jw-env-spec-value{display:flex;align-items:center;gap:5px;
+  font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);
+  font-size:var(--jw-fs-13);color:var(--jw-ink);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:720px){.jw-env{grid-template-columns:minmax(0,1fr)}}
+
+/* ──  功能卡：图标块放大一点、竖条加粗、选中态带环  ─────────────── */
+.jw-tile{min-height:76px;padding:12px 12px 12px 16px;gap:var(--jw-s4)}
+.jw-tile::before{width:3px;top:12px;bottom:12px}
+.jw-tile-icon{width:32px;height:32px;border-radius:10px}
+.jw-tile.on{box-shadow:0 0 0 3px var(--jw-brand-soft),var(--jw-shadow)}
+
+/* ──  右栏：标题粘住、任务卡与 run chip 收一收  ─────────────────── */
+.jw-side-head{position:sticky;top:0;z-index:1;background:var(--jw-surface)}
+.jw-taskrow{padding:10px 10px 10px 14px}
+.jw-taskrow.on{box-shadow:var(--jw-shadow)}
+.jw-taskrow.on::before{width:3px}
+.jw-runchip::before,.jw-runchip.done::before,.jw-runchip.await::before,
+.jw-runchip.failed::before{content:none}
+.jw-runchip .jw-icon{opacity:.9}
+.jw-empty::before{content:none}
+.jw-empty-art{color:color-mix(in srgb,var(--jw-brand) 55%,var(--jw-dim));margin-bottom:2px}`
 
     // ── 图标 ──────────────────────────────────────────────────────────────
     /**
@@ -1184,6 +1235,7 @@ window.__ModuleLoader__.load({
       x: 'M6.5 6.5l11 11M17.5 6.5l-11 11',
       pause: 'M9 6.5v11M15 6.5v11',
       minus: 'M7 12h10',
+      bang: 'M12 6.5v7M12 16.8v.01',
       alert: 'M12 4.5l8.5 14.5h-17zM12 10v4M12 17v.01',
       info: 'M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM12 11v5M12 8v.01',
       clock: 'M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM12 8.5V12l2.8 1.8',
@@ -2072,6 +2124,16 @@ window.__ModuleLoader__.load({
      * 四个框挤成一堵墙。不能跑的时候也照样能点——那一页会把原因写清楚，
      * 把按钮做成死的，人只会觉得"点了没反应"。
      */
+    /** 功能图标按 id 认；认不出的（以后新加的功能）给一张表，别让方块里空着。 */
+    const FEATURE_ICON = {
+      cleaning: 'sparkle',
+      cashflow: 'layers',
+      contra: 'link',
+      entry_test: 'shield-check',
+      bank_match: 'bank',
+      cost: 'calculator',
+    }
+
     function FeatureTile({ feature, state, active, onOpen }) {
       return h('button', {
         className: `jw-tile${state.disabled ? ' off' : ''}${active ? ' on' : ''}`
@@ -2079,7 +2141,8 @@ window.__ModuleLoader__.load({
         title: [feature.description, state.note].filter(Boolean).join(' · '),
         onClick: onOpen,
       },
-      h('span', { className: 'jw-tile-icon', 'aria-hidden': 'true' }, feature.name.slice(0, 1)),
+      h('span', { className: 'jw-tile-icon', 'aria-hidden': 'true' },
+        h(Icon, { name: FEATURE_ICON[feature.id] || 'table', size: 16 })),
       h('span', { className: 'jw-tile-body' },
         h('span', { className: 'jw-tile-title' }, feature.name),
         h('span', { className: chipClass(state) }, state.chip)))
@@ -2092,6 +2155,12 @@ window.__ModuleLoader__.load({
     function EnvCard({ t, env, onOpen }) {
       const ok = !!env?.ready?.model
       const torch = env?.packages?.torch?.version
+      const venvOk = !!env?.venv?.ok
+      // 三格规格：标签在上、等宽值在下。值里带上「Python 3.13.5」这种整串，
+      // 眼睛一眼能对上，也不用再把两行文本在脑子里拼起来。
+      const spec = (label, value) => h('div', { className: 'jw-env-spec' },
+        h('span', { className: 'jw-env-spec-label' }, label),
+        h('span', { className: 'jw-env-spec-value' }, value))
       return h('section', { className: 'jw-card jw-env' },
         h('header', null,
           h('h3', null, t('envTab')),
@@ -2101,9 +2170,11 @@ window.__ModuleLoader__.load({
           // 没配好时「去配置」是这一页唯一该点的东西：给它主按钮的分量
           h('button', { className: `jw-btn${ok ? ' jw-btn-ghost' : ' jw-btn-primary'}`,
             onClick: onOpen }, ok ? t('open') : t('fix'))),
-        h('div', { className: 'jw-env-line' },
-          `Python ${env?.pythonVersion || '—'} · ${env?.venv?.ok ? 'venv ✓' : 'venv ✗'}`),
-        h('div', { className: 'jw-env-line' },
+        spec(t('envSpecPython'), `Python ${env?.pythonVersion || '—'}`),
+        spec(t('envSpecVenv'), ['venv',
+          h(Icon, { key: 'venv', name: venvOk ? 'check' : 'x', size: 13,
+            className: venvOk ? 'jw-ok' : 'jw-bad' })]),
+        spec(t('envSpecTorch'),
           `torch ${torch || '—'}${env?.torchCuda ? `（CUDA ${env.torchCuda}）` : ''}`))
     }
 
@@ -2510,6 +2581,9 @@ window.__ModuleLoader__.load({
         ? `${task.combo.l1_patterns} 种一级组合 · ${task.combo.l1l2_patterns} 种明细组合`
         : (task.combo?.error ? `${t("combo")}：${task.combo.error}` : t("comboNone")))
 
+      /** run chip 的图标：状态不靠颜色独扛，色弱也分得清。 */
+      const RUN_ICON = { done: "check", failed: "x", await: "bang" }
+
       /** 运行状态 → chip 的语气（只影响颜色，不影响文字）。 */
       const toneOf = (run) => {
         if (!run) return ""
@@ -2532,10 +2606,11 @@ window.__ModuleLoader__.load({
             onClick: () => onCollapse?.(),
             title: t("collapse"),
             "aria-label": t("collapse"),
-          }, "»"),
+          }, h(Icon, { name: "chevron-right", size: 15 })),
           h("button", {
             className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onNew, title: t("taskNew"),
-          }, "＋")),
+            "aria-label": t("taskNew"),
+          }, h(Icon, { name: "plus", size: 15 }))),
 
         doomed && h("div", { className: "jw-banner err" },
           fill(t("taskDeleteNote"), {
@@ -2545,6 +2620,7 @@ window.__ModuleLoader__.load({
 
         tasks.length === 0
           ? h("div", { className: "jw-empty" },
+            h(Icon, { name: "sheet", size: 34, className: "jw-empty-art" }),
             h("div", null, t("taskNoneHint")),
             h("button", { className: "jw-btn jw-btn-primary jw-btn-tiny", onClick: onNew },
               t("newJob")))
@@ -2569,7 +2645,7 @@ window.__ModuleLoader__.load({
                 title: `${t("comboRun")} · ${t("combo")}`,
                 "aria-label": t("comboRun"),
                 onClick: stop(() => prepare(task.id)),
-              }, "↻"),
+              }, h(Icon, { name: "rotate-ccw", size: 14 })),
               confirmId === task.id
                 ? h(React.Fragment, null,
                   h("button", {
@@ -2581,9 +2657,11 @@ window.__ModuleLoader__.load({
                     onClick: stop(() => setConfirmId("")),
                   }, t("cancel")))
                 : h("button", {
-                  className: "jw-btn jw-btn-ghost jw-btn-tiny jw-btn-danger",
+                  className: "jw-btn jw-btn-ghost jw-btn-tiny jw-btn-danger jw-btn-icon",
+                  title: t("delete"),
+                  "aria-label": t("delete"),
                   onClick: stop(() => setConfirmId(task.id)),
-                }, t("delete"))),
+                }, h(Icon, { name: "trash", size: 14 }))),
 
             // 一行装完：文件名 + 行数；组合数与字段数退到悬停里，不再各占一行
             h("div", {
@@ -2596,12 +2674,13 @@ window.__ModuleLoader__.load({
               runFeatures.map((feature) => {
                 const run = task.runs[feature.id]
                 // 名字留全，状态退成一颗颜色点：完整状态在悬停里
+                const tone = toneOf(run)
                 return h("button", {
                   key: feature.id,
-                  className: `jw-runchip${toneOf(run)}`,
+                  className: `jw-runchip${tone}`,
                   title: `${feature.name}：${statusWord(t, run.status)}`,
                   onClick: stop(() => onOpenFeature(task.id, feature.id)),
-                }, feature.name)
+                }, h(Icon, { name: RUN_ICON[tone.trim()] || "circle", size: 12 }), feature.name)
               })))
           })),
 
@@ -3096,24 +3175,29 @@ window.__ModuleLoader__.load({
 
       const head = h('div', { className: 'jw-head' },
         h('h2', { className: 'jw-title' }, t('title')),
-        repo && h('span', { className: 'jw-muted jw-small' }, repo),
+        repo && h('span', { className: 'jw-path', title: repo }, repo),
         h('span', { className: 'jw-spacer' }),
         // 当前任务放页头：所有功能都在这份账上跑，随时能看清现在是谁、也能直接切
-        tasks.length > 0 && h('select', {
-          className: 'jw-select',
-          value: task?.id || '',
-          title: t('taskCurrent'),
-          onChange: (event) => setTaskId(event.target.value),
-        }, tasks.map((item) => h('option', { key: item.id, value: item.id }, item.name))),
+        tasks.length > 0 && h('div', { className: 'jw-switcher' },
+          h(Icon, { name: 'file', size: 14 }),
+          h('select', {
+            className: 'jw-select jw-switcher-select',
+            value: task?.id || '',
+            title: t('taskCurrent'),
+            onChange: (event) => setTaskId(event.target.value),
+          }, tasks.map((item) => h('option', { key: item.id, value: item.id }, item.name))),
+          h(Icon, { name: 'chevron-down', size: 13, className: 'jw-switcher-caret' })),
         // 没有全局「开始处理」：开始是功能自己的事，进到哪个功能就只跑哪个
         h('button', {
-          className: 'jw-btn',
+          className: 'jw-btn jw-btn-primary',
           onClick: () => openCreate(),
-        }, t('newJob')),
+        }, h(Icon, { name: 'plus', size: 15 }), t('newJob')),
         h('button', {
-          className: 'jw-btn jw-btn-ghost',
+          className: 'jw-btn jw-btn-ghost jw-btn-icon',
+          title: t('refresh'),
+          'aria-label': t('refresh'),
           onClick: () => { loadJobs(); loadTasks(); loadEnv(true) },
-        }, t('refresh')),
+        }, h(Icon, { name: 'refresh', size: 15 })),
         // 常驻开关：右栏收起后就靠它把任务列表叫回来
         h('button', {
           className: `jw-btn jw-btn-ghost jw-side-toggle${sideCollapsed ? ' on' : ''}`,
@@ -3121,8 +3205,7 @@ window.__ModuleLoader__.load({
           'aria-expanded': sideCollapsed ? 'false' : 'true',
           onClick: () => setSideCollapsed((value) => !value),
         },
-        h('span', { className: 'jw-toggle-icon', 'aria-hidden': 'true' },
-          sideCollapsed ? '»' : '«'),
+        h(Icon, { name: 'panel-right', size: 15 }),
         h('span', null, t('taskTab')),
         tasks.length > 0 && h('span', { className: 'jw-count' }, String(tasks.length))))
 
@@ -3178,7 +3261,7 @@ window.__ModuleLoader__.load({
             h('button', {
               className: 'jw-btn jw-btn-ghost jw-btn-tiny',
               onClick: () => openCreate(group.domain.id || ''),
-            }, t('newJobShort'))),
+            }, h(Icon, { name: 'plus', size: 13 }), t('newJobShort'))),
           h('div', { className: 'jw-grid' }, group.items.map(tile))))
         })
       }

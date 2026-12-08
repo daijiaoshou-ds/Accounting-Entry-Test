@@ -99,7 +99,7 @@ const domainHtml = (dom) => {
     <span class="jw-domain-count">${items.length} 个功能</span>
     ${dom.description ? `<span class="jw-domain-desc">${dom.description}</span>` : ''}
     <span class="jw-spacer"></span>
-    <button class="jw-btn jw-btn-ghost jw-btn-tiny">＋ 新建</button>
+    <button class="jw-btn jw-btn-ghost jw-btn-tiny">${icon('plus', 13)}新建</button>
   </div>${gridOf(items)}</section>`
 }
 const envc = renderToStaticMarkup(React.createElement(I.EnvCard, { t, env, onOpen() {} }))
@@ -109,14 +109,19 @@ const side = renderToStaticMarkup(React.createElement(React.Fragment, null,
     onChanged: async () => {}, onUse() {}, onOpenFeature() {}, onNew() {}, onError() {},
   })))
 
+const icon = (name, size = 15, className) => renderToStaticMarkup(
+  React.createElement(I.Icon, { name, size, className }))
+
 const head = `<div class="jw-head">
   <h2 class="jw-title">会计分录工作台</h2>
-  <span class="jw-muted jw-small">D:\\桌面\\公众号\\会计分录测试</span>
+  <span class="jw-path" title="D:\\桌面\\公众号\\会计分录测试">D:\\桌面\\公众号\\会计分录测试</span>
   <span class="jw-spacer"></span>
-  <select class="jw-select"><option>11 月账</option><option>全年账</option></select>
-  <button class="jw-btn jw-btn-primary">▶ 开始处理</button>
-  <button class="jw-btn">＋ 新建任务</button>
-  <button class="jw-btn jw-btn-ghost">刷新</button>
+  <div class="jw-switcher">${icon('file', 14)}
+    <select class="jw-select jw-switcher-select"><option>11 月账</option><option>全年账</option></select>
+    ${icon('chevron-down', 13, 'jw-switcher-caret')}</div>
+  <button class="jw-btn jw-btn-primary">${icon('plus')}新建任务</button>
+  <button class="jw-btn jw-btn-ghost jw-btn-icon" title="刷新" aria-label="刷新">${icon('refresh')}</button>
+  <button class="jw-btn jw-btn-ghost jw-side-toggle" aria-expanded="true">${icon('panel-right')}<span>任务</span><span class="jw-count">2</span></button>
 </div>`
 
 const shell = (main) => `<!doctype html><html lang="zh"><head><meta charset="utf-8">
