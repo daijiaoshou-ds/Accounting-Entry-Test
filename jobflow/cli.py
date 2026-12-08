@@ -81,6 +81,23 @@ def _read_mapping(raw: str) -> Dict[str, str]:
             if v is not None and str(v).strip()}
 
 
+def _read_json(raw: str) -> Any:
+    """JSON 串 / @文件 → 原样的对象（嵌套结构，不做扁平化）。
+
+    `--bank-options` 是 `{文件名: {sheet, header_row, mapping}}`，不能像字段映射
+    那样把值都强制转成字符串。
+    """
+    text = raw.strip()
+    if text.startswith("@"):
+        text = Path(text[1:].strip()).read_text(encoding="utf-8-sig")
+    elif not text.startswith("{") and Path(text).is_file():
+        text = Path(text).read_text(encoding="utf-8-sig")
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise SystemExit(f"不是合法 JSON：{exc}") from None
+
+
 def _parse_options(args) -> Dict[str, Any]:
     """`--option` / `--mapping` / `--max-review` → `options` 字典。
 
@@ -104,6 +121,9 @@ def _parse_options(args) -> Dict[str, Any]:
         options["mapping"] = _read_mapping(args.mapping)
     if getattr(args, "bank_mapping", None):
         options["bank_mapping"] = _read_mapping(args.bank_mapping)
+    if getattr(args, "bank_options", None):
+        # 按文件给：{"招行1月.xlsx": {"sheet": "...", "header_row": 4, "mapping": {...}}}
+        options["bank_options"] = _read_json(args.bank_options)
     return options
 
 
@@ -688,6 +708,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help='字段映射（canonical 名 → 列名），如 {"voucher_id": "凭证号"}')
     c.add_argument("--bank-mapping", metavar="JSON|@FILE",
                    help='银行流水的字段映射，如 {"income": "收入金额"}')
+    c.add_argument("--bank-options", metavar="JSON|@FILE",
+                   help='按文件给流水读法：{"招行1月.xlsx": {"sheet": "Sheet1", '
+                        '"header_row": 4, "mapping": {...}}}')
     c.add_argument("--max-review", type=int, help="每个 AI 阶段最多给多少条待办")
     c.add_argument("--pretty", action="store_true")
 
@@ -704,6 +727,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help='字段映射（canonical 名 → 列名），如 {"voucher_id": "凭证号"}')
     r.add_argument("--bank-mapping", metavar="JSON|@FILE",
                    help='银行流水的字段映射，如 {"income": "收入金额"}')
+    r.add_argument("--bank-options", metavar="JSON|@FILE",
+                   help='按文件给流水读法：{"招行1月.xlsx": {"sheet": "Sheet1", '
+                        '"header_row": 4, "mapping": {...}}}')
     r.add_argument("--max-review", type=int, help="每个 AI 阶段最多给多少条待办")
     r.add_argument("--quiet", action="store_true")
     r.add_argument("--pretty", action="store_true")

@@ -165,16 +165,46 @@ export function createOps(settings, runner, notifier, tasks) {
 
   // ── 建任务 ──────────────────────────────────────────────────────────────
 
+  /**
+   * 每份流水的读法：`{文件名: {sheet, header_row, mapping}}`。
+   *
+   * 任务里存的每份输入带 sheet / 表头行 / 映射（页面逐份确认过），这里按文件名
+   * 摊成一份 JSON 传给 python——多份流水表头不一样，一份映射套不了所有文件。
+   */
+  function bankOptionsFrom(inputs, explicit) {
+    if (explicit && typeof explicit === 'object' && Object.keys(explicit).length) {
+      return explicit
+    }
+    const out = {}
+    for (const item of Array.isArray(inputs) ? inputs : []) {
+      if (!item || item.role !== 'bank' || !item.file) continue
+      const name = String(item.file).split(/[\\/]/).pop()
+      const entry = {}
+      if (item.sheet) entry.sheet = String(item.sheet)
+      if (item.header_row !== undefined && item.header_row !== null
+          && item.header_row !== '') {
+        entry.header_row = Number(item.header_row)
+      }
+      if (item.mapping && typeof item.mapping === 'object'
+          && Object.keys(item.mapping).length) {
+        entry.mapping = item.mapping
+      }
+      if (Object.keys(entry).length) out[name] = entry
+    }
+    return Object.keys(out).length ? out : null
+  }
+
   async function start({ feature, file, bank, inputs, upstream, mapping,
-                          bank_mapping, max_review, task }, agent) {
+                          bank_mapping, bank_options, max_review, task }, agent) {
     return clamp(formatStart(await startRaw({
-      feature, file, bank, inputs, upstream, mapping, bank_mapping, max_review, task,
+      feature, file, bank, inputs, upstream, mapping,
+      bank_mapping, bank_options, max_review, task,
     }, agent)))
   }
 
   /** 建任务并在后台起跑，返回 `journal create` 的原始 payload（页面要 job_id）。 */
   async function startRaw({ feature, file, bank, inputs, upstream, mapping,
-                            bank_mapping, max_review, task }, agent) {
+                            bank_mapping, bank_options, max_review, task }, agent) {
     const featureId = String(feature || '').trim()
     if (!featureId) throw new JournalError('要给 feature；先用 journal_features 看有哪些功能。')
 
@@ -242,6 +272,9 @@ export function createOps(settings, runner, notifier, tasks) {
     // 流水那份表的映射单独传：两份表字段空间不同，混进 --mapping 会被账那边误用
     const flowMap = normalizeMapping(bank_mapping)
     if (flowMap) args.push('--bank-mapping', JSON.stringify(flowMap))
+    // 逐份流水的读法（sheet / 表头行 / 映射）：多份表头不一样，一份映射套不了全部
+    const perFile = bankOptionsFrom(given.length ? inputs : null, bank_options)
+    if (perFile) args.push('--bank-options', JSON.stringify(perFile))
 
     // `create` 只建不跑：先拿到 job_id，才能在它跑的同时查状态（`run` 会阻塞到复核位）
     const value = await call(ctx, args, 300_000)

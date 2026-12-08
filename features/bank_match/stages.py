@@ -26,6 +26,7 @@ import pandas as pd
 
 import journal_io
 from core.ledger import read_journal
+from jobflow import Job
 from jobflow.stage import Ctx, ReviewRequest, StageResult
 
 from . import engine
@@ -55,13 +56,89 @@ LOW_CONFIDENCE_PREFIX = "wild_"
 # ① read
 # ============================================================================
 
-def _apply_bank_mapping(bank: journal_io.Bank, mapping: Dict[str, str]) -> None:
-    """把人工确认的流水字段映射盖到自动识别结果上。
+def _upstream_id(ctx: Ctx) -> str:
+    return str(ctx.options.get("upstream") or "").strip()
 
-    实现挪到 `journal_io.apply_bank_mapping`：合并功能也要盖同一份映射，
-    两处各写一遍迟早分叉。
+
+def _open_upstream(ctx: Ctx, jid: str) -> Job:
+    """先在**本任务所在的那个根目录**找上游，再退回默认根。
+
+    测试与临时目录里的任务不在 `_storage_jobs/` 下，`Job.open(jid)` 只认默认根，
+    会报"找不到任务"——上游其实就在隔壁。
     """
-    journal_io.apply_bank_mapping(bank, mapping)
+    try:
+        return Job.open(ctx.job.path.parent / str(jid))
+    except FileNotFoundError:
+        return Job.open(jid)
+
+
+def upstream_signature(ctx: Ctx) -> Any:
+    """上游"合并"任务的内容指纹：合并重跑了，核对就得跟着重算。"""
+    jid = _upstream_id(ctx)
+    if not jid:
+        return "missing"
+    try:
+        up = _open_upstream(ctx, jid)
+    except FileNotFoundError:
+        return f"{jid}:missing"
+    return [jid, up.stage_state("read").get("hash") or ""]
+
+
+def _input_shas(job: Job, role: str) -> List[str]:
+    entries = (job.state.get("input") or {}).get("files") or []
+    return sorted(str(item.get("sha256") or "") for item in entries
+                  if item.get("role") == role)
+
+
+def run_link(ctx: Ctx) -> StageResult:
+    """把上游「银行流水合并」的规范表搬进本任务。
+
+    银行流水只认合并结果：核对、以后的分析功能都从这张表取数。谁想读原件就
+    自己读的话，表头、列名、日期口径各认各的，同一笔流水在不同功能里算出不同
+    结果——这正是合并要做成基座的原因。
+
+    搬而不是引用：本任务要能独立重跑、独立打包，上游被删也不影响。
+    """
+    jid = _upstream_id(ctx)
+    if not jid:
+        raise ValueError(
+            "银行流水核对要先跑「银行流水合并」：它把多份流水合成规范表，核对只认"
+            "这张表。先在同一个任务里跑完合并，再开始核对。")
+    try:
+        upstream = _open_upstream(ctx, jid)
+    except FileNotFoundError:
+        raise ValueError(f"上游任务不存在：{jid}") from None
+    if str(upstream.state.get("feature") or "") != "bank_merge":
+        raise ValueError(f"上游任务 {jid} 不是「银行流水合并」（是 "
+                         f"{upstream.state.get('feature')}），核对只接合并的结果")
+    if upstream.stage_state("read").get("status") not in ("done", "skipped"):
+        raise ValueError(f"上游任务 {jid} 的合并还没跑完（当前 {upstream.status}）")
+
+    # 必须是同一份账、同一批流水：对不上还接，算的是 A 的流水、名字记着 B。
+    mine_ledger = _input_shas(ctx.job, "ledger")
+    their_ledger = _input_shas(upstream, "ledger")
+    if mine_ledger and their_ledger and mine_ledger != their_ledger:
+        raise ValueError("上游合并任务用的不是这份序时账，接上去结果会对错账")
+    mine_bank = _input_shas(ctx.job, "bank")
+    their_bank = _input_shas(upstream, "bank")
+    if mine_bank and their_bank and mine_bank != their_bank:
+        raise ValueError("上游合并任务合并的不是这批银行流水，先在同一个任务上重跑合并")
+
+    source = upstream.dir / "out" / "read" / "merged.parquet"
+    if not source.is_file():
+        raise ValueError(f"上游任务 {jid} 缺合并结果（merged.parquet），先重跑合并")
+    target = ctx.out("merged.parquet")
+    target.write_bytes(source.read_bytes())
+    report_src = upstream.dir / "out" / "read" / "report.json"
+    if report_src.is_file():
+        ctx.out("report.json").write_bytes(report_src.read_bytes())
+
+    return StageResult(facts={
+        "upstream": jid,
+        "upstream_status": upstream.status,
+        "merged_rows": int(pd.read_parquet(target).shape[0]),
+        "copied": ["merged.parquet"],
+    })
 
 
 def run_read(ctx: Ctx) -> StageResult:
@@ -74,22 +151,17 @@ def run_read(ctx: Ctx) -> StageResult:
             "序时账里没有一级科目含「银行存款」的分录，没法做银行流水核对。"
             "先确认「一级科目」列映射对了（journal inspect）。")
 
-    paths = ctx.job.input_paths("bank")
-    if not paths:
-        raise ValueError("缺少银行流水：这个功能要「序时账 + 银行流水」两份文件，"
-                         "用 --input bank=<文件> 传第二份。")
-
-    mapping = ctx.options.get("bank_mapping") or {}
-    banks: List[Tuple[str, journal_io.Bank]] = []
-    for path in paths:
-        bank = journal_io.read_bank(path, requires=())
-        _apply_bank_mapping(bank, mapping)
-        bank.require(engine.BANK_REQUIRES)
-        banks.append((path.name, bank))
-
-    table = engine.build_bank_table(banks)
+    table = ctx.load("merged.parquet", "link")
     if table.empty:
-        raise ValueError("银行流水读出来是空表（一行数据都没有），检查表头与 sheet")
+        raise ValueError("银行流水合并结果是空表（一行数据都没有），先检查合并任务的输入")
+
+    # 合并表按 `_file` 分了来源；配对仍按「账号列 > 文件名」认科目，只是文件名
+    # 这里来自 `_source`（合并时留的底），不再是磁盘上的路径。
+    names = (table.groupby("_file", sort=True)["_source"].first().to_dict())
+    banks: List[Tuple[str, Any]] = [
+        (str(names.get(ordinal, f"文件{ordinal}")), None)
+        for ordinal in sorted(names)
+    ]
     pairing = engine.pair_accounts(accounts, table, banks)
     if pairing["unpaired_units"] and not any(pairing["map"].values()):
         # 一份都没配上时继续跑只会得到"整本都是未达"的假结果，不如让人先修输入
@@ -103,19 +175,18 @@ def run_read(ctx: Ctx) -> StageResult:
                 for account, idxs in pairing["map"].items()},
         "unpaired": pairing["unpaired_idx"],
         "warnings": pairing["warnings"],
-        "files": [{
-            "file": ordinal, "filename": name, "rows": int(len(bank)),
-            "engine": bank.schema.engine,
-            "mapping": dict(bank.schema.mapping),
-        } for ordinal, (name, bank) in enumerate(banks)],
+        "files": [{"file": int(ordinal), "filename": name,
+                   "rows": int((table["_file"] == ordinal).sum())}
+                  for ordinal, name in sorted(names.items())],
     })
 
     bad_journal_dates = int(frame.loc[
         frame["level1_account"].astype(str).str.contains("银行存款", na=False),
         "entry_date"].isna().sum())
-    bad_bank_dates = int(table["date"].isna().sum())
+    bad_bank_dates = int(pd.to_datetime(table["date"], errors="coerce").isna().sum())
     facts = {
         **result.facts,
+        "upstream": _upstream_id(ctx),
         "bank_files": len(banks),
         "bank_rows": int(len(table)),
         "accounts": len(accounts),
@@ -124,9 +195,8 @@ def run_read(ctx: Ctx) -> StageResult:
         "warnings": pairing["warnings"],
         "journal_bad_dates": bad_journal_dates,
         "bank_bad_dates": bad_bank_dates,
-        "bank_mapping": dict(banks[0][1].schema.mapping) if banks else {},
     }
-    bits = [f"序时账 {len(journal):,} 行", f"银行流水 {len(table):,} 行 / {len(banks)} 份",
+    bits = [f"序时账 {len(journal):,} 行", f"合并流水 {len(table):,} 行 / {len(banks)} 份",
             f"{len(accounts)} 个银行明细科目"]
     ctx.log("  " + "；".join(bits))
     for warning in pairing["warnings"]:

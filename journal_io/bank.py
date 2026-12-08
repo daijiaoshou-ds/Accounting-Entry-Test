@@ -478,6 +478,7 @@ def load_bank_files(specs: Sequence[Dict[str, Any]], *,
     人工映射、规范化都在这里；银行流水核对与银行流水合并共用这一段，不各写一套。
     """
     frames: List[pd.DataFrame] = []
+    metas: List[Dict[str, Any]] = []
     for ordinal, spec in enumerate(specs):
         path = spec["path"]
         name = spec.get("name") or Path(str(path)).name
@@ -486,4 +487,21 @@ def load_bank_files(specs: Sequence[Dict[str, Any]], *,
         apply_mapping(bank, spec.get("mapping") or {})
         bank.require(BANK_REQUIRED)
         frames.append(normalize(bank, ordinal=ordinal, source=name))
-    return merge_banks(frames, dedupe=dedupe)
+        metas.append({
+            "file": name,
+            "sheet": bank.schema.sheet,
+            "header_row": int(bank.schema.header_row),
+            "header_confident": bool(bank.schema.header_confident),
+            "engine": bank.schema.engine,
+            "mapping": dict(bank.schema.mapping),
+        })
+    table, report = merge_banks(frames, dedupe=dedupe)
+
+    # 每份文件"怎么读进来的"也进报告：页面据此显示"表头在第 3 行""哪些列认出来了"，
+    # 出问题时不用再去翻原件。
+    extra = {item["file"]: item for item in metas}
+    for entry in report.get("files") or []:
+        meta = extra.get(entry.get("file"))
+        if meta:
+            entry.update({key: value for key, value in meta.items() if key != "file"})
+    return table, report

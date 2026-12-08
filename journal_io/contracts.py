@@ -110,8 +110,8 @@ DOMAINS: Tuple[DomainSpec, ...] = (
     # 页面按域的 inputs 渲染两个上传槽。
     DomainSpec(
         id="bank",
-        name="银行流水核对",
-        description="一份序时账 + 一份银行流水：按银行明细科目配对核对，未匹配的交 AI 复核",
+        name="银行流水",
+        description="一份序时账 + 若干份银行流水：先合并成一张规范表，再按银行明细科目核对",
         inputs=(
             InputSpec(
                 role="ledger",
@@ -130,10 +130,10 @@ DOMAINS: Tuple[DomainSpec, ...] = (
                 fields=("tx_date", "counterparty", "income", "expense"),
                 optional=("summary", "serial_no", "account", "balance"),
                 many=True,
-                hint="交易日期 / 交易方 / 收入金额 / 支出金额；多个账户可以分文件传",
+                hint="交易日期 / 交易方 / 收入金额 / 支出金额；多银行、多月可以分文件传，合并功能会把它们接起来",
             ),
         ),
-        features=("bank_match",),
+        features=("bank_merge", "bank_match"),
     ),
     DomainSpec(
         id="cost",

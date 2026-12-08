@@ -99,6 +99,20 @@ def run_to_stop(job):
     return job.advance(log=lambda *_a, **_k: None)
 
 
+def make_chain(journal, bank, root, *, merge_options=None, match_options=None):
+    """先合并、再核对——核对只认合并结果，没有上游直接失败。"""
+    merge = Job.create("bank_merge", journal, inputs={"bank": bank}, root=root,
+                       options=merge_options or None)
+    act = merge.advance(log=lambda *_a, **_k: None)
+    if act["status"] != "done":
+        raise AssertionError(f"合并没跑完：{act.get('status')} {act.get('error')}")
+    options = dict(match_options or {})
+    options["upstream"] = merge.id
+    match = Job.create("bank_match", journal, inputs={"bank": bank},
+                       root=root, options=options)
+    return merge, match
+
+
 def read_book(path: str):
     book = pd.ExcelFile(path)
     return {name: book.parse(name) for name in book.sheet_names}
@@ -110,11 +124,16 @@ def main() -> int:
 
     print("=== ① 功能注册 ===")
     feature = features.get("bank_match")
-    check(feature.stage_ids() == ["read", "match", "review_unmatched", "export"],
+    check(feature.stage_ids() == ["link", "read", "match", "review_unmatched", "export"],
           f"阶段链不对：{feature.stage_ids()}")
     check(feature.domain == "bank", f"域不对：{feature.domain}")
+    check(feature.accepts_upstream == ("bank_merge",),
+          f"上游声明不对：{feature.accepts_upstream}")
     roles = [item["role"] for item in feature.manifest().get("inputs") or []]
     check(roles == ["ledger", "bank"], f"输入角色不对：{roles}")
+    merge_feature = features.get("bank_merge")
+    check(merge_feature.stage_ids() == ["read", "export"],
+          f"合并阶段链不对：{merge_feature.stage_ids()}")
     print(f"  {feature.name} · {feature.stage_ids()} · {roles}")
 
     print("\n=== ② 双输入：缺流水在建任务时就报错 ===")
@@ -126,7 +145,17 @@ def main() -> int:
     else:
         check(False, "只给序时账也建出了任务")
 
-    job = Job.create("bank_match", journal, inputs={"bank": bank}, root=tmp / "jobs_main")
+    # 有流水、但没接「合并」：核对不该自己读原件，跑起来就该失败
+    lonely = Job.create("bank_match", journal, inputs={"bank": bank},
+                        root=tmp / "jobs_main")
+    try:
+        run_to_stop(lonely)
+    except ValueError as exc:
+        check("银行流水合并" in str(exc), f"缺上游的报错没说清：{exc}")
+    else:
+        check(False, "没接合并也把核对跑起来了")
+
+    merge, job = make_chain(journal, bank, tmp / "jobs_main")
     entries = job.state["input"]["files"]
     check([item["role"] for item in entries] == ["ledger", "bank"], f"输入登记不对：{entries}")
     check(job.input_path("bank").is_file(), "流水副本不在任务里")
@@ -179,7 +208,7 @@ def main() -> int:
 
     print("\n=== ④ 同一条待办判「未达账项」 ===")
     journal2, bank2 = make_inputs(tmp / "unsettled")
-    job2 = Job.create("bank_match", journal2, inputs={"bank": bank2}, root=tmp / "jobs_unsettled")
+    _, job2 = make_chain(journal2, bank2, tmp / "jobs_unsettled")
     act = run_to_stop(job2)
     key2 = act["next"]["items"][0]["key"]
     act = job2.submit({"stage": "review_unmatched",
@@ -198,7 +227,7 @@ def main() -> int:
     print("\n=== ⑤ 没有可配对的剩余 → 复核自动跳过 ===")
     journal3, bank3 = make_inputs(tmp / "no_candidate", journal_extra=False,
                                   bank_candidate=False)
-    job3 = Job.create("bank_match", journal3, inputs={"bank": bank3}, root=tmp / "jobs_none")
+    _, job3 = make_chain(journal3, bank3, tmp / "jobs_none")
     act = run_to_stop(job3)
     check(act["status"] == "done", f"没有待办不该停：{act['status']}")
     check(job3.stage_state("review_unmatched").get("status") == "done",
@@ -222,8 +251,7 @@ def main() -> int:
                  columns=BANK_COLUMNS).to_excel(ccb, index=False)
     pd.DataFrame([("2025-01-06", "乙", 50000, 0, "货款", "CMB1")],
                  columns=BANK_COLUMNS).to_excel(cmb, index=False)
-    job4 = Job.create("bank_match", multi_journal, inputs={"bank": [ccb, cmb]},
-                      root=tmp / "jobs_multi")
+    _, job4 = make_chain(multi_journal, [ccb, cmb], tmp / "jobs_multi")
     act = run_to_stop(job4)
     check(act["status"] == "done", f"多账户应直接跑完：{act['status']}")
     pairing = job4.stage_facts("read").get("pairing") or []
@@ -272,13 +300,14 @@ def main() -> int:
         "交易方名称": ["甲"],
         "摘要": ["货款"],
     }).to_excel(dated_bank, index=False)
-    job6 = Job.create("bank_match", dated_journal, inputs={"bank": [dated_bank]},
-                      root=tmp / "jobs_dated",
-                      options={"bank_mapping": {"tx_date": "交易时间"}})
+    merge6, job6 = make_chain(
+        dated_journal, [dated_bank], tmp / "jobs_dated",
+        merge_options={"bank_mapping": {"tx_date": "交易时间"}})
     act = run_to_stop(job6)
     facts6 = job6.stage_facts("read")
-    check((facts6.get("bank_mapping") or {}).get("tx_date") == "交易日",
-          f"日期列没按值纠正：{facts6.get('bank_mapping')}")
+    mapping6 = (merge6.stage_facts("read").get("per_file") or [{}])[0].get("mapping") or {}
+    check(mapping6.get("tx_date") == "交易日",
+          f"日期列没按值纠正：{mapping6}")
     check(facts6.get("bank_bad_dates") == 0, f"纠正后不该有坏日期：{facts6.get('bank_bad_dates')}")
     check(act["status"] in ("done", "awaiting_review"), f"该能往下跑：{act['status']}")
     matched6 = read_book(job6.outputs()["result"])["核对结果"] if act["status"] == "done" else None
@@ -300,8 +329,7 @@ def main() -> int:
     agg_bank = agg / "银行流水.xlsx"
     pd.DataFrame([("2025-01-03", "甲", 0, 4700, "货款", "SN100")],
                  columns=BANK_COLUMNS).to_excel(agg_bank, index=False)
-    job7 = Job.create("bank_match", agg_journal, inputs={"bank": [agg_bank]},
-                      root=tmp / "jobs_agg")
+    _, job7 = make_chain(agg_journal, [agg_bank], tmp / "jobs_agg")
     act = run_to_stop(job7)
     check(act["status"] == "done", f"聚合场景该直接跑完：{act['status']}")
     agg_rows = read_book(job7.outputs()["result"])["核对结果"]
@@ -321,8 +349,7 @@ def main() -> int:
                  columns=BANK_COLUMNS).to_excel(generic1, index=False)
     pd.DataFrame([("2025-01-06", "乙", 50000, 0, "货款", "X2")],
                  columns=BANK_COLUMNS).to_excel(generic2, index=False)
-    job5 = Job.create("bank_match", multi_journal, inputs={"bank": [generic1, generic2]},
-                      root=tmp / "jobs_unpaired")
+    _, job5 = make_chain(multi_journal, [generic1, generic2], tmp / "jobs_unpaired")
     try:
         run_to_stop(job5)
     except ValueError as exc:

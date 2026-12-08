@@ -34,6 +34,9 @@ window.__ModuleLoader__.load({
       cleaning: ['contra'],
       cashflow: ['cleaning'],
       entry_test: ['cleaning'],
+      // 银行流水：核对只认合并出来的规范表，没合并就跑核对等于让它去猜表头
+      bank_merge: [],
+      bank_match: ['bank_merge'],
     }
 
     // ── 文案 ──────────────────────────────────────────────────────────────

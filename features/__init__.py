@@ -30,6 +30,7 @@ _NAMES: Dict[str, str] = {
     "cashflow": "现金流量表编写",
     "contra": "对方科目分析",
     "entry_test": "会计分录测试",
+    "bank_merge": "银行流水合并",
     "bank_match": "银行流水匹配",
     "cost": "成本计算",
 }

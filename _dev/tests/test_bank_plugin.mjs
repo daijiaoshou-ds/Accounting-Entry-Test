@@ -75,7 +75,25 @@ const run = async () => {
     `inspect 没给出两份表的识别结果：${inspected.slice(0, 200)}`)
   check(inspected.includes('交易日期'), 'inspect 漏了流水那份表')
 
-  // ③ 起跑（页面走的就是这条：任务里的 inputs 原样传下去）
+  // ③ 先跑「银行流水合并」：核对只认合并出来的规范表，没上游会直接失败
+  const merged = await ops.startRaw({
+    feature: 'bank_merge',
+    task: task.id,
+    file: task.file,
+    inputs: task.inputs,
+    mapping: task.mapping,
+  }, null)
+  check(Boolean(merged.job_id), `合并没建出任务：${JSON.stringify(merged)}`)
+  const resumeJob = (jobId) => spawnSync(
+    PYTHON, ['-X', 'utf8', 'journal.py', 'resume', jobId],
+    { cwd: REPO, env: { ...process.env, JOURNAL_JOBS_DIR: jobs }, encoding: 'utf8' })
+  let proc = resumeJob(merged.job_id)
+  check(proc.status === 0, `合并 resume 失败：${proc.stderr?.slice(-400)}`)
+  const mergedState = JSON.parse(readFileSync(join(jobs, merged.job_id, 'state.json'), 'utf8'))
+  check(mergedState.status === 'done',
+    `合并应跑完：${mergedState.status} ${mergedState.error || ''}`)
+
+  // ④ 起跑核对（页面走的就是这条：任务里的 inputs 原样传下去，上游自动接上）
   const started = await ops.startRaw({
     feature: 'bank_match',
     task: task.id,
@@ -85,17 +103,19 @@ const run = async () => {
     bank_mapping: (task.mappings || {}).bank || {},
   }, null)
   check(Boolean(started.job_id), `没建出任务：${JSON.stringify(started)}`)
-  check(runner.started.length === 1, '起跑后应交给后台执行')
+  check(runner.started.length === 2, '两次起跑都该交给后台执行')
 
   const state = JSON.parse(readFileSync(join(jobs, started.job_id, 'state.json'), 'utf8'))
   check((state.input.files || []).length === 2,
     `state 里应有两份输入：${JSON.stringify(state.input)}`)
+  check(String(state.options?.upstream || '') === merged.job_id,
+    `核对没接上合并结果：${state.options?.upstream}`)
 
   // 后台执行在测试里同步跑：直接 resume 到第一个复核位
   const resume = () => spawnSync(PYTHON, ['-X', 'utf8', 'journal.py', 'resume', started.job_id], {
     cwd: REPO, env: { ...process.env, JOURNAL_JOBS_DIR: jobs }, encoding: 'utf8',
   })
-  let proc = resume()
+  proc = resume()
   check(proc.status === 0, `resume 失败：${proc.stderr?.slice(-400)}`)
 
   const reqPath = join(jobs, started.job_id, 'reviews', 'review_unmatched.request.json')

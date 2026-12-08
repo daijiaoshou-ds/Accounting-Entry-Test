@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
 """功能：银行流水匹配（bank_match）。
 
-四阶段：读两份表 → 逐科目匹配 → 复核未匹配（AI）→ 写回导出。
+五阶段：接合并结果 → 读序时账 → 逐科目匹配 → 复核未匹配（AI）→ 写回导出。
+
+**流水不读原件**：银行流水一律来自「银行流水合并」的规范表（`link` 阶段搬进来）。
+多头读原件的话，表头/列名/日期口径各认各的，同一笔流水在不同功能里会算出不同
+结果；合并做成基座之后，核对与以后的分析只认那一组规范列。
 
 和账务四功能最大的不同：**它要两份输入**（序时账 + 银行流水）。输入的"要几份、
 什么角色"由 `journal_io.contracts` 的 bank 域声明，jobflow 按角色把文件复制进
@@ -26,13 +30,17 @@ def build() -> Feature:
     return Feature(
         id="bank_match",
         name="银行流水匹配",
-        description="序时账 + 银行流水按「银行存款-XX」明细科目核对：精确/聚合/DP "
-                    "匹配后，把剩余可配对项交 AI 复核（未达账项 / 指认候选）",
+        description="接「银行流水合并」的规范表，按「银行存款-XX」明细科目核对："
+                    "精确/聚合/DP 匹配后，把剩余可配对项交 AI 复核（未达账项 / 指认候选）",
         requires=s.REQUIRES,
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
+        accepts_upstream=("bank_merge",),
         stages=(
-            Stage(id="read", title="载入序时账与银行流水", actor="program",
-                  run=s.run_read, hash_extra=prepared_signature),
+            Stage(id="link", title="接入银行流水合并结果", actor="program",
+                  run=s.run_link, hash_extra=s.upstream_signature),
+            Stage(id="read", title="载入序时账与合并流水", actor="program",
+                  depends_on=("link",), run=s.run_read,
+                  hash_extra=prepared_signature),
             Stage(id="match", title="按明细科目匹配", actor="program",
                   depends_on=("read",), run=s.run_match),
             Stage(id="review_unmatched", title="复核未匹配项（未达 / 候选配对）",
