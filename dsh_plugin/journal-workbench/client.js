@@ -1027,7 +1027,9 @@ window.__ModuleLoader__.load({
 .jw-inputblock{border-top:1px dashed var(--jw-line-strong);padding-top:12px;margin-top:12px}
 .jw-inputblock:first-child{border-top:none;padding-top:0;margin-top:0}
 .jw-inputlist{margin-top:4px}
-.jw-map{display:grid;grid-template-columns:minmax(96px,140px) minmax(0,1fr) auto;
+/* 中间那列必须有下限：样本列原来按最长样本撑（auto），摘要一长就把下拉框挤成
+   一条缝——看起来像"配置被缩起来了"，点都没法点。样本该缩，别让控件缩。 */
+.jw-map{display:grid;grid-template-columns:minmax(96px,140px) minmax(200px,1.15fr) minmax(0,1fr);
   gap:8px 10px;align-items:center}
 .jw-map .jw-req{color:var(--jw-bad);margin-left:2px}
 /* 配置页第一行：已认出多少 / 还缺什么 / 展开调整。默认折叠，人只看结论。 */
