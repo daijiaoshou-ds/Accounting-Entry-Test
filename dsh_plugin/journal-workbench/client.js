@@ -586,15 +586,15 @@ window.__ModuleLoader__.load({
   --jw-line-strong:color-mix(in srgb,var(--jw-ink) 16%,transparent);
   --jw-surface:var(--dsw-alias-bg-layer-1);
   --jw-sunken:color-mix(in srgb,var(--jw-ink) 3.5%,var(--dsw-alias-bg-base));
-  --jw-brand:color-mix(in srgb,#4c63c4 92%,var(--jw-ink) 8%);
-  --jw-brand-2:color-mix(in srgb,#2f8f88 88%,var(--jw-ink) 12%);
+  --jw-brand:color-mix(in srgb,#4c63c4 95%,var(--jw-ink) 5%);
+  --jw-brand-2:color-mix(in srgb,#2f8f88 94%,var(--jw-ink) 6%);
   --jw-brand-soft:color-mix(in srgb,var(--jw-brand) 9%,transparent);
   --jw-brand-line:color-mix(in srgb,var(--jw-brand) 38%,transparent);
   --jw-brand-ring:color-mix(in srgb,var(--jw-brand) 55%,transparent);
   /* 状态色都掺一点中性灰：不复读系统色，也不会在浅底上发刺 */
-  --jw-good:color-mix(in srgb,var(--dsw-alias-state-success-primary) 88%,var(--jw-dim) 12%);
-  --jw-warn:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 75%,var(--jw-dim) 25%);
-  --jw-bad:color-mix(in srgb,var(--dsw-alias-state-error-primary) 90%,var(--jw-dim) 10%);
+  --jw-good:color-mix(in srgb,var(--dsw-alias-state-success-primary) 94%,var(--jw-dim) 6%);
+  --jw-warn:color-mix(in srgb,var(--dsw-alias-state-warn-primary) 86%,var(--jw-dim) 14%);
+  --jw-bad:color-mix(in srgb,var(--dsw-alias-state-error-primary) 94%,var(--jw-dim) 6%);
   --jw-good-soft:color-mix(in srgb,var(--jw-good) 9%,transparent);
   --jw-warn-soft:color-mix(in srgb,var(--jw-warn) 10%,transparent);
   --jw-bad-soft:color-mix(in srgb,var(--jw-bad) 9%,transparent);
@@ -884,10 +884,10 @@ window.__ModuleLoader__.load({
   max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .jw-tile-body .jw-chip{margin-top:0;font-size:12px;padding:1px 8px}
 /* 五个一循环的低饱和色：加功能也不至于整页一个颜色 */
-.jw-tile:nth-child(5n+2){--jw-tone:color-mix(in srgb,#2f8f88 88%,var(--jw-ink) 12%)}
-.jw-tile:nth-child(5n+3){--jw-tone:color-mix(in srgb,#8a63b8 88%,var(--jw-ink) 12%)}
-.jw-tile:nth-child(5n+4){--jw-tone:color-mix(in srgb,#c08a3e 88%,var(--jw-ink) 12%)}
-.jw-tile:nth-child(5n+5){--jw-tone:color-mix(in srgb,#4a86b8 88%,var(--jw-ink) 12%)}
+.jw-tile:nth-child(5n+2){--jw-tone:color-mix(in srgb,#2f8f88 94%,var(--jw-ink) 6%)}
+.jw-tile:nth-child(5n+3){--jw-tone:color-mix(in srgb,#8a63b8 94%,var(--jw-ink) 6%)}
+.jw-tile:nth-child(5n+4){--jw-tone:color-mix(in srgb,#c08a3e 94%,var(--jw-ink) 6%)}
+.jw-tile:nth-child(5n+5){--jw-tone:color-mix(in srgb,#4a86b8 94%,var(--jw-ink) 6%)}
 /* 「还没建任务 / 依赖未完成」不是错误：颜色只留给状态胶囊 */
 .jw-tile.tone-warn .jw-tile-icon{background:color-mix(in srgb,var(--jw-tone) 12%,transparent);
   color:var(--jw-tone);border-color:color-mix(in srgb,var(--jw-tone) 22%,transparent)}
@@ -1197,7 +1197,7 @@ window.__ModuleLoader__.load({
 .jw-path{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);
   font-size:var(--jw-fs-12);color:var(--jw-dim);padding:2px 10px;
   border-radius:var(--jw-r-pill);background:var(--jw-sunken);
-  border:1px solid var(--jw-line);max-width:34%;
+  border:1px solid var(--jw-line);max-width:min(34vw,420px);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jw-switcher{position:relative;display:inline-flex;align-items:center}
 .jw-switcher>.jw-icon:first-child{position:absolute;left:9px;color:var(--jw-dim);pointer-events:none}
@@ -1353,7 +1353,45 @@ window.__ModuleLoader__.load({
 .jw-vstep.ok .jw-vstep-conn{background:color-mix(in srgb,var(--jw-good) 35%,transparent)}
 .jw-vstep-body{min-width:0;display:flex;flex-direction:column;gap:2px}
 .jw-mode-head{display:flex;align-items:center;gap:7px}
-.jw-mode-head>.jw-icon{color:var(--jw-brand)}`
+.jw-mode-head>.jw-icon{color:var(--jw-brand)}
+/* ──  色彩重音：品牌徽标、背景晕染、状态色上结构  ─────────────────── */
+/* 页头：徽标 + 一条带品牌味的底线 */
+.jw-head-brand{display:flex;align-items:center;gap:11px;min-width:0}
+.jw-title::before{content:none}
+.jw-mark{width:26px;height:26px;flex:none;border-radius:8px;display:flex;
+  align-items:center;justify-content:center;color:#fff;
+  background:linear-gradient(135deg,var(--jw-brand),var(--jw-brand-2));
+  box-shadow:0 2px 10px -4px color-mix(in srgb,var(--jw-brand) 75%,transparent)}
+.jw-head{border-bottom-color:color-mix(in srgb,var(--jw-brand) 16%,var(--jw-line))}
+/* 背景：极淡的品牌晕染，卡片才浮得出来（原来是白底白卡） */
+.jw-split{background:
+  radial-gradient(1100px 380px at 12% -8%,color-mix(in srgb,var(--jw-brand) 8%,transparent),transparent 62%),
+  radial-gradient(900px 320px at 100% 0%,color-mix(in srgb,var(--jw-brand-2) 6%,transparent),transparent 60%),
+  var(--jw-sunken)}
+/* 环境卡是首页唯一「配一次就不动」的东西：给它品牌淡底，当主卡 */
+.jw-env{background:
+  linear-gradient(120deg,color-mix(in srgb,var(--jw-brand) 7%,transparent),transparent 58%),
+  var(--jw-surface);
+  border-color:color-mix(in srgb,var(--jw-brand) 20%,var(--jw-line))}
+.jw-env::before{width:3px;opacity:.9}
+/* 功能卡：图标块底色加一档，hover 时整卡带一点 tone */
+.jw-tile-icon{background:color-mix(in srgb,var(--jw-tone) 16%,transparent);
+  border-color:color-mix(in srgb,var(--jw-tone) 30%,transparent)}
+.jw-tile:hover{background:color-mix(in srgb,var(--jw-tone) 4%,var(--jw-surface))}
+.jw-tile:hover .jw-tile-icon{background:color-mix(in srgb,var(--jw-tone) 22%,transparent)}
+/* 状态色上结构：节点实心、当前任务底色更明显、已改判行更显眼 */
+.jw-stepitem.done .jw-stepnode{background:var(--jw-good);border-color:var(--jw-good);
+  color:var(--dsw-alias-bg-base)}
+.jw-stepitem.awaiting .jw-stepnode{background:var(--jw-warn);border-color:var(--jw-warn);
+  color:var(--dsw-alias-bg-base)}
+.jw-stepitem.failed .jw-stepnode{background:var(--jw-bad);border-color:var(--jw-bad);
+  color:var(--dsw-alias-bg-base)}
+.jw-stepitem.done .jw-stepconn{background:color-mix(in srgb,var(--jw-good) 55%,transparent)}
+.jw-taskrow.on{background:color-mix(in srgb,var(--jw-brand) 8%,var(--jw-surface));
+  border-color:var(--jw-brand-line)}
+.jw-row-touched>td{background:color-mix(in srgb,var(--jw-brand) 8%,transparent)}
+.jw-btn-primary{box-shadow:0 1px 2px color-mix(in srgb,var(--jw-brand) 30%,transparent),
+  0 12px 22px -14px color-mix(in srgb,var(--jw-brand) 80%,transparent)}`
 
     // ── 图标 ──────────────────────────────────────────────────────────────
     /**
@@ -3465,8 +3503,10 @@ window.__ModuleLoader__.load({
       }
 
       const head = h('div', { className: 'jw-head' },
-        h('h2', { className: 'jw-title' }, t('title')),
-        repo && h('span', { className: 'jw-path', title: repo }, repo),
+        h('div', { className: 'jw-head-brand' },
+          h('span', { className: 'jw-mark', 'aria-hidden': 'true' }, h(Icon, { name: 'table', size: 15 })),
+          h('h2', { className: 'jw-title' }, t('title')),
+          repo && h('span', { className: 'jw-path', title: repo }, repo)),
         h('span', { className: 'jw-spacer' }),
         // 当前任务放页头：所有功能都在这份账上跑，随时能看清现在是谁、也能直接切
         tasks.length > 0 && h('div', { className: 'jw-switcher' },

@@ -113,8 +113,11 @@ const icon = (name, size = 15, className) => renderToStaticMarkup(
   React.createElement(I.Icon, { name, size, className }))
 
 const head = `<div class="jw-head">
-  <h2 class="jw-title">会计分录工作台</h2>
-  <span class="jw-path" title="D:\\桌面\\公众号\\会计分录测试">D:\\桌面\\公众号\\会计分录测试</span>
+  <div class="jw-head-brand">
+    <span class="jw-mark" aria-hidden="true">${icon('table', 15)}</span>
+    <h2 class="jw-title">会计分录工作台</h2>
+    <span class="jw-path" title="D:\\桌面\\公众号\\会计分录测试">D:\\桌面\\公众号\\会计分录测试</span>
+  </div>
   <span class="jw-spacer"></span>
   <div class="jw-switcher">${icon('file', 14)}
     <select class="jw-select jw-switcher-select"><option>11 月账</option><option>全年账</option></select>
