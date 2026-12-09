@@ -306,7 +306,7 @@ def main() -> int:
         merge_options={"bank_mapping": {"tx_date": "交易时间"}})
     act = run_to_stop(job6)
     facts6 = job6.stage_facts("read")
-    mapping6 = (merge6.stage_facts("read").get("per_file") or [{}])[0].get("mapping") or {}
+    mapping6 = (merge6.stage_facts("read").get("per_sheet") or [{}])[0].get("mapping") or {}
     check(mapping6.get("tx_date") == "交易日",
           f"日期列没按值纠正：{mapping6}")
     check(facts6.get("bank_bad_dates") == 0, f"纠正后不该有坏日期：{facts6.get('bank_bad_dates')}")

@@ -49,40 +49,63 @@ class FrameMeta:
     """读表时顺带知道的事（表头在哪一行、用的是哪张 sheet）。"""
     sheet: str = ""
     header_row: int = 0
+    header_rows: int = 1
     confident: bool = True
     engine: str = ""
 
 
 # ── 表头切分 ────────────────────────────────────────────────────────────────
 
-def _header_names(row: pd.Series) -> List[str]:
-    """表头行 → 列名。空格子给个占位，重名的加 .1 后缀。
+def header_names(rows: Sequence[Sequence[Any]]) -> List[str]:
+    """表头行 → 列名。多行表头同一列自上而下拼接（「金额/借方」）。
 
-    不能直接把 header 行列表赋给 `df.columns`：重名列会让 `df[col]` 变成
-    DataFrame，后面每一处取列都炸；pandas 自己读的时候是会把重名加后缀的，
-    这里手工切表头就得把这件事一起做了。
+    合并单元格在只读模式里只有左上角有值、其余是空，所以拼接前把空位跳过；
+    两行写同一个词（如两行都叫「金额」）只留一个，避免出现「金额/金额」。
     """
+    rows = list(rows) or [[]]
+    width = max(len(row) for row in rows)
     names: List[str] = []
+    for index in range(width):
+        parts: List[str] = []
+        for row in rows:
+            value = row[index] if index < len(row) else None
+            text = "" if value is None else str(value).strip()
+            if not text or text.lower() in ("nan", "none"):
+                continue
+            if not parts or parts[-1] != text:
+                parts.append(text)
+        names.append("/".join(parts) if parts else f"列{index + 1}")
+
     seen: Dict[str, int] = {}
-    for index, value in enumerate(row.tolist()):
-        text = "" if value is None else str(value).strip()
-        if not text or text.lower() in ("nan", "none"):
-            text = f"列{index + 1}"
+    uniqued: List[str] = []
+    for text in names:
         if text in seen:
             seen[text] += 1
             text = f"{text}.{seen[text]}"
         else:
             seen[text] = 0
-        names.append(text)
-    return names
+        uniqued.append(text)
+    return uniqued
 
 
-def _apply_header(df: pd.DataFrame, header_row: int) -> pd.DataFrame:
-    """把第 `header_row` 行切成列名，返回它下面的数据。"""
+def _header_names(row: pd.Series) -> List[str]:
+    """单行表头 → 列名（重名加 .1 后缀，空格子给占位）。
+
+    不能直接把 header 行列表赋给 `df.columns`：重名列会让 `df[col]` 变成
+    DataFrame，后面每一处取列都炸；pandas 自己读的时候是会把重名加后缀的，
+    这里手工切表头就得把这件事一起做了。
+    """
+    return header_names([row.tolist()])
+
+
+def _apply_header(df: pd.DataFrame, header_row: int, header_rows: int = 1) -> pd.DataFrame:
+    """把第 `header_row` 行（起）的表头切成列名，返回它下面的数据。"""
     if df.empty or header_row < 0 or header_row >= len(df):
         return df
-    body = df.iloc[header_row + 1:].reset_index(drop=True)
-    body.columns = _header_names(df.iloc[header_row])
+    width = max(int(header_rows), 1)
+    head = df.iloc[header_row:header_row + width]
+    body = df.iloc[header_row + width:].reset_index(drop=True)
+    body.columns = header_names(head.values.tolist())
     return body
 
 
@@ -117,7 +140,7 @@ def _decode_csv(source: Source) -> str:
 
 
 def _read_csv(source: Source, *, header_row: Optional[int] = None,
-              auto_header: bool = False,
+              auto_header: bool = False, header_rows: int = 1,
               words=None) -> Tuple[pd.DataFrame, FrameMeta]:
     """按编码回退读 csv；分隔符让 pandas 自己嗅探。
 
@@ -144,7 +167,8 @@ def _read_csv(source: Source, *, header_row: Optional[int] = None,
         if header_row is None and auto_header:
             index, meta.confident = detect_header_row(_frame_head(df), words or ())
         meta.header_row = int(index)
-        df = _apply_header(df, index)
+        meta.header_rows = max(int(header_rows), 1)
+        df = _apply_header(df, index, meta.header_rows)
     return df, meta
 
 
@@ -204,7 +228,8 @@ def sheet_names(source: Source, filename: str = "") -> List[str]:
 # ── 对外入口 ────────────────────────────────────────────────────────────────
 
 def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
-                    header_row: Optional[int] = None, auto_header: bool = False,
+                    header_row: Optional[int] = None, header_rows: int = 1,
+                    auto_header: bool = False,
                     words=None,
                     **kwargs: Any) -> Tuple[pd.DataFrame, str, FrameMeta]:
     """读成 (df, 引擎名, 读表元信息)。
@@ -212,6 +237,7 @@ def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
     Args:
         sheet: sheet 名或序号；不给就第一张
         header_row: 表头所在行（0 基）。给了就不探测
+        header_rows: 表头占几行（双层表头给 2）
         auto_header: 没给 header_row 时，用 `words` 猜表头行（银行流水用）
         words: 表头词表（`journal_io.header.BANK_WORDS` / 字段别名）
     """
@@ -228,7 +254,7 @@ def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
         return pd.read_parquet(source), "parquet", FrameMeta(sheet=str(sheet or ""))
 
     if suffix in CSV_SUFFIXES:
-        df, meta = _read_csv(source, header_row=header_row,
+        df, meta = _read_csv(source, header_row=header_row, header_rows=header_rows,
                              auto_header=auto_header, words=words)
         return df, meta.engine, meta
 
@@ -254,7 +280,8 @@ def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
         if header_row is None and auto_header:
             index, meta.confident = detect_header_row(_frame_head(df), words or ())
         meta.header_row = int(index)
-        df = _apply_header(df, index)
+        meta.header_rows = max(int(header_rows), 1)
+        df = _apply_header(df, index, meta.header_rows)
     return df, engine, meta
 
 

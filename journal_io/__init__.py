@@ -45,10 +45,18 @@ from .bank import (  # noqa: F401
     apply_mapping as apply_bank_mapping,
     clean_account,
     load_bank_files,
+    load_bank_plan,
     merge_banks,
     normalize as normalize_bank,
 )
-from .header import detect_header_row  # noqa: F401
+from .probe import (  # noqa: F401
+    SheetProbe,
+    plan_groups,
+    plan_of,
+    plan_warnings,
+    probe_bank,
+)
+from .header import detect_header_block, detect_header_row  # noqa: F401
 from .readers import sheet_names  # noqa: F401
 from .fields import (  # noqa: F401
     ALL_KEYS,
@@ -100,6 +108,8 @@ __all__ = [
     "detect_bank", "build_bank_schema", "describe_bank_missing",
     "clean_account", "account_problems", "account_summary",
     "ACCOUNT_MIN_DIGITS", "ACCOUNT_SAFE_DIGITS",
+    "probe_bank", "plan_of", "plan_warnings", "plan_groups", "SheetProbe",
+    "load_bank_plan",
     "DERIVED_INCOME", "DERIVED_EXPENSE",
     "write_table", "write_sheets", "serialize_bytes", "to_records",
     "WriteResult", "estimate_xlsx_seconds", "parquet_safe", "will_be_slow", "too_large_hint",

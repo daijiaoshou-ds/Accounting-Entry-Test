@@ -32,37 +32,34 @@ EXPORT_COLUMNS = [
 ]
 
 
-def _specs(ctx: Ctx) -> List[Dict[str, Any]]:
-    """任务里的流水文件 → `load_bank_files` 要的 specs。
+def _plan(ctx: Ctx) -> Dict[str, Any]:
+    """先探针、再出计划：哪些 sheet 读、表头在哪、字段怎么对。
 
-    每份文件的 sheet / 表头行 / 映射从任务的 `bank_options` 取（页面按文件确认
-    过）；没给就自动认。`bank_mapping` 是老的"所有文件共用一份映射"，仍然认。
+    探针只读表头区，不读全表。计划落盘（`out/read/plan.json`），后面按计划读，
+    读法与确认过的计划是同一件事；每份文件/每张 sheet 的人工覆盖从
+    `bank_options` 取（键可以是 `文件!sheet`、`sheet 名` 或 `文件`）。
+    `bank_mapping` 是老的全文件共用一份映射，仍然认。
     """
     paths = ctx.job.input_paths("bank")
     if not paths:
         raise ValueError(
             "缺少银行流水：银行流水合并要至少一份流水文件。"
             "用 `--input bank=<文件>`（可重复）传。")
-    options = ctx.options.get("bank_options") or {}
-    shared = ctx.options.get("bank_mapping") or {}
-    specs: List[Dict[str, Any]] = []
-    for path in paths:
-        per = options.get(path.name) or options.get(str(path)) or {}
-        specs.append({
-            "path": path,
-            "name": path.name,
-            "sheet": per.get("sheet") or None,
-            "header_row": per.get("header_row"),
-            "mapping": per.get("mapping") or shared,
-        })
-    return specs
+    specs = [{"path": str(path), "name": path.name} for path in paths]
+    probes = journal_io.probe_bank(
+        specs,
+        options=ctx.options.get("bank_options") or {},
+        default_mapping=ctx.options.get("bank_mapping") or None)
+    return journal_io.plan_of(probes)
 
 
 def _account_warnings(report: Dict[str, Any]) -> List[str]:
     """账号列的问题逐份点名：空了没法配科目、精度丢了只能重导、位数可疑是认错列。"""
     warnings: List[str] = []
-    for entry in report.get("files") or []:
+    for entry in report.get("sheets") or report.get("files") or []:
         name = str(entry.get("file") or "")
+        if entry.get("sheet"):
+            name = f"{name}!{entry['sheet']}"
         for item in entry.get("account_problems") or []:
             kind = item.get("kind")
             count = item.get("count") or 0
@@ -82,13 +79,14 @@ def _account_warnings(report: Dict[str, Any]) -> List[str]:
 
 
 def run_read(ctx: Ctx) -> StageResult:
-    specs = _specs(ctx)
-    table, report = journal_io.load_bank_files(specs)
+    plan = _plan(ctx)
+    table, report = journal_io.load_bank_plan(plan)
     if table.empty:
         raise ValueError("银行流水读出来是空表（一行数据都没有），检查文件与表头行")
 
     bad_dates = int(pd.to_datetime(table["date"], errors="coerce").isna().sum())
     warnings: List[str] = []
+    warnings.extend(journal_io.plan_warnings(plan))
     warnings.extend(_account_warnings(report))
     duplicated = report.get("duplicates") or {}
     if duplicated.get("extra"):
@@ -102,9 +100,12 @@ def run_read(ctx: Ctx) -> StageResult:
 
     ctx.save("merged.parquet", table)
     ctx.save_json("report.json", report)
+    ctx.save_json("plan.json", plan)
     accounts = report.get("accounts") or []
+    groups = journal_io.plan_groups(plan)
     facts = {
         "files": len(report.get("files") or []),
+        "sheets": len(report.get("sheets") or []),
         "rows": int(len(table)),
         "accounts": accounts,
         "account_count": len(accounts),
@@ -113,9 +114,14 @@ def run_read(ctx: Ctx) -> StageResult:
         "bad_dates": bad_dates,
         "warnings": warnings,
         "per_file": report.get("files") or [],
+        "per_sheet": report.get("sheets") or [],
+        "plan": {"groups": groups,
+                 "included": sum(1 for item in plan.get("sheets") or []
+                                 if item.get("include")),
+                 "sheets": len(plan.get("sheets") or [])},
     }
-    ctx.log("  " + f"{facts['files']} 份流水 → {facts['rows']:,} 行 / "
-            f"{facts['account_count']} 个账号"
+    ctx.log("  " + f"{facts['files']} 份流水 / {facts['sheets']} 张表 → "
+            f"{facts['rows']:,} 行 / {facts['account_count']} 个账号"
             + (f"（重复 {duplicated.get('extra')} 行未删）" if duplicated.get("extra") else ""))
     return StageResult(facts=facts)
 
@@ -137,10 +143,22 @@ def run_export(ctx: Ctx) -> StageResult:
     stream = _export_rows(table)
 
     per_file = report.get("files") or []
-    manifest = pd.DataFrame(per_file, columns=["file", "rows", "date_from", "date_to"])
-    manifest = manifest.rename(columns={
-        "file": "文件", "rows": "行数", "date_from": "最早日期", "date_to": "最晚日期",
-    })
+    per_sheet = report.get("sheets") or []
+    if per_sheet:
+        manifest = pd.DataFrame([{
+            "文件": item.get("file"),
+            "sheet": item.get("sheet"),
+            "行数": item.get("rows"),
+            "最早日期": item.get("date_from"),
+            "最晚日期": item.get("date_to"),
+            "表头行": item.get("header_row"),
+        } for item in per_sheet],
+            columns=["文件", "sheet", "行数", "最早日期", "最晚日期", "表头行"])
+    else:
+        manifest = pd.DataFrame(per_file, columns=["file", "rows", "date_from", "date_to"])
+        manifest = manifest.rename(columns={
+            "file": "文件", "rows": "行数", "date_from": "最早日期", "date_to": "最晚日期",
+        })
 
     # 账号是下游配科目的键，单列一张：这次涉及哪几个户、各覆盖到哪天
     account_rows = pd.DataFrame([{
@@ -162,9 +180,10 @@ def run_export(ctx: Ctx) -> StageResult:
     facts = {
         "rows": int(len(stream)),
         "files": int(len(per_file)),
+        "sheets": int(len(per_sheet)),
         "warnings": list(ctx.facts("read").get("warnings") or []),
-        "summary": [f"合并 {len(per_file)} 份流水 → {len(stream):,} 行"
-                    f" / {len(account_rows)} 个账号"],
+        "summary": [f"合并 {len(per_file)} 份流水 / {len(per_sheet) or len(per_file)} 张表"
+                    f" → {len(stream):,} 行 / {len(account_rows)} 个账号"],
         "export": {"format": written.fmt, "seconds": written.seconds,
                    "hint": written.hint},
         "files_out": written.paths,

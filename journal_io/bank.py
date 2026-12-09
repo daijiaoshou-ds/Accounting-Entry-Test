@@ -128,6 +128,7 @@ class BankSchema:
     derived: Tuple[str, ...] = ()
     sheet: str = ""                         # 读的是哪张 sheet（空 = 第一张）
     header_row: int = 0                     # 表头在第几行（0 基）
+    header_rows: int = 1                    # 表头占几行（双层表头给 2）
     header_confident: bool = True           # 自动探测有没有把握
 
     def get(self, key: str) -> str:
@@ -150,6 +151,7 @@ class BankSchema:
             "unmapped": list(self.unmapped),
             "sheet": self.sheet,
             "header_row": int(self.header_row),
+            "header_rows": int(self.header_rows),
             "header_confident": bool(self.header_confident),
         }
 
@@ -293,7 +295,7 @@ def fix_date_mapping(df: pd.DataFrame, mapping: Dict[str, str]) -> Dict[str, str
 
 
 def build_schema(df: pd.DataFrame, engine: str = "", source: str = "",
-                 *, sheet: str = "", header_row: int = 0,
+                 *, sheet: str = "", header_row: int = 0, header_rows: int = 1,
                  confident: bool = True) -> BankSchema:
     mapping = fix_date_mapping(df, detect(df.columns))
     used = set(mapping.values())
@@ -305,6 +307,7 @@ def build_schema(df: pd.DataFrame, engine: str = "", source: str = "",
         unmapped=tuple(str(c) for c in df.columns if c not in used),
         sheet=sheet,
         header_row=int(header_row),
+        header_rows=max(int(header_rows), 1),
         header_confident=bool(confident),
     )
 
@@ -377,24 +380,27 @@ class Bank:
 def read_bank(source: Source, *, filename: str = "",
               requires: Iterable[str] = (), derive: bool = True,
               sheet: Optional[str] = None, header_row: Optional[int] = None,
+              header_rows: int = 1,
               **kwargs: Any) -> Bank:
     """读银行流水 → Bank。
 
     两条路和序时账一致：配过账的任务走内存表；命令行直接读原件。这里只做
     「文件 ↔ 表」「列名 ↔ 字段」，不认桶、不算匹配。
 
-    `sheet` / `header_row` 是"这张流水用哪张表、表头在第几行"。不给 header_row
-    时按 `BANK_HEADER_WORDS` 自动猜（银行导出的表头经常在第 3~6 行），猜不准
-    就退回第 0 行，`schema.header_confident=False` 让上层提示人工确认。
+    `sheet` / `header_row` / `header_rows` 是"这张流水用哪张表、表头在哪几行"。
+    不给 header_row 时按 `BANK_HEADER_WORDS` 自动猜（银行导出的表头经常在第
+    3~6 行），猜不准就退回第 0 行，`schema.header_confident=False` 让上层提示
+    人工确认。
     """
     df, engine, meta = read_frame_meta(
         source, filename=filename, sheet=sheet, header_row=header_row,
-        auto_header=header_row is None, words=BANK_HEADER_WORDS,
+        header_rows=header_rows, auto_header=header_row is None,
+        words=BANK_HEADER_WORDS,
         **kwargs)
     src = str(source) if isinstance(source, (str, Path)) else (filename or "")
     schema = build_schema(df, engine=engine, source=src,
                           sheet=meta.sheet, header_row=meta.header_row,
-                          confident=meta.confident)
+                          header_rows=meta.header_rows, confident=meta.confident)
 
     if derive:
         df, schema = _derive_income_expense(df, schema)
@@ -619,4 +625,93 @@ def load_bank_files(specs: Sequence[Dict[str, Any]], *,
         meta = extra.get(entry.get("file"))
         if meta:
             entry.update({key: value for key, value in meta.items() if key != "file"})
+    return table, report
+
+
+def _file_rollup(metas: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """sheet 级元信息 → 文件级汇总（一行一个文件，带它包含的 sheet）。"""
+    order: List[int] = []
+    for meta in metas:
+        if meta["_file"] not in order:
+            order.append(meta["_file"])
+    out: List[Dict[str, Any]] = []
+    for ordinal in order:
+        part = [meta for meta in metas if meta["_file"] == ordinal]
+        first = part[0]
+        starts = [meta["date_from"] for meta in part if meta["date_from"]]
+        ends = [meta["date_to"] for meta in part if meta["date_to"]]
+        out.append({
+            "file": first["file"],
+            "rows": sum(int(meta["rows"]) for meta in part),
+            "date_from": min(starts) if starts else "",
+            "date_to": max(ends) if ends else "",
+            "accounts": sorted({value for meta in part for value in meta["accounts"]})[:20],
+            "sheets": [meta["sheet"] for meta in part if meta["sheet"]],
+            "included": len(part),
+        })
+    return out
+
+
+def load_bank_plan(plan: Dict[str, Any], *, dedupe: bool = False
+                   ) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """按 plan 读：只读 `include=True` 的 sheet，读法与 plan 完全一致。
+
+    plan 由 `journal_io.probe.probe_bank` 产出。这里不再探测、不再猜：
+    sheet / 表头行 / 表头行数 / 映射全部照 plan 执行，所以"跑出来的结果"和
+    "确认过的 plan"是同一件事。来源文件写成 `文件!sheet`，合并之后还追得回去。
+    """
+    entries = [item for item in (plan.get("sheets") or []) if item.get("include")]
+    if not entries:
+        reasons = "；".join(
+            f"{item.get('file')}!{item.get('sheet')}：{item.get('reason') or '未参与'}"
+            for item in (plan.get("sheets") or [])[:4])
+        raise ValueError(f"没有一张表参与合并（{reasons or 'plan 为空'}）")
+
+    ordinal_of: Dict[str, int] = {}
+    for item in plan.get("files") or []:
+        ordinal_of.setdefault(str(item.get("file")), len(ordinal_of))
+
+    frames: List[pd.DataFrame] = []
+    metas: List[Dict[str, Any]] = []
+    for item in entries:
+        file = str(item.get("file") or "")
+        sheet = str(item.get("sheet") or "")
+        ordinal = ordinal_of.setdefault(file, len(ordinal_of))
+        bank = read_bank(item["path"], filename=file, sheet=sheet or None,
+                         header_row=int(item.get("header_row") or 0),
+                         header_rows=int(item.get("header_rows") or 1))
+        apply_mapping(bank, item.get("mapping") or {})
+        bank.require(BANK_REQUIRED)
+        if bank.schema.has("account"):
+            filled = sum(1 for value in bank.df[bank.schema.get("account")].tolist()
+                         if clean_account(value)[0])
+            if not filled:
+                raise ValueError(
+                    f"{file}!{sheet}：账户列「{bank.schema.get('account')}」一个有效"
+                    "账号都没有，没法与银行明细科目联动。检查是不是认错了列。")
+        source = f"{file}!{sheet}" if sheet else file
+        frame = normalize(bank, ordinal=ordinal, source=source)
+        dates = pd.to_datetime(frame["date"], errors="coerce")
+        accounts = [value for value in frame["account"].tolist() if str(value).strip()]
+        metas.append({
+            "file": file,
+            "sheet": sheet,
+            "rows": int(len(frame)),
+            "date_from": str(dates.min())[:10] if dates.notna().any() else "",
+            "date_to": str(dates.max())[:10] if dates.notna().any() else "",
+            "accounts": sorted({str(value) for value in accounts})[:20],
+            "header_row": int(bank.schema.header_row),
+            "header_rows": int(bank.schema.header_rows),
+            "header_confident": bool(bank.schema.header_confident),
+            "engine": bank.schema.engine,
+            "mapping": dict(bank.schema.mapping),
+            "account_problems": account_problems(bank),
+            "_file": ordinal,
+        })
+        frames.append(frame)
+
+    table, report = merge_banks(frames, dedupe=dedupe)
+    report["sheets"] = [{key: value for key, value in meta.items() if key != "_file"}
+                        for meta in metas]
+    report["files"] = _file_rollup(metas)
     return table, report

@@ -267,8 +267,34 @@ def cmd_inspect(args) -> Dict[str, Any]:
     required = tuple(target.fields)
     keys = contracts.ui_fields_of(domain_id, target.role)
 
+    sheet_info: List[Dict[str, Any]] = []
     if target.reader == "bank":
-        j = journal_io.read_bank(path, requires=())
+        # 一份工作簿可能有十几张表（封面/分月/业务明细）。先探针把所有 sheet 的
+        # 表头都看一遍，再把"最像流水的那张"读出来给配置页——只读第一张会让人
+        # 对着一张封面配字段。
+        probes = journal_io.probe_bank([{"path": str(path), "name": path.name}])
+        plan = journal_io.plan_of(probes)
+        sheet_info = [{
+            "sheet": item["sheet"],
+            "include": item["include"],
+            "header_row": item["header_row"],
+            "header_rows": item["header_rows"],
+            "confident": item["confident"],
+            "rows_head": item["rows_head"],
+            "group": item["group"],
+            "reason": item["reason"],
+            "mapping": item["mapping"],
+        } for item in plan["sheets"]]
+        chosen = next((item for item in plan["sheets"] if item["include"]), None)
+        if chosen is None and plan["sheets"]:
+            chosen = max(plan["sheets"], key=lambda item: int(item.get("score") or 0))
+        if chosen is not None:
+            j = journal_io.read_bank(
+                path, sheet=chosen["sheet"] or None,
+                header_row=chosen["header_row"],
+                header_rows=chosen["header_rows"], requires=())
+        else:
+            j = journal_io.read_bank(path, requires=())
         label_of = journal_io.bank_label_of
         label_list = journal_io.bank_labels
     else:
@@ -325,6 +351,10 @@ def cmd_inspect(args) -> Dict[str, Any]:
         "rows": int(len(j)),
         "columns": list(j.columns),
         "engine": j.schema.engine,
+        "sheet": getattr(j.schema, "sheet", ""),
+        "header_row": int(getattr(j.schema, "header_row", 0) or 0),
+        # 工作簿里每张表的探测结果（bank 角色才有）：配置页据此让人勾选/改表头行
+        "sheets": sheet_info,
         "suggested_mapping": mapping,
         "unmapped": [item["column"] for item in unused],
         # ── 新结构：配置页只渲染这两段 ──

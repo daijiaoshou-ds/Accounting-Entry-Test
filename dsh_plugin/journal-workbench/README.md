@@ -180,7 +180,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 |---|---|
 | `journal_features` | 先看有哪些功能、每个功能的阶段链与必需字段 |
 | `journal_inspect` | 读一份账：列名/建议映射/缺哪些必需字段；两个输入的功能把流水放 `bank` 一次看两份 |
-| `journal_start` | 建任务并后台跑，立刻返 `job_id`；同一任务的现金流自动接最近一次清洗，`bank_match` 自动接最近一次合并，也可显式 `upstream=<job_id>`；银行流水用 `bank`（可重复）/ `bank_options` 传，每份的 sheet/表头行/映射按文件名给 |
+| `journal_start` | 建任务并后台跑，立刻返 `job_id`；同一任务的现金流自动接最近一次清洗，`bank_match` 自动接最近一次合并，也可显式 `upstream=<job_id>`；银行流水用 `bank`（可重复）/ `bank_options` 传，每张的 sheet/表头行/映射按 `文件!sheet`（或 `文件名`、`sheet名`）给 |
 | `journal_next` | 给 `job_id` → 阶段链 + **待办全貌**（组数/张数、桶与置信度分布）+ 本次 `limit` 条（带整张凭证的分录）；不给 → 列在等的任务 |
 | `journal_todos` | **只读**翻页（offset/limit）：把 100 多条待办一次读完，不改变任务状态，也不用先交前一批 |
 | `journal_submit` | 交一批结论（或 `waive` 不改），然后后台继续 |

@@ -97,6 +97,31 @@ def detect_header_row(rows: Sequence[Sequence[Any]],
     return best_row, True
 
 
+def detect_header_block(rows: Sequence[Sequence[Any]],
+                        words: Iterable[str]) -> Tuple[int, int, bool]:
+    """表头起点 + 表头占几行。返回 `(起始行, 行数, 是否有把握)`。
+
+    双层表头（上行分组、下行列名）只在**两行都含表头词**时才自动认两行：
+    合并单元格的上层往往只剩两三个词，靠"位置像"去猜会把标题行、键值行
+    （「账号：… 户名：…」）卷进来——那比只认一行错得更远。认成两层时一律
+    标 `confident=False`，让人看一眼再跑。
+    """
+    low = [str(word).lower() for word in words if str(word or "").strip()]
+    index, confident = detect_header_row(rows, low)
+    if index > 0:
+        above, here = rows[index - 1], rows[index]
+        cells = _cells(above)
+        # 「账号：… 户名：… 期间：…」这种键值行也有两三个格子，但它不是表头：
+        # 冒号成串出现，拼进列名只会得到「账号：4425/交易日期」。
+        keyed = sum(1 for cell in cells if "：" in cell or ":" in cell)
+        if (keyed < 2
+                and _score(above, rows[index:index + 2], low) >= 12
+                and _score(here, rows[index + 1:index + 4], low) >= 25
+                and 2 <= len(cells) <= len(_cells(here))):
+            return index - 1, 2, False
+    return index, 1, confident
+
+
 JOURNAL_WORDS: Tuple[str, ...] = (
     "凭证编号", "凭证号", "记账日期", "制单日期", "日期", "会计期间", "月份",
     "一级科目", "总账科目", "科目编码", "科目名称", "明细科目", "摘要",

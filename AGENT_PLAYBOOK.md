@@ -242,8 +242,11 @@ journal_start feature=entry_test file=序时账.xlsx
 # ⑤ 银行流水合并：多银行 / 多月 / 多 sheet → 一张规范表（基座）
 journal_start feature=bank_merge file=序时账.xlsx \\
   bank=招行1月.xlsx bank=招行2月.xlsx bank=建行.xlsx
-   每份流水的 sheet / 表头行 / 字段映射按文件确认（页面上逐份配；命令行用
-   --bank-options '{"招行1月.xlsx": {"header_row": 3, "mapping": {...}}}'）
+   每份流水的 sheet / 表头行 / 字段映射按 `文件!sheet` 确认（页面上逐张配；
+   命令行 `--bank-options '{"建行.xlsx!1月": {"header_row": 3, "mapping": {...}}}'`，
+   只写文件名表示整份文件）
+   工作簿里有 12 张表时逐张探（封面/分月/销售明细），只读像流水的那几张，
+   跳过的写明原因；计划落在 `out/read/plan.json`，读法就是计划本身
    表头不在第一行不用手工改文件：读表时会自动探（前 30 行打分），没把握会标出来
    跨文件重复的流水号会报出来（默认不删）
    流水必须有**本方账号**列：核对靠它配明细科目。账号被 Excel 存成数字、

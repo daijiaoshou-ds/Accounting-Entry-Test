@@ -530,6 +530,87 @@ def check_bank_layout():
         check(len(twice) == 4 and len(deduped) == 2, "去重没生效")
 
 
+def check_bank_probe():
+    """探针：多 sheet 工作簿里认出哪些是流水、哪些不是，再按计划读。"""
+    print("\n=== 流水探针与计划 ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        book = Path(tmp) / "建行多sheet.xlsx"
+        header = ["交易日期", "交易方名称", "借方金额", "贷方金额", "摘要", "流水号", "账号"]
+        january = [
+            ["中国建设银行账户交易明细"] + [None] * 6,
+            ["账号：442501000056", "户名：某公司", "期间：2025-01"] + [None] * 4,
+            [None] * 7,
+            header,
+            ["2025-01-05", "甲", 1019.55, 0, "货款", "SN1", "442501000056"],
+            ["2025-01-06", "乙", 0, 5000, "收款", "SN2", "442501000056"],
+        ]
+        february = [
+            ["中国建设银行账户交易明细"] + [None] * 6,
+            ["账号：442501000056", "户名：某公司", "期间：2025-02"] + [None] * 4,
+            [None] * 7,
+            header,
+            ["2025-02-03", "丙", 800, 0, "收款", "SN3", "442501000056"],
+        ]
+        with pd.ExcelWriter(book) as writer:
+            pd.DataFrame([["中国建设银行流水"], ["本表为导出的分月明细"]]).to_excel(
+                writer, sheet_name="封面", index=False, header=False)
+            pd.DataFrame(january).to_excel(writer, sheet_name="1月", index=False, header=False)
+            pd.DataFrame(february).to_excel(writer, sheet_name="2月", index=False, header=False)
+            pd.DataFrame([
+                ["交易日期", "客户名称", "商品名称", "数量", "单价", "金额"],
+                ["2025-01-05", "甲", "钢材", 10, 100, 1000],
+            ]).to_excel(writer, sheet_name="销售明细", index=False, header=False)
+            pd.DataFrame().to_excel(writer, sheet_name="空白", index=False, header=False)
+
+        plan = J.plan_of(J.probe_bank([{"path": str(book), "name": "建行多sheet.xlsx"}]))
+        by_sheet = {item["sheet"]: item for item in plan["sheets"]}
+        check(set(by_sheet) == {"封面", "1月", "2月", "销售明细", "空白"},
+              f"探针漏了 sheet：{set(by_sheet)}")
+        for name in ("1月", "2月"):
+            item = by_sheet[name]
+            check(item["include"], f"{name} 该参与：{item['reason']}")
+            check(item["header_row"] == 3 and item["header_rows"] == 1,
+                  f"{name} 表头行不对：{item['header_row']}/{item['header_rows']}")
+            check(item["mapping"].get("account") == "账号"
+                  and item["mapping"].get("tx_date") == "交易日期",
+                  f"{name} 映射不对：{item['mapping']}")
+            check(item["confident"], f"{name} 表头该是有把握的")
+        check(by_sheet["1月"]["group"] == by_sheet["2月"]["group"] >= 0,
+              "同表头的两个月没归成一组")
+        for name in ("封面", "销售明细", "空白"):
+            check(not by_sheet[name]["include"], f"{name} 不该参与")
+        check(any("没参与合并" in text for text in J.plan_warnings(plan)),
+              f"跳过的表该有说明：{J.plan_warnings(plan)}")
+
+        table, report = J.load_bank_plan(plan)
+        check(len(table) == 3, f"该读 3 行：{len(table)}")
+        check(set(table["_source"]) == {"建行多sheet.xlsx!1月", "建行多sheet.xlsx!2月"},
+              f"来源要细到 sheet：{set(table['_source'])}")
+        check(len(report["sheets"]) == 2 and report["files"][0]["rows"] == 3,
+              f"报告该按 sheet 展开：{report.get('sheets')}")
+        check(report["files"][0]["sheets"] == ["1月", "2月"],
+              f"文件级汇总该带 sheet 清单：{report['files'][0]}")
+
+        # 人工排除一张：计划里 include=False，读出来就少一行
+        cut = J.plan_of(J.probe_bank(
+            [{"path": str(book), "name": "建行多sheet.xlsx"}],
+            options={"建行多sheet.xlsx!2月": {"include": False}}))
+        check(not {item["sheet"]: item for item in cut["sheets"]}["2月"]["include"],
+              "人工排除没生效")
+        check(len(J.load_bank_plan(cut)[0]) == 2, "排除后该只剩 1 月的 2 行")
+
+        # 一张都不参与：直接失败，别产出空表
+        cover = Path(tmp) / "只有封面.xlsx"
+        pd.DataFrame([["封面"], ["说明"]]).to_excel(cover, index=False, header=False)
+        try:
+            J.load_bank_plan(J.plan_of(J.probe_bank(
+                [{"path": str(cover), "name": "封面.xlsx"}])))
+        except ValueError as exc:
+            check("没有一张表参与合并" in str(exc), f"空计划该失败：{exc}")
+        else:
+            check(False, "一张表都没参与却读出了结果")
+
+
 def main() -> int:
     check_detect()
     check_views()
@@ -539,6 +620,7 @@ def main() -> int:
     check_dates()
     check_bank()
     check_bank_layout()
+    check_bank_probe()
     check_real_file()
     print("\n" + "=" * 70)
     if fails:

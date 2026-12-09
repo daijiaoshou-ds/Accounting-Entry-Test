@@ -127,10 +127,12 @@ DOMAINS: Tuple[DomainSpec, ...] = (
                 role="bank",
                 label="银行流水",
                 reader="bank",
-                fields=("tx_date", "counterparty", "income", "expense"),
-                optional=("summary", "serial_no", "account", "balance"),
+                # 银行账号是必需：核对靠它把流水配到「银行存款-XX」明细科目
+                fields=("tx_date", "account", "counterparty", "income", "expense"),
+                optional=("summary", "serial_no", "balance"),
                 many=True,
-                hint="交易日期 / 交易方 / 收入金额 / 支出金额；多银行、多月可以分文件传，合并功能会把它们接起来",
+                hint="交易日期 / 银行账号（本方）/ 交易方 / 收入金额 / 支出金额；"
+                     "多银行、多月、多 sheet 都可以传，合并功能会把它们接起来",
             ),
         ),
         features=("bank_merge", "bank_match"),
