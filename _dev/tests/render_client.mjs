@@ -138,6 +138,10 @@ check(!blocked.includes('jw-tile off'), '现金流已跑完，不该是置灰态
 // ── ② 右栏：环境卡 + 任务列表 ──
 const envCard = render(React.createElement(I.EnvCard, { t, env, onOpen() {} }))
 check(envCard.includes('环境配置') && envCard.includes('可以用了'), '环境卡没有标题与状态')
+const envPanel = render(React.createElement(I.EnvPanel, {
+  api, t, env, onReload() {}, onError() {},
+}))
+check(envPanel.includes('一键安装'), '环境页没有「一键安装」')
 check(envCard.includes('Python 3.13.5'), '环境卡没显示解释器')
 check(envCard.includes('CUDA 12.6'), '环境卡没显示 CUDA')
 

@@ -74,6 +74,9 @@ export const TORCH_CPU_MIRRORS = [
 const MAX_LOG_LINES = 400
 const TASK_TTL_MS = 6 * 60 * 60 * 1000
 
+/** 一键安装的顺序：解释器 → venv → 依赖 → 模型；每装完一类重新探测一次。 */
+const INSTALL_ORDER = ['python', 'venv', 'base', 'nn', 'model']
+
 const PROBE = `
 import json, sys, importlib.metadata as md
 names = ${JSON.stringify([...BASE_PACKAGES, ...NN_PACKAGES, 'torch'])}
@@ -289,7 +292,7 @@ export function createEnv({ settings }) {
 
   /**
    * @param {object} spec
-   * @param {'python'|'venv'|'base'|'nn'|'model'} spec.action
+   * @param {'python'|'venv'|'base'|'nn'|'model'|'all'} spec.action
    * @param {'cpu'|'gpu'} spec.mode    nn 用：装哪种 torch
    * @param {string} spec.mirror       mirrors 里的 id
    * @param {boolean} spec.force       已经齐了也重装
@@ -307,6 +310,22 @@ export function createEnv({ settings }) {
     // 而人离开页面再回来，看到的也应该还是同一件。
     const live = latest()
     if (live && live.status === 'running' && !force) return live
+
+    // 一键安装：不预先拼死一张步骤表，每装完一类重新探测，缺什么装什么
+    if (action === 'all') {
+      const id = newTaskId()
+      const task = {
+        id, action, mode, mirror: mirror.id,
+        label: '一键安装（解释器 → venv → 依赖 → 模型，缺什么装什么）',
+        status: 'running', log: [], startedAt: new Date().toISOString(),
+        finishedAt: '', exit: null, error: '', pid: null,
+      }
+      tasks.set(id, task)
+      cached.at = 0
+      runAll(task, agent, { repo, mode, mirror, force })
+      sweep(tasks)
+      return describe(tasks.get(id))
+    }
 
     const current = await status(agent, { fresh: true })
     const plan = buildPlan({ action, mode, mirror, repo, current })
@@ -532,35 +551,86 @@ export function createEnv({ settings }) {
     })
   }
 
+  function finish(task) {
+    task.status = 'done'
+    task.exit = 0
+    task.finishedAt = new Date().toISOString()
+  }
+
+  function fail(task, error) {
+    if (task.status === 'cancelled') return
+    task.status = 'failed'
+    task.error = error.message
+    task.log.push(`✗ ${error.message}`)
+    task.finishedAt = new Date().toISOString()
+  }
+
+  /** 跑一步：成功 true；失败或已中止 false（收尾交给调用方）。 */
+  async function runStep(task, step, repo) {
+    task.log.push(`▶ ${step.label}`)
+    try {
+      if (step.run) await step.run(task)
+      else {
+        const command = step.cmd
+        if (!command) throw new Error('这一步没有可执行的命令（缺少 Python？）')
+        await spawnStep(task, command, step.args || [], repo)
+      }
+      task.log.push(`✓ ${step.label}`)
+      return true
+    } catch (error) {
+      fail(task, error)
+      return false
+    }
+  }
+
   function runSteps(task, steps, repo) {
-    let index = 0
-    const next = async () => {
-      if (index >= steps.length) {
-        task.status = 'done'
-        task.exit = 0
-        task.finishedAt = new Date().toISOString()
+    ;(async () => {
+      for (const step of steps) {
+        if (task.status === 'cancelled') return
+        if (!(await runStep(task, step, repo))) return
+      }
+      finish(task)
+    })()
+  }
+
+  /**
+   * 一键安装：顺序固定，但每一步"还缺什么"现看。
+   *
+   * Python 装好之前 venv 建不了、venv 建好之前依赖不知道往哪装——把五步
+   * 预拼成一张表，中途状态一变就全错（比如 Python 是刚下的托管解释器）。
+   * 所以每类动作之前都重新 `status(fresh)`，缺的才跑，跑完接着看下一类。
+   */
+  async function runAll(task, agent, { repo, mode, mirror, force }) {
+    for (const action of INSTALL_ORDER) {
+      if (task.status === 'cancelled') return
+      let current
+      try {
+        current = await status(agent, { fresh: true })
+      } catch (error) {
+        fail(task, error)
         return
       }
-      const step = steps[index++]
-      task.log.push(`▶ ${step.label}`)
+      let plan
       try {
-        if (step.run) await step.run(task)
-        else {
-          const command = step.cmd
-          if (!command) throw new Error('这一步没有可执行的命令（缺少 Python？）')
-          await spawnStep(task, command, step.args || [], repo)
-        }
-        task.log.push(`✓ ${step.label}`)
-        next()
+        plan = buildPlan({ action, mode, mirror, repo, current })
       } catch (error) {
+        fail(task, error)
+        return
+      }
+      // force 只重跑真能执行的步骤：venv 那条「已就绪」占位没有命令，跳过
+      const steps = plan.steps.filter((step) => !step.satisfied
+        || (force && (step.run || step.cmd)))
+      if (!steps.length) {
+        task.log.push(`· ${plan.skipLabel || action}`)
+        continue
+      }
+      for (const step of steps) {
         if (task.status === 'cancelled') return
-        task.status = 'failed'
-        task.error = error.message
-        task.log.push(`✗ ${error.message}`)
-        task.finishedAt = new Date().toISOString()
+        if (!(await runStep(task, step, repo))) return
       }
     }
-    next()
+    task.log.push('✓ 全部装好')
+    finish(task)
   }
 
   // ── ③ 状态 / 中止 ────────────────────────────────────────────────────

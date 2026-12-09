@@ -182,6 +182,8 @@ window.__ModuleLoader__.load({
         envAlready: '已就绪',
         envConfirmTip: '即将开始：',
         envStart: '开始',
+        envInstallAll: '一键安装',
+        envInstallAllHint: '缺什么装什么',
         envCancel: '取消',
         envStop: '中止',
         envCancelled: '已中止',
@@ -190,6 +192,7 @@ window.__ModuleLoader__.load({
         envDo_base: '安装基础依赖（requirements.txt，约 2 分钟）',
         envDo_nn: '安装模型版依赖（torch + transformers 等，按上面的模式与源）',
         envDo_model: '从 ModelScope 下载模型 daijiaoshou/hajishou-V2.0',
+        envDo_all: '按顺序把缺的步骤装完（解释器 → venv → 依赖 → 模型，可以先离开页面）',
         back: '返回',
         sectionConfig: '配置',
         sectionFeature: '功能',
@@ -387,6 +390,8 @@ window.__ModuleLoader__.load({
         envAlready: 'ready',
         envConfirmTip: 'About to run: ',
         envStart: 'Start',
+        envInstallAll: 'One-click install',
+        envInstallAllHint: 'fills in what is missing',
         envCancel: 'Cancel',
         envStop: 'Abort',
         envCancelled: 'Aborted',
@@ -395,6 +400,7 @@ window.__ModuleLoader__.load({
         envDo_base: 'install base requirements (~2 minutes)',
         envDo_nn: 'install model packages (torch + transformers, per mode and index above)',
         envDo_model: 'download daijiaoshou/hajishou-V2.0 from ModelScope',
+        envDo_all: 'run the missing steps in order (Python → venv → packages → model; you can leave this page)',
         back: 'Back',
         sectionConfig: 'Setup',
         sectionFeature: 'Features',
@@ -2390,6 +2396,8 @@ window.__ModuleLoader__.load({
       const nnReady = mode === 'gpu' ? !!env.modes?.gpu?.ready : !!stepOf('nn').ok
 
       const actions = [
+        { id: 'all', label: t('envInstallAll'), ok: !!env.ready?.model,
+          hint: t('envInstallAllHint') },
         { id: 'python', label: t('envPython'), ok: stepOf('python').ok, hint: '约 28MB' },
         { id: 'venv', label: env.venv?.elsewhere && !env.venv?.ok ? t('envVenvMove') : t('envVenv'),
           ok: stepOf('venv').ok, hint: env.venv?.elsewhere && !env.venv?.ok ? '不重装依赖' : '' },
