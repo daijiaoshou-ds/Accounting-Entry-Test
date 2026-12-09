@@ -126,6 +126,9 @@ def _parse_options(args) -> Dict[str, Any]:
     if getattr(args, "bank_options", None):
         # 按文件给：{"招行1月.xlsx": {"sheet": "...", "header_row": 4, "mapping": {...}}}
         options["bank_options"] = _read_json(args.bank_options)
+    if getattr(args, "pairing", None):
+        # 账号 → 明细科目：{"755918593110503": "银行存款-招行755918593110503"}
+        options["pairing"] = _read_json(args.pairing)
     return options
 
 
@@ -792,8 +795,10 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("--bank-mapping", metavar="JSON|@FILE",
                    help='银行流水的字段映射，如 {"income": "收入金额"}')
     c.add_argument("--bank-options", metavar="JSON|@FILE",
-                   help='按文件给流水读法：{"招行1月.xlsx": {"sheet": "Sheet1", '
-                        '"header_row": 4, "mapping": {...}}}')
+                   help='按文件/表给流水读法：{"建行.xlsx!1月": {"header_row": 3, '
+                        '"mapping": {...}}}')
+    c.add_argument("--pairing", metavar="JSON|@FILE",
+                   help='账号 → 明细科目，如 {"755918593110503": "银行存款-招行755918593110503"}')
     c.add_argument("--max-review", type=int, help="每个 AI 阶段最多给多少条待办")
     c.add_argument("--pretty", action="store_true")
 
@@ -811,8 +816,10 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--bank-mapping", metavar="JSON|@FILE",
                    help='银行流水的字段映射，如 {"income": "收入金额"}')
     r.add_argument("--bank-options", metavar="JSON|@FILE",
-                   help='按文件给流水读法：{"招行1月.xlsx": {"sheet": "Sheet1", '
-                        '"header_row": 4, "mapping": {...}}}')
+                   help='按文件/表给流水读法：{"建行.xlsx!1月": {"header_row": 3, '
+                        '"mapping": {...}}}')
+    r.add_argument("--pairing", metavar="JSON|@FILE",
+                   help='账号 → 明细科目，如 {"755918593110503": "银行存款-招行755918593110503"}')
     r.add_argument("--max-review", type=int, help="每个 AI 阶段最多给多少条待办")
     r.add_argument("--quiet", action="store_true")
     r.add_argument("--pretty", action="store_true")

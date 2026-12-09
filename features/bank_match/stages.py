@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from collections import Counter
 from typing import Any, Dict, List, Tuple
@@ -32,6 +33,19 @@ from jobflow.stage import Ctx, ReviewRequest, StageResult
 from . import engine
 
 REQUIRES = engine.REQUIRES
+
+
+def _json_option(value: Any) -> Dict[str, Any]:
+    """`--option pairing=…` 可能已经是 dict（插件传的），也可能是 JSON 串。"""
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = json.loads(value)
+        except json.JSONDecodeError:
+            raise ValueError(f"pairing 不是合法 JSON：{value[:120]}") from None
+        return parsed if isinstance(parsed, dict) else {}
+    return {}
 
 REVIEW_HELP = (
     "匹配之后还剩一些没对上的流水与序时账，程序把它们按「同科目 + 同月 + 同方向」\n"
@@ -162,7 +176,10 @@ def run_read(ctx: Ctx) -> StageResult:
         (str(names.get(ordinal, f"文件{ordinal}")), None)
         for ordinal in sorted(names)
     ]
-    pairing = engine.pair_accounts(accounts, table, banks)
+    pairing = engine.pair_accounts(
+        accounts, table, banks,
+        book=journal_io.AccountBook(),
+        overrides=_json_option(ctx.options.get("pairing")))
     if pairing["unpaired_units"] and not any(pairing["map"].values()):
         # 一份都没配上时继续跑只会得到"整本都是未达"的假结果，不如让人先修输入
         raise ValueError("银行流水和银行明细科目一份都没配上："
@@ -174,6 +191,8 @@ def run_read(ctx: Ctx) -> StageResult:
         "map": {account: [int(i) for i in idxs]
                 for account, idxs in pairing["map"].items()},
         "unpaired": pairing["unpaired_idx"],
+        "pending": pairing.get("pending") or [],
+        "tiers": pairing.get("tiers") or {},
         "warnings": pairing["warnings"],
         "files": [{"file": int(ordinal), "filename": name,
                    "rows": int((table["_file"] == ordinal).sum())}
@@ -192,12 +211,20 @@ def run_read(ctx: Ctx) -> StageResult:
         "accounts": len(accounts),
         "account_names": accounts,
         "pairing": pairing["records"],
+        "pairing_pending": pairing.get("pending") or [],
+        "pairing_tiers": pairing.get("tiers") or {},
         "warnings": pairing["warnings"],
         "journal_bad_dates": bad_journal_dates,
         "bank_bad_dates": bad_bank_dates,
     }
     bits = [f"序时账 {len(journal):,} 行", f"合并流水 {len(table):,} 行 / {len(banks)} 份",
             f"{len(accounts)} 个银行明细科目"]
+    tiers = pairing.get("tiers") or {}
+    used = {key: value for key, value in tiers.items() if value}
+    if used:
+        bits.append("配对 " + " / ".join(f"{key} {value}" for key, value in used.items()))
+    if pairing.get("pending"):
+        bits.append(f"未配对 {len(pairing['pending'])} 个账号")
     ctx.log("  " + "；".join(bits))
     for warning in pairing["warnings"]:
         ctx.log(f"  ⚠ {warning}")

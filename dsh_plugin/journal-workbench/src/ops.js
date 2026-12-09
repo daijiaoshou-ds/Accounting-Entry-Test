@@ -195,16 +195,16 @@ export function createOps(settings, runner, notifier, tasks) {
   }
 
   async function start({ feature, file, bank, inputs, upstream, mapping,
-                          bank_mapping, bank_options, max_review, task }, agent) {
+                          bank_mapping, bank_options, pairing, max_review, task }, agent) {
     return clamp(formatStart(await startRaw({
       feature, file, bank, inputs, upstream, mapping,
-      bank_mapping, bank_options, max_review, task,
+      bank_mapping, bank_options, pairing, max_review, task,
     }, agent)))
   }
 
   /** 建任务并在后台起跑，返回 `journal create` 的原始 payload（页面要 job_id）。 */
   async function startRaw({ feature, file, bank, inputs, upstream, mapping,
-                            bank_mapping, bank_options, max_review, task }, agent) {
+                            bank_mapping, bank_options, pairing, max_review, task }, agent) {
     const featureId = String(feature || '').trim()
     if (!featureId) throw new JournalError('要给 feature；先用 journal_features 看有哪些功能。')
 
@@ -279,6 +279,9 @@ export function createOps(settings, runner, notifier, tasks) {
     // 逐份流水的读法（sheet / 表头行 / 映射）：多份表头不一样，一份映射套不了全部
     const perFile = bankOptionsFrom(given.length ? inputs : null, bank_options)
     if (perFile) args.push('--bank-options', JSON.stringify(perFile))
+    // 账号 → 明细科目：账号是配对的键，文件名不再是
+    const pairingMap = normalizeMapping(pairing)
+    if (pairingMap) args.push('--pairing', JSON.stringify(pairingMap))
 
     // `create` 只建不跑：先拿到 job_id，才能在它跑的同时查状态（`run` 会阻塞到复核位）
     const value = await call(ctx, args, 300_000)

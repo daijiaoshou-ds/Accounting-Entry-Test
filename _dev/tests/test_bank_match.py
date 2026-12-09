@@ -13,6 +13,8 @@
     ⑧ 日期认反     老任务把「交易时间」当日期时，盖映射后要按值改回「交易日」
     ⑨ GL 聚合      一笔流水对多笔账时，差额按组算（不是逐行相减）
     ⑩ 配不上       一份都没配上（两份通用文件名）→ read 阶段直接失败
+    ⑪ 账号台账     确认过的账号直接配；文件名不再盖过账号
+    ⑫ 自动入账     按账号配上后写台账；人工指定优先生效
 
 用法：
     venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_match.py
@@ -29,6 +31,7 @@ sys.path.insert(0, str(ROOT))
 import pandas as pd  # noqa: E402
 
 import features  # noqa: E402
+import journal_io  # noqa: E402
 from features.bank_match import engine  # noqa: E402
 from jobflow import Job  # noqa: E402
 
@@ -363,6 +366,61 @@ def main() -> int:
         check(False, "一份都没配上却继续产出结果")
     check(job5.status == "failed", f"失败状态要落盘：{job5.status}")
     print(f"  失败原因：{(job5.state.get('error') or '')[:60]}…")
+
+    print("\n=== ⑪ 账号台账：确认过一次的账号不再问 ===")
+    # 科目名里没有账号（「招行基本户」），只能靠台账；账上有两个户，也没有
+    # "只剩一个空科目"的消去法可走。
+    book = journal_io.AccountBook()
+    book.remember("755918593110503", "银行存款-招行基本户", source="manual")
+    # 第三个科目没有流水：这样"只剩一个空科目"的消去法不会把未配对的那个吞掉
+    accounts11 = ["银行存款-招行基本户", "银行存款-工行基本户", "银行存款-农行基本户"]
+    table11 = pd.DataFrame({
+        "_idx": [0, 1], "_file": [0, 0],
+        "account": ["755918593110503", "6222020000000001"],
+    })
+    pairing11 = engine.pair_accounts(accounts11, table11, [("流水.xlsx", None)],
+                                     book=book)
+    check(pairing11["map"]["银行存款-招行基本户"] == [0],
+          f"台账里的账号没配上：{pairing11['map']}")
+    check(pairing11["tiers"].get("台账") == 1,
+          f"该记成台账配对：{pairing11['tiers']}")
+    check(pairing11["unpaired_units"] == 1, "另一个账号该是未配对")
+    check(pairing11["pending"][0]["account"] == "6222020000000001",
+          f"未配对里该有账号：{pairing11['pending']}")
+
+    # 账号优先于文件名：工行账号 + 「招行…」文件名，不该配到招行
+    table11b = pd.DataFrame({"_idx": [0], "_file": [0],
+                             "account": ["6222020000000001"]})
+    pairing11b = engine.pair_accounts(accounts11, table11b,
+                                      [("招行基本户流水.xlsx", None)], book=book)
+    check(pairing11b["unpaired_units"] == 1,
+          f"文件名不该盖过账号：{pairing11b['map']}")
+
+    print("\n=== ⑫ 自动入台账 + 人工指定 ===")
+    learned_book = journal_io.AccountBook()
+    table12 = pd.DataFrame({"_idx": [0], "_file": [0],
+                            "account": ["442501000077"]})
+    pairing12 = engine.pair_accounts(
+        ["银行存款-建行442501000077", "银行存款-招行75590423"], table12,
+        [("流水.xlsx", None)], book=learned_book)
+    check(pairing12["tiers"].get("账号") == 1, f"该按账号配：{pairing12['tiers']}")
+    check(learned_book.subject_of("442501000077") == "银行存款-建行442501000077",
+          f"按账号配上后该自动入台账：{learned_book.get('442501000077')}")
+
+    table12b = pd.DataFrame({"_idx": [0], "_file": [0],
+                             "account": ["999900001234"]})
+    pairing12b = engine.pair_accounts(
+        ["银行存款-特殊户", "银行存款-别的户"], table12b, [("流水.xlsx", None)],
+        overrides={"999900001234": "银行存款-特殊户"})
+    check(pairing12b["tiers"].get("人工") == 1,
+          f"人工指定没生效：{pairing12b['tiers']}")
+
+    pairing12c = engine.pair_accounts(
+        ["银行存款-别的户", "银行存款-再一个户"], table12b, [("流水.xlsx", None)],
+        overrides={"999900001234": "银行存款-不存在的户"})
+    check(pairing12c["bad_overrides"] and any(
+        "不在序时账" in text for text in pairing12c["warnings"]),
+          f"人工指到不存在的科目该报出来：{pairing12c['warnings']}")
 
     print("\n" + "=" * 70)
     if fails:

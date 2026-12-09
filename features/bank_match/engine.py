@@ -21,7 +21,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, Iterable, List, Sequence, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
 
@@ -204,85 +204,161 @@ def _score(account: str, hint: str) -> int:
 
 def _units(bank_table: pd.DataFrame,
            banks: Sequence[Tuple[str, journal_io.Bank]]) -> List[Dict[str, Any]]:
-    """流水拆成"可分配单元"：有账户列就按账户拆，没有就整份文件一个单元。"""
+    """流水拆成"可分配单元"：**一个账号一个单元**，跨文件合并。
+
+    按月传 12 份流水时，12 个文件里的同一个账号是同一个配对对象：分成 12 个
+    单元会让台账学习次数、未配对计数、报错文案都变成 12 倍，而且第一个单元
+    配完、后面的才靠台账认出——同一件事说三遍。
+
+    老任务没有账号列（或只有部分行有）时才退回"整份文件一个单元"。
+    """
     units: List[Dict[str, Any]] = []
+    if "account" in bank_table.columns:
+        values = bank_table["account"].fillna("").astype(str).str.strip()
+    else:
+        values = pd.Series([""] * len(bank_table), index=bank_table.index)
+
+    if values.ne("").any():
+        for value, group in bank_table.groupby(values, sort=False):
+            account = str(value).strip()
+            if not account:
+                # 账号为空的老行按文件分开，别让不同来源互相"消去"
+                for ordinal, part in group.groupby("_file", sort=False):
+                    units.append({"file": int(ordinal),
+                                  "filename": str(banks[int(ordinal)][0]),
+                                  "files": [], "value": "",
+                                  "idx": part["_idx"].tolist()})
+                continue
+            sources = (sorted({str(item) for item in group["_source"].tolist()})
+                       if "_source" in group.columns else [])
+            units.append({"file": int(group["_file"].iloc[0]),
+                          "filename": sources[0] if sources else "",
+                          "files": sources,
+                          "value": account,
+                          "idx": group["_idx"].tolist()})
+        return units
+
     for ordinal, (name, bank) in enumerate(banks):
         part = bank_table[bank_table["_file"] == ordinal]
         if part.empty:
             continue
-        values = part["account"].fillna("").astype(str).str.strip()
-        if values.ne("").any():
-            for value, group in part.groupby(values, sort=False):
-                units.append({"file": ordinal, "filename": name,
-                              "value": str(value), "idx": group["_idx"].tolist()})
-        else:
-            units.append({"file": ordinal, "filename": name,
-                          "value": "", "idx": part["_idx"].tolist()})
+        units.append({"file": ordinal, "filename": name, "files": [name],
+                      "value": "", "idx": part["_idx"].tolist()})
     return units
 
 
 def pair_accounts(accounts: Sequence[str], bank_table: pd.DataFrame,
-                  banks: Sequence[Tuple[str, journal_io.Bank]]) -> Dict[str, Any]:
-    """自动配对。返回 `{map, records, warnings}`。
+                  banks: Sequence[Tuple[str, journal_io.Bank]], *,
+                  book: Any = None,
+                  overrides: Optional[Dict[str, str]] = None,
+                  learn: bool = True) -> Dict[str, Any]:
+    """自动配对。返回 `{map, records, warnings, pending, tiers, ...}`。
 
-    规则（先强后弱，弱到不能再弱才报"配不上"）：
+    优先级（先强后弱）：
 
-        ① 流水里有「账户」列 → 按账户值配科目（账号尾号 / 银行名）
-        ② 整份文件 → 用文件名配科目（`建行0911流水.xlsx` ↔ `银行存款-建行0911`）
-        ③ 只剩一份流水、一个科目没配上 → 直接配（没有歧义）
-        ④ 还配不上的**不猜**：那份流水不进匹配，科目记为"流水未提供"
+        ① 人工指定：`overrides[账号] = 明细科目`（页面选过 / `--pairing`）
+        ② 账号台账：全局库里这个账号确认过科目（第一次配对时写进去的）
+        ③ 账号数字 / 银行名与科目名对上，且最优唯一
+        ④ 老数据没有账号列：文件名兜底（合并要求账号后基本用不到）
+        ⑤ 只剩一份流水、一个科目没配上：消去法
+
+    配不上的**不猜**：这些流水不进匹配，连同候选科目一起报出去。③ 配上的
+    会写进台账（`auto`），下次同一个账号零打扰。
     """
+    accounts = [str(account) for account in accounts]
+    overrides = {str(key).strip(): str(value).strip()
+                 for key, value in (overrides or {}).items()}
     assigned: Dict[str, List[int]] = {account: [] for account in accounts}
     sources: Dict[str, List[str]] = {account: [] for account in accounts}
+    tiers = {"唯一": 0, "人工": 0, "台账": 0, "账号": 0, "文件名": 0}
+    bad_overrides: List[str] = []
     units = _units(bank_table, banks)
+    pending_units: List[Dict[str, Any]] = []
     pending: List[Dict[str, Any]] = []
 
     for unit in units:
-        hint = unit["value"] or unit["filename"]
-        # 账上只有一个银行科目时，不管流水标的是哪个账户，都只能是它
+        account = str(unit["value"] or "").strip()
+        hint = account or unit["filename"]
+        target, tier = "", ""
+
         if len(accounts) == 1:
-            only = accounts[0]
-            assigned[only].extend(unit["idx"])
-            sources[only].append(f"{unit['filename']}（账上只有一个银行科目）")
+            # 账上只有一个银行科目时，不管流水标的是哪个账户，都只能是它
+            target, tier = accounts[0], "唯一"
+        elif account and account in overrides:
+            if overrides[account] in accounts:
+                target, tier = overrides[account], "人工"
+            else:
+                bad_overrides.append(f"{account}→{overrides[account]}")
+        elif account and book is not None:
+            stored = str(book.subject_of(account) or "")
+            if stored in accounts:
+                target, tier = stored, "台账"
+
+        scored: List[Tuple[int, str]] = []
+        if not target and hint.strip():
+            scored = sorted(((_score(name, hint), name) for name in accounts),
+                            key=lambda item: (-item[0], item[1]))
+            best = scored[0] if scored else (0, "")
+            unique = (len(scored) == 1
+                      or (len(scored) > 1 and scored[0][0] > scored[1][0]))
+            if best[0] > 0 and unique:
+                target, tier = best[1], ("账号" if account else "文件名")
+
+        if target:
+            assigned[target].extend(unit["idx"])
+            label = f"账号 {account}" if account else f"文件「{unit['filename']}」"
+            sources[target].append(f"{label}（{tier}）")
+            tiers[tier] = tiers.get(tier, 0) + 1
+            if learn and book is not None and account and tier in ("人工", "账号"):
+                try:
+                    book.remember(account, target,
+                                  source="manual" if tier == "人工" else "auto")
+                except Exception:      # 库写不进去不影响这次配对
+                    pass
             continue
-        scored = sorted(((_score(account, hint), account) for account in accounts),
-                        key=lambda item: (-item[0], item[1]))
-        best = scored[0] if scored else (0, "")
-        unique = len(scored) == 1 or (len(scored) > 1 and scored[0][0] > scored[1][0])
-        if hint.strip() and best[0] > 0 and unique:
-            assigned[best[1]].extend(unit["idx"])
-            sources[best[1]].append(
-                f"{unit['filename']}（{'账户列：' + unit['value'] if unit['value'] else '文件名'}）")
-            continue
-        pending.append(unit)
+
+        pending_units.append(unit)
+        pending.append({
+            "file": int(unit["file"]),
+            "filename": unit["filename"],
+            "files": list(unit.get("files") or []),
+            "account": account,
+            "rows": len(unit["idx"]),
+            "candidates": [name for score, name in scored[:3] if score > 0],
+        })
 
     # 消去法：只剩一份流水和一个空科目，配上去没有歧义
-    empty_accounts = [a for a in accounts if not assigned[a]]
-    if len(pending) == 1 and len(empty_accounts) == 1:
+    empty_accounts = [account for account in accounts if not assigned[account]]
+    if len(pending_units) == 1 and len(empty_accounts) == 1 and not bad_overrides:
         only = empty_accounts[0]
-        assigned[only].extend(pending[0]["idx"])
-        sources[only].append(f"{pending[0]['filename']}（唯一未配对的流水与科目）")
-        pending = []
+        assigned[only].extend(pending_units[0]["idx"])
+        sources[only].append(
+            f"{pending_units[0]['filename']}（唯一未配对的流水与科目）")
+        tiers["唯一"] += 1
+        pending_units, pending = [], []
 
     warnings: List[str] = []
+    if bad_overrides:
+        head = "、".join(bad_overrides[:3])
+        warnings.append(
+            f"人工指定的科目不在序时账的银行明细科目里：{head}；这些流水仍按自动规则配。")
     # 科目多的时候别把 20 个名字全倒进一句报错：用户要的是"哪份流水没配上"和
     # "怎么改"，不是一份科目清单（真账 20 个银行户，报错能占满一屏）。
     shown = "、".join(accounts[:4]) + (f"…（共 {len(accounts)} 个）" if len(accounts) > 4 else "")
     if pending:
         wheres = "、".join(
-            f"「{unit['value']}」" if unit["value"] else f"文件「{unit['filename']}」"
+            f"「{unit['account']}」" if unit["account"] else f"文件「{unit['filename']}」"
             for unit in pending[:4])
         more = f" 等 {len(pending)} 份" if len(pending) > 4 else ""
         warnings.append(
             f"流水{wheres}{more}配不到银行明细科目（科目：{shown}），这些流水没有参与匹配。"
-            "按账户拆成多份、或让流水带「账户」列后再传。")
-    empty = [account for account in accounts if not assigned[account]]
-    if empty:
+            "在页面上把账号指到科目，或用 --option pairing='{\"账号\":\"科目\"}'。")
+    if empty_accounts:
         # 一个科目一行会把日志/报告刷屏：15 个账户只传了 1 份流水时有 14 行。
         # 汇总成一条带前几个名字的提示，细节在配对表里逐科目都有。
-        head = "、".join(empty[:5]) + ("…" if len(empty) > 5 else "")
+        head = "、".join(empty_accounts[:5]) + ("…" if len(empty_accounts) > 5 else "")
         warnings.append(
-            f"{len(empty)} 个科目没有对应流水（{head}）：这些科目的序时账全部记为"
+            f"{len(empty_accounts)} 个科目没有对应流水（{head}）：这些科目的序时账全部记为"
             "未达（流水未提供）")
 
     records = [{
@@ -290,8 +366,10 @@ def pair_accounts(accounts: Sequence[str], bank_table: pd.DataFrame,
         "bank_rows": len(assigned[account]),
         "sources": sources[account],
     } for account in accounts]
-    unpaired_idx = [int(idx) for unit in pending for idx in unit["idx"]]
+    unpaired_idx = [int(idx) for unit in pending_units for idx in unit["idx"]]
     return {"map": assigned, "records": records, "warnings": warnings,
+            "pending": pending, "tiers": tiers,
+            "bad_overrides": bad_overrides,
             "unpaired_idx": unpaired_idx,
             "unpaired_units": len(pending), "units": len(units)}
 

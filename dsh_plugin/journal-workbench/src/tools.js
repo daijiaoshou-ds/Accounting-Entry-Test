@@ -67,6 +67,11 @@ export function createTools(ops) {
             type: 'object',
             description: '银行流水字段映射，例如 {"income":"收入金额"}；来自 journal_inspect 的流水那一段',
           },
+          pairing: {
+            type: 'object',
+            description: '账号 → 明细科目，例如 {"755918593110503":"银行存款-招行755918593110503"}；'
+              + '只给自动配不上的账号，配上一次就进全局台账，下个月不用再给',
+          },
           max_review: { type: 'integer', description: '每个复核阶段最多给多少条待办，默认 100' },
           task: {
             type: 'string',
