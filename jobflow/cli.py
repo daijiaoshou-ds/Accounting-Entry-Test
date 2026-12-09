@@ -276,8 +276,25 @@ def cmd_inspect(args) -> Dict[str, Any]:
     if target.reader == "bank":
         # 一份工作簿可能有十几张表（封面/分月/业务明细）。先探针把所有 sheet 的
         # 表头都看一遍，再把"最像流水的那张"读出来给配置页——只读第一张会让人
-        # 对着一张封面配字段。
-        probes = journal_io.probe_bank([{"path": str(path), "name": path.name}])
+        # 对着一张封面配字段。`--sheet` / `--header-row` 是页面改过表头行之后的
+        # 回读：只重探这一张，列名和映射跟着换。
+        sheet_opt = str(getattr(args, "sheet", "") or "").strip()
+        header_opt = getattr(args, "header_row", None)
+        header_rows_opt = max(int(getattr(args, "header_rows", 1) or 1), 1)
+        overrides: Dict[str, Any] = {}
+        if sheet_opt or header_opt is not None:
+            entry: Dict[str, Any] = {}
+            if header_opt is not None:
+                entry["header_row"] = int(header_opt)
+            if header_rows_opt > 1:
+                entry["header_rows"] = header_rows_opt
+            if sheet_opt:
+                overrides[f"{path.name}!{sheet_opt}"] = entry
+                overrides[sheet_opt] = entry
+            else:
+                overrides[path.name] = entry
+        probes = journal_io.probe_bank([{"path": str(path), "name": path.name}],
+                                       options=overrides)
         plan = journal_io.plan_of(probes)
         sheet_info = [{
             "sheet": item["sheet"],
@@ -289,8 +306,15 @@ def cmd_inspect(args) -> Dict[str, Any]:
             "group": item["group"],
             "reason": item["reason"],
             "mapping": item["mapping"],
+            "columns": item["columns"],
+            "missing": item["missing"],
         } for item in plan["sheets"]]
-        chosen = next((item for item in plan["sheets"] if item["include"]), None)
+        chosen = None
+        if sheet_opt:
+            chosen = next((item for item in plan["sheets"]
+                           if item["sheet"] == sheet_opt), None)
+        if chosen is None:
+            chosen = next((item for item in plan["sheets"] if item["include"]), None)
         if chosen is None and plan["sheets"]:
             chosen = max(plan["sheets"], key=lambda item: int(item.get("score") or 0))
         if chosen is not None:
@@ -779,6 +803,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="域里的输入角色（银行流水核对：ledger / bank；缺省=主角色）")
     # 域比功能高一层：域决定字段空间（5–8 个）和上传标的，功能只决定能不能跑
     i.add_argument("--domain", default="", help="数据域 id（ledger / cost），优先于 --feature")
+    i.add_argument("--sheet", default="",
+                   help="银行流水：只看这张表（多 sheet 工作簿里指定）")
+    i.add_argument("--header-row", type=int, default=None,
+                   help="这张表的表头在第几行（0 基）；不给就自动探")
+    i.add_argument("--header-rows", type=int, default=1,
+                   help="表头占几行（双层表头给 2）")
     i.add_argument("--pretty", action="store_true")
 
     c = sub.add_parser("create", help="只建任务，不跑（后台起任务时先拿 job_id）")

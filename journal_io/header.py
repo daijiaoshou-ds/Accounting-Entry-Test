@@ -5,6 +5,10 @@
 户名：… 期间：…」，第 3 行空，第 5 行才是真正的列名。按 `header=0` 读，
 列名会变成标题文字和 `Unnamed: 3`，认列全失败——而且不报错，只是什么都认不到。
 
+表头上方那段账户信息常带合并单元格和冒号键值，真正的表头一般只有一行、也
+不会有合并单元格。所以打分时对「冒号成串」的行罚分：标题行、键值行都别来
+抢表头的位置。多行表头仍支持（`header_rows`），但要人工指定，不自动猜。
+
 做法：只看前几十行，给每行打分。
 
     表头词命中数   这一行有多少格子里出现已知的列名（交易日期 / 摘要 / 金额…）
@@ -64,6 +68,12 @@ def _score(row: Sequence[Any], after: Sequence[Sequence[Any]],
     long_cells = sum(1 for cell in cells if len(cell) > 30)
     penalty = 6 if long_cells else 0
 
+    # 银行流水的表头上方常有一段账户信息（户名：… 账号：… 开户行：…），
+    # 合并单元格、冒号成串。表头列名不会带冒号——键值行不是表头。
+    keyed = sum(1 for cell in cells if "：" in cell or ":" in cell)
+    if keyed >= 2:
+        penalty += 6 * keyed
+
     data_cells = 0
     total = 0
     for line in after:
@@ -95,31 +105,6 @@ def detect_header_row(rows: Sequence[Sequence[Any]],
     if best_score < 25:          # 2 个命中词 + 铺开一点才够
         return 0, False
     return best_row, True
-
-
-def detect_header_block(rows: Sequence[Sequence[Any]],
-                        words: Iterable[str]) -> Tuple[int, int, bool]:
-    """表头起点 + 表头占几行。返回 `(起始行, 行数, 是否有把握)`。
-
-    双层表头（上行分组、下行列名）只在**两行都含表头词**时才自动认两行：
-    合并单元格的上层往往只剩两三个词，靠"位置像"去猜会把标题行、键值行
-    （「账号：… 户名：…」）卷进来——那比只认一行错得更远。认成两层时一律
-    标 `confident=False`，让人看一眼再跑。
-    """
-    low = [str(word).lower() for word in words if str(word or "").strip()]
-    index, confident = detect_header_row(rows, low)
-    if index > 0:
-        above, here = rows[index - 1], rows[index]
-        cells = _cells(above)
-        # 「账号：… 户名：… 期间：…」这种键值行也有两三个格子，但它不是表头：
-        # 冒号成串出现，拼进列名只会得到「账号：4425/交易日期」。
-        keyed = sum(1 for cell in cells if "：" in cell or ":" in cell)
-        if (keyed < 2
-                and _score(above, rows[index:index + 2], low) >= 12
-                and _score(here, rows[index + 1:index + 4], low) >= 25
-                and 2 <= len(cells) <= len(_cells(here))):
-            return index - 1, 2, False
-    return index, 1, confident
 
 
 JOURNAL_WORDS: Tuple[str, ...] = (

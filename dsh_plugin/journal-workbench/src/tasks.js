@@ -48,9 +48,13 @@ function summary(doc, runs) {
     // 角色化输入：银行流水核对要"序时账 + 流水"两份。老任务只有 file，
     // 下面补一条 ledger，页面不用为两种形态各写一段。
     inputs: Array.isArray(doc.inputs) && doc.inputs.length
-      ? doc.inputs.map((item) => ({
-        role: item.role, filename: item.filename, file: item.file,
-      }))
+      ? doc.inputs.map((item) => {
+        const out = { role: item.role, filename: item.filename, file: item.file }
+        // 逐张确认过的读法（银行流水：哪些 sheet 参与、表头行、映射）要能
+        // 回到页面，起跑时也要能摊成 --bank-options
+        if (item.options && typeof item.options === 'object') out.options = item.options
+        return out
+      })
       : [{ role: 'ledger', filename: doc.filename, file: doc.file }],
     mappings: doc.mappings || (doc.mapping ? { ledger: doc.mapping } : {}),
     mapping: doc.mapping || {},
@@ -122,7 +126,16 @@ export function createTasks({ settings }) {
       for (const item of files) {
         if (!item || !item.file) continue
         const role = String(item.role || '').trim() || `input${list.length + 1}`
-        list.push({ role, path: String(item.file) })
+        const entry = { role, path: String(item.file) }
+        // 逐份/逐张的读法（银行流水：哪些 sheet 参与、表头行、映射）跟着输入走，
+        // 起跑时再摊成 --bank-options；页面重开也能照着恢复
+        if (item.options && typeof item.options === 'object') {
+          entry.options = item.options
+        }
+        if (item.mapping && typeof item.mapping === 'object') {
+          entry.mapping = item.mapping
+        }
+        list.push(entry)
       }
     }
     if (!list.length && file) list.push({ role: 'ledger', path: String(file) })
@@ -148,13 +161,16 @@ export function createTasks({ settings }) {
         target = join(folder, filename)
       }
       copyFileSync(item.path, target)
-      inputs.push({
+      const saved = {
         role: item.role,
         filename,
         file: target,
         bytes: statSize(target),
         sha256: sha256Of(target),
-      })
+      }
+      if (item.options && typeof item.options === 'object') saved.options = item.options
+      if (item.mapping && typeof item.mapping === 'object') saved.mapping = item.mapping
+      inputs.push(saved)
     }
 
     const primary = inputs.find((item) => item.role === 'ledger') || inputs[0]

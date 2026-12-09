@@ -246,7 +246,8 @@ journal_start feature=bank_merge file=序时账.xlsx \\
    命令行 `--bank-options '{"建行.xlsx!1月": {"header_row": 3, "mapping": {...}}}'`，
    只写文件名表示整份文件）
    工作簿里有 12 张表时逐张探（封面/分月/销售明细），只读像流水的那几张，
-   跳过的写明原因；计划落在 `out/read/plan.json`，读法就是计划本身
+   跳过的写明原因；页面按 sheet 列出，可逐张勾参与/改表头行/改映射。
+   计划落在 `out/read/plan.json`，读法就是计划本身
    表头不在第一行不用手工改文件：读表时会自动探（前 30 行打分），没把握会标出来
    全局库记着"这张表头该怎么读"和"这个账号对哪个科目"（`_storage_bank/`）：
    同表头下次直接复用，人改过的列名会记成词级别名；`journal bank-lib` 查看，

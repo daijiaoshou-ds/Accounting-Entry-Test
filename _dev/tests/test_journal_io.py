@@ -611,6 +611,45 @@ def check_bank_probe():
             check(False, "一张表都没参与却读出了结果")
 
 
+def check_bank_preamble():
+    """表头上方是账户信息（合并单元格 + 键值行 + 空行）：别把它当表头。
+
+    真实导出的第一屏常是 logo、账户名称、账号、开户行，合并单元格都在那里；
+    真正的列名只有一行。这里钉住"合并块被跳过、表头落在正确的行"。
+    """
+    print("\n=== 流水表头上方的账户信息 ===")
+    from openpyxl import Workbook
+
+    with tempfile.TemporaryDirectory() as tmp:
+        book = Path(tmp) / "招行带抬头.xlsx"
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "明细"
+        ws.merge_cells("A1:G1")
+        ws["A1"] = "招商银行交易明细"
+        ws.merge_cells("A2:C2")
+        ws["A2"] = "账户名称：某公司"
+        ws.merge_cells("D2:G2")
+        ws["D2"] = "账号：755918593110503"
+        ws["A3"] = "开户行：招商银行深圳分行"
+        ws["D3"] = "币种：人民币"
+        ws.append([])
+        ws.append(["交易日", "交易方名称", "借方金额", "贷方金额", "摘要", "流水号", "账号"])
+        ws.append(["2025-03-03", "甲", 100, 0, "货款", "S1", "755918593110503"])
+        wb.save(book)
+
+        item = J.plan_of(J.probe_bank(
+            [{"path": str(book), "name": book.name}]))["sheets"][0]
+        check(item["include"], f"带抬头的表该能读：{item['reason']}")
+        check(item["header_row"] == 4,
+              f"表头该在第 5 行（0 基 4），实际 {item['header_row']}")
+        check(item["header_rows"] == 1, "流水表头不该被当成两层")
+        check(item["mapping"].get("account") == "账号"
+              and item["mapping"].get("tx_date") == "交易日",
+              f"抬头块被拼进列名了：{item['mapping']}")
+        check(item["confident"], "这张表表头该是有把握的")
+
+
 def main() -> int:
     check_detect()
     check_views()
@@ -621,6 +660,7 @@ def main() -> int:
     check_bank()
     check_bank_layout()
     check_bank_probe()
+    check_bank_preamble()
     check_real_file()
     print("\n" + "=" * 70)
     if fails:

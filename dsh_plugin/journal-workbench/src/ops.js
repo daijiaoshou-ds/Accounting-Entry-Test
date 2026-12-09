@@ -148,7 +148,8 @@ export function createOps(settings, runner, notifier, tasks) {
   }
 
   /** 和 `inspect` 同一个动作，只是把原始 JSON 交出去（页面要用它画映射表）。 */
-  async function inspectRaw({ file, feature, domain, role }, agent) {
+  async function inspectRaw({ file, feature, domain, role, sheet, header_row,
+                              header_rows }, agent) {
     const ctx = await ctxFor(agent)
     const target = resolveInput(file, ctx.repo)
     // 按域看表：字段空间是一个域的（5–8 个），不是二十个功能并集的几百个。
@@ -160,6 +161,15 @@ export function createOps(settings, runner, notifier, tasks) {
     // 一个域有几个输入角色时，角色决定认哪套字段（序时账 / 银行流水）
     const roleId = String(role || '').trim()
     if (roleId) args.push('--role', roleId)
+    // 多 sheet 工作簿：页面改过表头行之后要回读这一张（列名和映射跟着换）
+    const sheetId = String(sheet || '').trim()
+    if (sheetId) args.push('--sheet', sheetId)
+    if (header_row !== undefined && header_row !== null && header_row !== '') {
+      args.push('--header-row', String(Number(header_row)))
+    }
+    if (header_rows && Number(header_rows) > 1) {
+      args.push('--header-rows', String(Number(header_rows)))
+    }
     return call(ctx, args, 300_000)
   }
 
@@ -179,6 +189,30 @@ export function createOps(settings, runner, notifier, tasks) {
     for (const item of Array.isArray(inputs) ? inputs : []) {
       if (!item || item.role !== 'bank' || !item.file) continue
       const name = String(item.file).split(/[\\/]/).pop()
+      // 页面逐张确认过的 sheet：键写成 `文件!sheet`，和后端 plan 的写法一致；
+      // 一个文件里哪几张参与、表头在第几行，各是各的
+      const sheets = item.options && item.options.sheets
+      if (sheets && typeof sheets === 'object' && !Array.isArray(sheets)
+          && Object.keys(sheets).length) {
+        for (const [sheet, cfg] of Object.entries(sheets)) {
+          if (!cfg || typeof cfg !== 'object') continue
+          const entry = {}
+          if (cfg.include === false) entry.include = false
+          if (cfg.header_row !== undefined && cfg.header_row !== null
+              && cfg.header_row !== '') {
+            entry.header_row = Number(cfg.header_row)
+          }
+          if (cfg.header_rows && Number(cfg.header_rows) > 1) {
+            entry.header_rows = Number(cfg.header_rows)
+          }
+          if (cfg.mapping && typeof cfg.mapping === 'object'
+              && Object.keys(cfg.mapping).length) {
+            entry.mapping = cfg.mapping
+          }
+          if (Object.keys(entry).length) out[`${name}!${sheet}`] = entry
+        }
+        continue
+      }
       const entry = {}
       if (item.sheet) entry.sheet = String(item.sheet)
       if (item.header_row !== undefined && item.header_row !== null

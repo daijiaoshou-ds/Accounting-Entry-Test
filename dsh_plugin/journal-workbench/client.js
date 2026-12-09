@@ -56,6 +56,15 @@ window.__ModuleLoader__.load({
         uploadTo: '上传{name}',
         changeFile: '换文件',
         needFiles: '还差：{names}',
+        addFiles: '再加一份',
+        removeFile: '移除',
+        sheetName: '（默认表）',
+        headerRow: '表头行',
+        sheetsTotal: '{n} 张表',
+        sheetBad: '缺 {labels}',
+        sheetCheck: '表头待确认',
+        sheetSkipped: '不参与合并',
+        bankNeedSheet: '至少要有一张表参与合并',
         changeDomain: '换一层',
         reqDone: '必需字段已识别',
         reqMissing: '还缺',
@@ -253,6 +262,15 @@ window.__ModuleLoader__.load({
         uploadTo: 'Upload {name}',
         changeFile: 'Change file',
         needFiles: 'Missing: {names}',
+        addFiles: 'Add file',
+        removeFile: 'Remove',
+        sheetName: '(default sheet)',
+        headerRow: 'Header row',
+        sheetsTotal: '{n} sheets',
+        sheetBad: 'Missing {labels}',
+        sheetCheck: 'Check header',
+        sheetSkipped: 'Not merged',
+        bankNeedSheet: 'Pick at least one sheet',
         changeDomain: 'Switch layer',
         reqDone: 'Required fields found',
         reqMissing: 'Still missing',
@@ -2598,6 +2616,9 @@ window.__ModuleLoader__.load({
       const [adjust, setAdjust] = useState(false)
       // 配账时归一化之后仍不是标准一级科目的写法：先让人对一遍，再往下跑
       const [align, setAlign] = useState(null)
+      // 银行流水可以传多份、每份多张表：一张表一行，单独确认参与/表头行/映射
+      const [bankFiles, setBankFiles] = useState([])
+      const [bankBusy, setBankBusy] = useState(false)
 
       const domain = (domains || []).find((item) => item.id === domainId) || null
       const inputs = domain?.inputs || []
@@ -2607,6 +2628,7 @@ window.__ModuleLoader__.load({
 
       const reset = () => {
         setSlots({})
+        setBankFiles([])
         setAdjust(false)
       }
 
@@ -2643,6 +2665,101 @@ window.__ModuleLoader__.load({
         }
       }, [api, domain, onError, t])
 
+      // ── 银行流水：多份文件 × 多张表 ─────────────────────────────────────
+      // 探针已经告诉页面"这个工作簿里哪几张像流水、表头在第几行"。这里把每张表
+      // 摊成一行：参与 / 表头行 / 映射；勾掉的表不参与合并，理由留在后端 plan 里。
+      const sheetsFrom = (inspect) => {
+        const out = {}
+        for (const item of (inspect?.sheets || [])) {
+          out[item.sheet || ""] = {
+            include: !!item.include,
+            header_row: item.header_row === undefined ? 0 : item.header_row,
+            header_rows: item.header_rows || 1,
+            mapping: { ...(item.mapping || {}) },
+            confident: item.confident !== false,
+            reason: item.reason || "",
+            rows_head: item.rows_head || 0,
+            columns: item.columns || [],
+          }
+        }
+        return out
+      }
+
+      const addBank = useCallback(async (file) => {
+        if (!file || !domain) return
+        setBankBusy(true)
+        onError("")
+        try {
+          const up = await api.upload(file)
+          const data = await api.post("/inspect", {
+            file: up.path, domain: domain.id, role: "bank",
+          })
+          const inspect = data.inspect
+          setBankFiles((current) => [...current, {
+            key: `${up.path}#${current.length}`,
+            uploaded: up,
+            inspect,
+            sheets: sheetsFrom(inspect),
+            expanded: "",
+          }])
+          setName((current) => current || stripExt(up.name))
+        } catch (error) {
+          onError(`${t("loadFailed")}: ${error.message}`)
+        } finally {
+          setBankBusy(false)
+        }
+      }, [api, domain, onError, t])
+
+      const patchSheet = (key, sheet, patch) => {
+        setBankFiles((current) => current.map((entry) => {
+          if (entry.key !== key) return entry
+          const old = entry.sheets[sheet] || {}
+          return { ...entry, sheets: { ...entry.sheets, [sheet]: { ...old, ...patch } } }
+        }))
+      }
+
+      const setSheetField = (key, sheet, field, column) => {
+        const entry = bankFiles.find((item) => item.key === key)
+        const mapping = { ...((entry?.sheets?.[sheet] || {}).mapping || {}) }
+        if (column) mapping[field] = column
+        else delete mapping[field]
+        patchSheet(key, sheet, { mapping })
+      }
+
+      // 改表头行之后要按新行号重读这张表：列变了，旧映射可能对不上
+      const reprobe = useCallback(async (key, sheet, headerRow) => {
+        const entry = bankFiles.find((item) => item.key === key)
+        if (!entry) return
+        const cfg = entry.sheets[sheet] || {}
+        const row = headerRow === undefined ? cfg.header_row : Number(headerRow)
+        setBankBusy(true)
+        onError("")
+        try {
+          const data = await api.post("/inspect", {
+            file: entry.uploaded.path, domain: domain.id, role: "bank",
+            sheet, header_row: row,
+          })
+          const inspect = data.inspect
+          setBankFiles((current) => current.map((item) => {
+            if (item.key !== key) return item
+            const fresh = sheetsFrom(inspect)
+            // 重探只换这一张的列；别的表上人勾的「参与」要留着
+            for (const [name, old] of Object.entries(item.sheets)) {
+              if (fresh[name]) fresh[name] = { ...fresh[name], include: old.include }
+            }
+            return { ...item, inspect, sheets: fresh }
+          }))
+        } catch (error) {
+          onError(`${t("loadFailed")}: ${error.message}`)
+        } finally {
+          setBankBusy(false)
+        }
+      }, [api, bankFiles, domain, onError, t])
+
+      const removeBank = (key) => {
+        setBankFiles((current) => current.filter((item) => item.key !== key))
+      }
+
       const setField = (role, key, value) => {
         setSlots((current) => {
           const slot = current[role]
@@ -2668,22 +2785,58 @@ window.__ModuleLoader__.load({
         const mapping = slot.mapping || {}
         return (slot.inspect?.required || []).filter((item) => !mapping[item.key])
       }
-      const missingAll = inputs.flatMap((item) => missingOf(item.role)
-        .map((field) => ({ role: item.role, label: field.label })))
-      const notUploaded = inputs.filter((item) => !slots[item.role]?.uploaded)
+      const bankProblems = bankFiles.flatMap((entry) => {
+        const required = entry.inspect?.required || []
+        return Object.entries(entry.sheets)
+          .filter(([, cfg]) => cfg.include)
+          .flatMap(([sheet, cfg]) => required
+            .filter((field) => !cfg.mapping[field.key])
+            .map((field) => ({
+              role: "bank", label: `${sheet}：${field.label || field.key}`,
+            })))
+      })
+      const bankIncluded = bankFiles.reduce((total, entry) => total
+        + Object.values(entry.sheets).filter((cfg) => cfg.include).length, 0)
+      const hasBank = inputs.some((item) => item.role === "bank" && item.many)
+      const singleMissing = inputs.filter((item) => !(item.role === "bank" && item.many))
+        .flatMap((item) => missingOf(item.role)
+          .map((field) => ({ role: item.role, label: field.label })))
+      const missingAll = [...singleMissing, ...bankProblems]
+      const notUploaded = inputs.filter((item) => (item.role === "bank" && item.many
+        ? bankFiles.length === 0
+        : !slots[item.role]?.uploaded))
       const canCreate = !!domain && inputs.length > 0
         && notUploaded.length === 0 && missingAll.length === 0
+        && (!hasBank || bankIncluded > 0)
 
       const create = useCallback(async () => {
         if (!canCreate) return
         setBusy(true)
         onError("")
         try {
-          const files = inputs.map((item) => ({
-            role: item.role, file: slots[item.role].uploaded.path,
-          }))
-          const mappings = Object.fromEntries(inputs.map((item) => (
-            [item.role, slots[item.role].mapping || {}])))
+          const files = []
+          const mappings = {}
+          for (const item of inputs) {
+            if (item.role === "bank" && item.many) {
+              // 一份文件一个输入，逐张的读法放在 options.sheets 里；起跑时摊成
+              // `文件!sheet` 的 --bank-options
+              for (const entry of bankFiles) {
+                files.push({
+                  role: "bank",
+                  file: entry.uploaded.path,
+                  options: { sheets: entry.sheets },
+                })
+              }
+              const first = bankFiles
+                .flatMap((entry) => Object.values(entry.sheets))
+                .find((cfg) => cfg.include)
+              mappings.bank = first?.mapping || {}
+              continue
+            }
+            const slot = slots[item.role]
+            files.push({ role: item.role, file: slot.uploaded.path })
+            mappings[item.role] = slot.mapping || {}
+          }
           const data = await api.post("/tasks", { files, mappings, name, domain: domain.id })
           reset()
           setName("")
@@ -2699,7 +2852,7 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy(false)
         }
-      }, [api, domain, inputs, slots, name, canCreate, onCreated, onError, setBusy])
+      }, [api, domain, inputs, slots, bankFiles, name, canCreate, onCreated, onError, setBusy])
 
       // 把选好的对应关系写进别名表，然后重新解析这份账（还剩的继续对）
       const applySubjects = useCallback(async () => {
@@ -2908,6 +3061,135 @@ window.__ModuleLoader__.load({
               h("div", { className: "jw-unused-hint" }, t("unusedHint")))))
       }
 
+      /** 流水上传区：多份文件，每份把 sheet 摊成一张表。 */
+      const bankBlock = (input) => {
+        const picker = h("label", {
+          className: `jw-drop${dragRole === input.role ? " drag" : ""}`,
+          onDragOver: (event) => { event.preventDefault(); setDragRole(input.role) },
+          onDragLeave: () => setDragRole(""),
+          onDrop: (event) => {
+            event.preventDefault()
+            setDragRole("")
+            for (const file of Array.from(event.dataTransfer?.files || [])) addBank(file)
+          },
+        },
+        h("input", {
+          type: "file", accept: ".xlsx,.xls,.xlsm,.csv",
+          style: { display: "none" },
+          onChange: (event) => {
+            for (const file of Array.from(event.target.files || [])) addBank(file)
+            event.target.value = ""
+          },
+        }),
+        h(Icon, { name: "upload", size: 22, className: "jw-drop-icon" }),
+        h("div", null, fill(t("uploadTo"), { name: input.label })),
+        h("div", { className: "jw-muted jw-small" },
+          "可一次选多份；工作簿里的封面、说明页、业务明细会自动跳过，也能逐张改"))
+
+        const sheetRow = (entry, sheet, cfg) => {
+          const open = entry.expanded === sheet
+          const required = entry.inspect?.required || []
+          const optional = entry.inspect?.optional || []
+          const miss = required.filter((field) => !cfg.mapping[field.key])
+          const columns = cfg.columns || []
+          return h("div", { key: sheet || "(default)", className: "jw-banksheet" },
+            h("div", { className: "jw-row", style: { marginTop: 6 } },
+              h("label", { className: "jw-row", style: { gap: 4, minWidth: 150 } },
+                h("input", {
+                  type: "checkbox", checked: cfg.include,
+                  onChange: (event) => patchSheet(entry.key, sheet, {
+                    include: event.target.checked,
+                  }),
+                }),
+                h("span", null, sheet || t("sheetName"))),
+              h("span", { className: "jw-muted jw-small" }, `${t("headerRow")} `),
+              h("input", {
+                className: "jw-input", type: "number", min: 0,
+                value: cfg.header_row, style: { width: 70 },
+                onChange: (event) => patchSheet(entry.key, sheet, {
+                  header_row: Number(event.target.value),
+                }),
+                onBlur: (event) => reprobe(entry.key, sheet, event.target.value),
+              }),
+              !cfg.include
+                ? h("span", { className: "jw-muted jw-small" },
+                  cfg.reason || t("sheetSkipped"))
+                : miss.length
+                  ? h("span", { className: "jw-chip warn" },
+                    fill(t("sheetBad"), {
+                      labels: miss.map((field) => field.label).join("、"),
+                    }))
+                  : h("span", { className: `jw-chip${cfg.confident ? " on" : ""}` },
+                    cfg.confident ? t("reqDone") : t("sheetCheck")),
+              h("span", { className: "jw-spacer" }),
+              h("button", {
+                className: "jw-btn jw-btn-ghost jw-btn-tiny",
+                onClick: () => setBankFiles((current) => current.map((item) => (
+                  item.key === entry.key
+                    ? { ...item, expanded: open ? "" : sheet }
+                    : item))),
+              }, open ? t("fold") : t("expand")),
+            open && h("div", { className: "jw-map" },
+              required.concat(optional).map((field) => h(React.Fragment, { key: field.key },
+                h("span", { className: "jw-muted jw-small" }, field.label,
+                  field.required && h("span", { className: "jw-req" }, "*")),
+                h("select", {
+                  className: "jw-select",
+                  value: cfg.mapping[field.key] || "",
+                  onChange: (event) => setSheetField(
+                    entry.key, sheet, field.key, event.target.value),
+                },
+                h("option", { value: "" }, "—"),
+                columns.map((column) => h("option", { key: column, value: column }, column))),
+                h("span", { className: "jw-muted jw-small" },
+                  cfg.mapping[field.key] || ""))))))
+        }
+
+        return h("section", { key: input.role, className: "jw-inputblock" },
+          h("div", { className: "jw-row", style: { marginBottom: 6 } },
+            h("span", { className: "jw-chip" }, input.label),
+            h("span", { className: "jw-muted jw-small" },
+              input.hint || ".xlsx / .xls / .csv"),
+            h("span", { className: "jw-spacer" }),
+            bankFiles.length > 0 && h("label", {
+              className: "jw-btn jw-btn-ghost jw-btn-tiny", style: { cursor: "pointer" },
+            },
+            t("addFiles"),
+            h("input", {
+              type: "file", accept: ".xlsx,.xls,.xlsm,.csv", style: { display: "none" },
+              onChange: (event) => {
+                for (const file of Array.from(event.target.files || [])) addBank(file)
+                event.target.value = ""
+              },
+            }))),
+
+          bankFiles.length === 0 && picker,
+          bankBusy && h("div", {
+            className: "jw-muted jw-small", style: { marginTop: 8 },
+          }, t("inspecting")),
+          bankFiles.length > 0 && bankIncluded === 0 && h("div", {
+            className: "jw-chip warn", style: { marginTop: 8 },
+          }, t("bankNeedSheet")),
+
+          bankFiles.map((entry) => h("div", {
+            key: entry.key,
+            style: {
+              border: "1px solid rgba(0,0,0,.10)", borderRadius: 8,
+              padding: "8px 10px", marginTop: 10,
+            },
+          },
+          h("div", { className: "jw-row" },
+            h("strong", null, entry.uploaded.name),
+            h("span", { className: "jw-muted jw-small" },
+              fill(t("sheetsTotal"), { n: Object.keys(entry.sheets).length })),
+            h("span", { className: "jw-spacer" }),
+            h("button", {
+              className: "jw-btn jw-btn-ghost jw-btn-tiny",
+              onClick: () => removeBank(entry.key),
+            }, t("removeFile"))),
+          Object.entries(entry.sheets).map(([sheet, cfg]) => sheetRow(entry, sheet, cfg)))))
+      }
+
       return h("div", { className: "jw-card" },
         h("header", null,
           h("h3", null, t("taskNew")),
@@ -2930,7 +3212,8 @@ window.__ModuleLoader__.load({
             onChange: (event) => setName(event.target.value),
           })),
 
-        h("div", { className: "jw-inputlist" }, inputs.map(slotBlock)),
+        h("div", { className: "jw-inputlist" }, inputs.map((item) => (
+          item.role === "bank" && item.many ? bankBlock(item) : slotBlock(item)))),
 
         h("div", { className: "jw-actions" },
           notUploaded.length > 0 && h("span", { className: "jw-muted jw-small" },
@@ -3718,7 +4001,7 @@ window.__ModuleLoader__.load({
           // 任务里存着这个功能要的全部输入（账务层一份；银行流水核对两份）。
           // 按 role 传过去，后端只管拼 `--input 角色=路径`，不再按文件数猜。
           const inputs = Array.isArray(task.inputs) && task.inputs.length
-            ? task.inputs.map((item) => ({ role: item.role, file: item.file }))
+            ? task.inputs.map((item) => ({ ...item }))
             : [{ role: 'ledger', file: task.file }]
           const data = await api.post('/start', {
             feature: featureId,

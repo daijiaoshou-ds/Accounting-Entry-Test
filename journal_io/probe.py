@@ -32,7 +32,7 @@ from .bank import (
     fix_date_mapping,
     label_of,
 )
-from .header import SCAN_ROWS, detect_header_block
+from .header import SCAN_ROWS, detect_header_row
 from .library import HeaderLibrary
 from .readers import header_names, suffix_of
 
@@ -228,7 +228,11 @@ def _probe_sheet(file: str, path: str, sheet: str, hidden: bool,
         confident = True
         probe.forced = True
     else:
-        index, hrows, confident = detect_header_block(rows, words)
+        # 流水表头一般只有一行：合并单元格/多行只出现在表头上方的账户信息块，
+        # 那种块是"户名：… 账号：…"的键值行，打分时已经被冒号罚下去。
+        # 真要双层表头，靠 `header_rows` 人工指定，不自动猜。
+        index, confident = detect_header_row(rows, words)
+        hrows = 1
 
     if index < 0 or index >= len(rows):
         probe.confident = False
