@@ -33,6 +33,7 @@ from .bank import (
     label_of,
 )
 from .header import SCAN_ROWS, detect_header_block
+from .library import HeaderLibrary
 from .readers import header_names, suffix_of
 
 # 探针比表头扫描多看几行：判断"表头下面有没有数据"要看到数据区开头
@@ -148,6 +149,8 @@ class SheetProbe:
     confident: bool = True
     columns: Tuple[str, ...] = ()
     mapping: Dict[str, str] = field(default_factory=dict)
+    auto_mapping: Dict[str, str] = field(default_factory=dict)
+    from_library: Tuple[str, ...] = ()
     missing: Tuple[str, ...] = ()
     include: bool = False
     forced: bool = False
@@ -171,6 +174,8 @@ class SheetProbe:
             "confident": bool(self.confident),
             "columns": list(self.columns),
             "mapping": dict(self.mapping),
+            "auto_mapping": dict(self.auto_mapping),
+            "from_library": list(self.from_library),
             "missing": list(self.missing),
             "include": bool(self.include),
             "forced": bool(self.forced),
@@ -207,7 +212,8 @@ def _option_for(options: Dict[str, Any], file: str, sheet: str) -> Dict[str, Any
 def _probe_sheet(file: str, path: str, sheet: str, hidden: bool,
                  rows: Sequence[Sequence[Any]], *, words: Sequence[str],
                  option: Dict[str, Any],
-                 default_mapping: Optional[Dict[str, str]]) -> SheetProbe:
+                 default_mapping: Optional[Dict[str, str]],
+                 library: Optional[HeaderLibrary] = None) -> SheetProbe:
     probe = SheetProbe(file=file, path=path, sheet=sheet, hidden=bool(hidden))
     rows = [list(row) for row in rows or []]
     if not any(not _blank(cell) for row in rows for cell in row):
@@ -249,7 +255,26 @@ def _probe_sheet(file: str, path: str, sheet: str, hidden: bool,
                           header_row=probe.header_row,
                           header_rows=probe.header_rows,
                           confident=probe.confident)
-    mapping = dict(schema.mapping)
+    auto = dict(schema.mapping)
+    probe.auto_mapping = dict(auto)
+    probe.signature = "|".join(probe.columns)
+    mapping = dict(auto)
+
+    # 库只补缺：认出来的以这张表为准，库里的映射只填还没认到的字段
+    filled: List[str] = []
+    if library is not None:
+        stored = library.header(probe.signature) or {}
+        for key, column in (stored.get("mapping") or {}).items():
+            key, column = str(key), str(column)
+            if not mapping.get(key) and column in df.columns:
+                mapping[key] = column
+                filled.append(key)
+        for key, column in library.word_hints(df.columns, taken=mapping).items():
+            if not mapping.get(key) and column not in mapping.values():
+                mapping[key] = column
+                filled.append(key)
+    probe.from_library = tuple(filled)
+
     override = dict(option.get("mapping") or {})
     if not override and default_mapping:
         override = dict(default_mapping)
@@ -265,7 +290,6 @@ def _probe_sheet(file: str, path: str, sheet: str, hidden: bool,
     probe.score = sum(weight for key, weight in FIELD_WEIGHTS.items() if mapping.get(key))
     haystack = " ".join(probe.columns)
     probe.negative = tuple(word for word in NEGATIVE_WORDS if word in haystack)
-    probe.signature = "\x1f".join(probe.columns)
     probe.samples = tuple(
         tuple("" if _blank(value) else str(value).strip()[:24] for value in row[:8])
         for row in body[:2])
@@ -310,10 +334,16 @@ def _assign_groups(probes: Sequence[SheetProbe]) -> None:
 def probe_bank(specs: Sequence[Dict[str, Any]], *,
                options: Optional[Dict[str, Any]] = None,
                default_mapping: Optional[Dict[str, str]] = None,
+               library: Optional[HeaderLibrary] = None,
                words: Sequence[str] = BANK_HEADER_WORDS
                ) -> List[SheetProbe]:
-    """所有文件 × 所有 sheet 的探针结果（顺序 = 文件顺序 + sheet 顺序）。"""
+    """所有文件 × 所有 sheet 的探针结果（顺序 = 文件顺序 + sheet 顺序）。
+
+    `library` 是全局表头映射库：签名见过就补全映射，没见过就按列名词级投票
+    先猜。传 `None` 用默认库；测试可以传一个临时目录的库。
+    """
     options = options or {}
+    library = library if library is not None else HeaderLibrary()
     probes: List[SheetProbe] = []
     for spec in specs:
         path = Path(str(spec["path"]))
@@ -330,7 +360,7 @@ def probe_bank(specs: Sequence[Dict[str, Any]], *,
             probes.append(_probe_sheet(
                 file, str(path), sheet, hidden, rows, words=words,
                 option=_option_for(options, file, sheet),
-                default_mapping=default_mapping))
+                default_mapping=default_mapping, library=library))
     _assign_groups(probes)
     return probes
 

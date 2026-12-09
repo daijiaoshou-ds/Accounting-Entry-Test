@@ -5,6 +5,7 @@
 
     1. test_layering.py       分层：运行时不 import tools、功能之间不互相 import —— 秒级
     2. test_journal_io.py     数据层契约（列名识别 / 视图 / 折算 / 落盘）—— 秒级
+        test_bank_library.py  银行流水全局库（表头映射 / 词票 / 账号台账）—— 秒级
     3. test_jobflow.py        编排层（状态机 / 决策 / 哈希短路 / 弃权）  —— 秒级
     4. test_task_option.py    任务的归属标记不进阶段哈希              —— 秒级
     5. test_prepared.py       配账解析一次 / 空科目 / 中止 / AI 阶段失败 —— 秒级
@@ -44,6 +45,8 @@ ORDER = [
     # 分层规则（运行时不 import tools、功能之间不互相 import）—— 秒级
     "test_layering.py",
     "test_journal_io.py",
+    # 银行流水全局库：表头签名映射 / 词级别名 / 账号台账 —— 秒级
+    "test_bank_library.py",
     "test_jobflow.py",
     # 任务的归属标记（--option task=…）不该影响阶段哈希 —— 秒级
     "test_task_option.py",

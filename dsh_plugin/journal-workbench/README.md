@@ -301,7 +301,8 @@ agent.followup(message)   → 投进 inbox 的 next-turn 并唤醒 driver
 银行流水这一层是两步：`bank_merge` 把多份流水（多银行 / 同银行多月 / 多 sheet）
 读成一张规范表，`bank_match` **只从这张表取数**，没合并会直接报"先跑合并"。
 建任务时按域声明的两个角色各给一个上传槽，流水那份可以加多份；起跑时动作层拼
-`--input bank=<流水>`（可重复），逐份的 sheet / 表头行 / 映射走 `--bank-options`。
+`--input bank=<流水>`（可重复），逐份的 sheet / 表头行 / 映射走 `--bank-options`；
+表头映射与账号台账记在全局库 `_storage_bank/`，`journal bank-lib` 可查看/删除。
 加一个功能
 不用改插件：功能清单、阶段链、必需字段、复核取值全部从 `journal features` 与
 `review.request.json` 读。待办里插件不认识的字段会原样输出（`候选方案`、`异常类型`

@@ -56,6 +56,12 @@ from .probe import (  # noqa: F401
     plan_warnings,
     probe_bank,
 )
+from .library import (  # noqa: F401
+    AccountBook,
+    HeaderLibrary,
+    learn_from_plan as learn_bank_plan,
+    library_root as bank_library_root,
+)
 from .header import detect_header_block, detect_header_row  # noqa: F401
 from .readers import sheet_names  # noqa: F401
 from .fields import (  # noqa: F401
@@ -110,6 +116,7 @@ __all__ = [
     "ACCOUNT_MIN_DIGITS", "ACCOUNT_SAFE_DIGITS",
     "probe_bank", "plan_of", "plan_warnings", "plan_groups", "SheetProbe",
     "load_bank_plan",
+    "HeaderLibrary", "AccountBook", "learn_bank_plan", "bank_library_root",
     "DERIVED_INCOME", "DERIVED_EXPENSE",
     "write_table", "write_sheets", "serialize_bytes", "to_records",
     "WriteResult", "estimate_xlsx_seconds", "parquet_safe", "will_be_slow", "too_large_hint",

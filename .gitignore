@@ -137,3 +137,5 @@ AGENTS.md
 
 # jobflow 任务目录（source/out/reviews/decisions 都是本地产物）
 /_storage_jobs/
+# 银行流水全局库（表头映射 / 账号台账）：跟着任务目录走，不进 git
+/_storage_bank/

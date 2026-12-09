@@ -86,7 +86,8 @@ const run = async () => {
   check(Boolean(merged.job_id), `合并没建出任务：${JSON.stringify(merged)}`)
   const resumeJob = (jobId) => spawnSync(
     PYTHON, ['-X', 'utf8', 'journal.py', 'resume', jobId],
-    { cwd: REPO, env: { ...process.env, JOURNAL_JOBS_DIR: jobs }, encoding: 'utf8' })
+    { cwd: REPO, env: { ...process.env, JOURNAL_JOBS_DIR: jobs,
+                        JOURNAL_BANK_LIB: join(work, 'bank_lib') }, encoding: 'utf8' })
   let proc = resumeJob(merged.job_id)
   check(proc.status === 0, `合并 resume 失败：${proc.stderr?.slice(-400)}`)
   const mergedState = JSON.parse(readFileSync(join(jobs, merged.job_id, 'state.json'), 'utf8'))
@@ -113,7 +114,8 @@ const run = async () => {
 
   // 后台执行在测试里同步跑：直接 resume 到第一个复核位
   const resume = () => spawnSync(PYTHON, ['-X', 'utf8', 'journal.py', 'resume', started.job_id], {
-    cwd: REPO, env: { ...process.env, JOURNAL_JOBS_DIR: jobs }, encoding: 'utf8',
+    cwd: REPO, env: { ...process.env, JOURNAL_JOBS_DIR: jobs,
+                    JOURNAL_BANK_LIB: join(work, 'bank_lib') }, encoding: 'utf8',
   })
   proc = resume()
   check(proc.status === 0, `resume 失败：${proc.stderr?.slice(-400)}`)

@@ -101,6 +101,15 @@ def run_read(ctx: Ctx) -> StageResult:
     ctx.save("merged.parquet", table)
     ctx.save_json("report.json", report)
     ctx.save_json("plan.json", plan)
+
+    # 把这次"怎么读对的"记进全局库：下个月同表头直接复用，改过的列名还能
+    # 帮别的银行认列。库写失败只是少一次学习，不能挡住合并。
+    learned = {"headers": 0, "words": 0}
+    try:
+        learned = journal_io.learn_bank_plan(plan)
+    except Exception as exc:  # noqa: BLE001 - 库坏了也得把流水交出去
+        warnings.append(f"映射库没写进去（不影响合并结果）：{type(exc).__name__}: {exc}")
+
     accounts = report.get("accounts") or []
     groups = journal_io.plan_groups(plan)
     facts = {
@@ -115,6 +124,7 @@ def run_read(ctx: Ctx) -> StageResult:
         "warnings": warnings,
         "per_file": report.get("files") or [],
         "per_sheet": report.get("sheets") or [],
+        "library": learned,
         "plan": {"groups": groups,
                  "included": sum(1 for item in plan.get("sheets") or []
                                  if item.get("include")),

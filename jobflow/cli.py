@@ -16,6 +16,7 @@
     journal resume <job_id>                失败修好后继续
     journal abort  <job_id>                中止（先杀进程再调它）
     journal export <job_id> [--dest 路径]   取出产物
+    journal bank-lib                       银行流水全局库：表头映射 / 词级别名 / 账号台账
 
 约定：stdout 只输出**单行 JSON**（前缀 `RESULT `），进度走 stderr。
 AI 解析时只认 `RESULT ` 开头那一行；人看的话加 `--pretty`。
@@ -25,6 +26,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 import time
@@ -689,6 +691,44 @@ def cmd_export(args) -> Dict[str, Any]:
     return {"ok": True, "path": str(src)}
 
 
+def cmd_bank_lib(args) -> Dict[str, Any]:
+    """看/删银行流水的全局库：表头映射、词级别名、账号台账。
+
+    库是"越用越顺"的那一层，但猜错一次会一直错下去——所以既能看，也能按
+    序号/账号/列名删掉。库目录默认 `_storage_bank/`（和任务目录同级）。
+    """
+    import journal_io
+
+    root = Path(args.root).expanduser() if getattr(args, "root", "") else None
+    if root:
+        os.environ["JOURNAL_BANK_LIB"] = str(root)
+
+    headers = journal_io.HeaderLibrary(root)
+    accounts = journal_io.AccountBook(root)
+    result: Dict[str, Any] = {"ok": True, "root": str(journal_io.bank_library_root())}
+
+    if args.forget_header:
+        value = str(args.forget_header).strip()
+        entries = headers.headers()
+        target = ""
+        if value.isdigit() and 1 <= int(value) <= len(entries):
+            target = str(entries[int(value) - 1].get("signature") or "")
+        elif value in {str(item.get("signature") or "") for item in entries}:
+            target = value
+        result["forgotten_header"] = headers.forget_header(target) if target else False
+    if args.forget_account:
+        result["forgotten_account"] = accounts.forget(args.forget_account)
+    if args.forget_word:
+        result["forgotten_word"] = headers.forget_word(args.forget_word)
+
+    if not args.accounts_only:
+        result["headers"] = headers.headers()
+        result["words"] = headers.words()
+    if not args.headers_only:
+        result["accounts"] = accounts.accounts()
+    return result
+
+
 # ============================================================================
 # main
 # ============================================================================
@@ -714,6 +754,19 @@ def build_parser() -> argparse.ArgumentParser:
 
     ev = sub.add_parser("env", help="东西在哪：仓库 / 任务目录 / 模型 / 桶表 / 复核口径")
     ev.add_argument("--pretty", action="store_true")
+
+    bl = sub.add_parser("bank-lib",
+                        help="银行流水全局库：表头映射 / 词级别名 / 账号台账")
+    bl.add_argument("--root", default="", help="库目录（默认 _storage_bank/）")
+    bl.add_argument("--headers-only", action="store_true", help="只看表头映射与词级别名")
+    bl.add_argument("--accounts-only", action="store_true", help="只看账号台账")
+    bl.add_argument("--forget-header", metavar="序号|签名", default="",
+                    help="删一条表头映射（序号从 1 开始，与列表顺序一致）")
+    bl.add_argument("--forget-account", metavar="账号", default="",
+                    help="删一条账号台账")
+    bl.add_argument("--forget-word", metavar="列名", default="",
+                    help="删一条词级别名")
+    bl.add_argument("--pretty", action="store_true")
 
     i = sub.add_parser("inspect", help="读表：列名 + 建议映射 + 缺哪些必需字段")
     i.add_argument("file")
@@ -833,6 +886,7 @@ def main(argv: Optional[List[str]] = None) -> int:
         "status": cmd_status, "submit": cmd_submit, "resume": cmd_resume,
         "abort": cmd_abort,
         "export": cmd_export,
+        "bank-lib": cmd_bank_lib,
     }[args.cmd]
     try:
         payload = handler(args)

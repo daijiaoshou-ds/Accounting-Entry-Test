@@ -18,6 +18,7 @@
     venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_match.py
 """
 import json
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -121,6 +122,8 @@ def read_book(path: str):
 # ============================================================================
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="bank_match_"))
+    # 全局映射库/账号台账指到临时目录：测试不往仓库里写库
+    os.environ["JOURNAL_BANK_LIB"] = str(tmp / "bank_lib")
 
     print("=== ① 功能注册 ===")
     feature = features.get("bank_match")
