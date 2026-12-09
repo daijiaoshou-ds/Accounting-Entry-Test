@@ -26,6 +26,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from .bank_seed import SEED_HEADERS, seed_entry
+
 HEADERS_FILE = "bank_library.json"
 ACCOUNTS_FILE = "bank_accounts.json"
 
@@ -87,7 +89,11 @@ class HeaderLibrary:
     def header(self, signature: str) -> Optional[Dict[str, Any]]:
         if not signature:
             return None
-        return (self._data()["headers"].get(signature) or None)
+        entry = self._data()["headers"].get(signature)
+        if entry:
+            return entry
+        # 还没学到：退到内置种子（新机器第一跑少确认一次）
+        return seed_entry(signature) or None
 
     def remember_header(self, signature: str, columns: Sequence[str],
                         mapping: Dict[str, str], *,
@@ -128,9 +134,13 @@ class HeaderLibrary:
         return True
 
     def headers(self) -> List[Dict[str, Any]]:
-        return sorted(self._data()["headers"].values(),
-                      key=lambda item: str(item.get("updated_at") or ""),
-                      reverse=True)
+        stored = sorted(self._data()["headers"].values(),
+                        key=lambda item: str(item.get("updated_at") or ""),
+                        reverse=True)
+        seen = {str(item.get("signature") or "") for item in stored}
+        seeds = [seed_entry(signature) for signature in SEED_HEADERS
+                 if signature not in seen]
+        return stored + seeds
 
     # ── 词级 ────────────────────────────────────────────────────────────────
     def remember_word(self, column: str, key: str) -> None:

@@ -7,6 +7,8 @@
     ④ 探针用库补缺  签名命中 → 补全字段，记进 from_library
     ⑤ 学习闭环      人工改映射 → 写库 + 投词票 → 下次同表头自动参与
     ⑥ 删            库必须看得见也改得掉
+    ⑦ CLI           journal bank-lib 能列能删
+    ⑧ 内置种子      已知银行整行签名 → 映射；学到之后盖过种子
 
 用法：
     venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_library.py
@@ -147,6 +149,19 @@ def main() -> int:
         payload = json.loads(line[len("RESULT "):]) if line else {}
         check(payload.get("root") == str(root), f"库目录不对：{payload.get('root')}")
         check(isinstance(payload.get("accounts"), list), "该返回账号台账")
+
+        print("=== ⑧ 内置种子：新机器第一跑少确认一次 ===")
+        from journal_io.bank_seed import CMB_COLUMNS
+        seed_signature = "|".join(CMB_COLUMNS)
+        seeded = HeaderLibrary(Path(tmp) / "lib_seed")
+        check((seeded.header(seed_signature) or {}).get("source") == "seed",
+              "内置种子没生效")
+        check((seeded.header(seed_signature) or {}).get("mapping", {}).get("account")
+              == "账号", "种子映射不对")
+        seeded.remember_header(seed_signature, CMB_COLUMNS,
+                               (seeded.header(seed_signature) or {})["mapping"])
+        check(seeded.header(seed_signature)["source"] != "seed",
+              "学到之后该盖过种子")
 
     print("\n" + "=" * 70)
     if fails:
