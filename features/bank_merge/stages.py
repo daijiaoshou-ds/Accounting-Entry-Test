@@ -58,6 +58,29 @@ def _specs(ctx: Ctx) -> List[Dict[str, Any]]:
     return specs
 
 
+def _account_warnings(report: Dict[str, Any]) -> List[str]:
+    """账号列的问题逐份点名：空了没法配科目、精度丢了只能重导、位数可疑是认错列。"""
+    warnings: List[str] = []
+    for entry in report.get("files") or []:
+        name = str(entry.get("file") or "")
+        for item in entry.get("account_problems") or []:
+            kind = item.get("kind")
+            count = item.get("count") or 0
+            sample = "、".join(str(value) for value in (item.get("samples") or [])[:2])
+            if kind == "empty":
+                warnings.append(
+                    f"「{name}」有 {count} 行账号为空：这些行没法和银行明细科目联动。")
+            elif kind in ("precision", "scientific"):
+                warnings.append(
+                    f"「{name}」有 {count} 行账号是长数字/科学计数法（如 {sample}）："
+                    "Excel 按数字存储时尾数可能已经丢了，把该列设成文本重新导出。")
+            elif kind == "short":
+                warnings.append(
+                    f"「{name}」有 {count} 行账号不足 8 位（如 {sample}）："
+                    "可能把别的列认成了账号。")
+    return warnings
+
+
 def run_read(ctx: Ctx) -> StageResult:
     specs = _specs(ctx)
     table, report = journal_io.load_bank_files(specs)
@@ -66,6 +89,7 @@ def run_read(ctx: Ctx) -> StageResult:
 
     bad_dates = int(pd.to_datetime(table["date"], errors="coerce").isna().sum())
     warnings: List[str] = []
+    warnings.extend(_account_warnings(report))
     duplicated = report.get("duplicates") or {}
     if duplicated.get("extra"):
         pairs = (duplicated.get("samples") or [])[:3]
@@ -78,16 +102,20 @@ def run_read(ctx: Ctx) -> StageResult:
 
     ctx.save("merged.parquet", table)
     ctx.save_json("report.json", report)
+    accounts = report.get("accounts") or []
     facts = {
         "files": len(report.get("files") or []),
         "rows": int(len(table)),
+        "accounts": accounts,
+        "account_count": len(accounts),
         "deduped": int(report.get("deduped") or 0),
         "duplicates": duplicated,
         "bad_dates": bad_dates,
         "warnings": warnings,
         "per_file": report.get("files") or [],
     }
-    ctx.log("  " + f"{facts['files']} 份流水 → {facts['rows']:,} 行"
+    ctx.log("  " + f"{facts['files']} 份流水 → {facts['rows']:,} 行 / "
+            f"{facts['account_count']} 个账号"
             + (f"（重复 {duplicated.get('extra')} 行未删）" if duplicated.get("extra") else ""))
     return StageResult(facts=facts)
 
@@ -114,10 +142,20 @@ def run_export(ctx: Ctx) -> StageResult:
         "file": "文件", "rows": "行数", "date_from": "最早日期", "date_to": "最晚日期",
     })
 
+    # 账号是下游配科目的键，单列一张：这次涉及哪几个户、各覆盖到哪天
+    account_rows = pd.DataFrame([{
+        "账号": item.get("account") or "（空）",
+        "行数": item.get("rows"),
+        "最早日期": item.get("date_from"),
+        "最晚日期": item.get("date_to"),
+        "来源文件": "、".join(item.get("files") or []),
+    } for item in (report.get("accounts") or [])],
+        columns=["账号", "行数", "最早日期", "最晚日期", "来源文件"])
+
     stem = str(ctx.job.state["input"]["filename"]).rsplit(".", 1)[0]
     out_dir = ctx.job.dir / "out" / "export"
     written = journal_io.write_sheets(
-        {"流水": stream, "文件清单": manifest},
+        {"流水": stream, "文件清单": manifest, "账号清单": account_rows},
         out_dir / f"{stem}_银行流水合并.xlsx",
         target="download", autofilter=True)
 
@@ -125,7 +163,8 @@ def run_export(ctx: Ctx) -> StageResult:
         "rows": int(len(stream)),
         "files": int(len(per_file)),
         "warnings": list(ctx.facts("read").get("warnings") or []),
-        "summary": [f"合并 {len(per_file)} 份流水 → {len(stream):,} 行"],
+        "summary": [f"合并 {len(per_file)} 份流水 → {len(stream):,} 行"
+                    f" / {len(account_rows)} 个账号"],
         "export": {"format": written.fmt, "seconds": written.seconds,
                    "hint": written.hint},
         "files_out": written.paths,

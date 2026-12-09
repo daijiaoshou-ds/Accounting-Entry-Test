@@ -37,8 +37,13 @@ from .bank import describe_missing as describe_bank_missing  # noqa: F401
 from .bank import detect as detect_bank  # noqa: F401
 from .bank import fix_date_mapping  # noqa: F401
 from .bank import (  # noqa: F401
+    ACCOUNT_MIN_DIGITS,
+    ACCOUNT_SAFE_DIGITS,
     MERGED_COLUMNS,
+    account_problems,
+    account_summary,
     apply_mapping as apply_bank_mapping,
+    clean_account,
     load_bank_files,
     merge_banks,
     normalize as normalize_bank,
@@ -93,6 +98,8 @@ __all__ = [
     "read_bank", "Bank", "BankSchema", "BANK_FIELDS", "BANK_FIELD_BY_KEY",
     "BANK_REQUIRED", "BANK_OPTIONAL", "bank_labels", "bank_label_of",
     "detect_bank", "build_bank_schema", "describe_bank_missing",
+    "clean_account", "account_problems", "account_summary",
+    "ACCOUNT_MIN_DIGITS", "ACCOUNT_SAFE_DIGITS",
     "DERIVED_INCOME", "DERIVED_EXPENSE",
     "write_table", "write_sheets", "serialize_bytes", "to_records",
     "WriteResult", "estimate_xlsx_seconds", "parquet_safe", "will_be_slow", "too_large_hint",

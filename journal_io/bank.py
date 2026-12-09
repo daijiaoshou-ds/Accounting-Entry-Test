@@ -9,7 +9,8 @@
 
     收支拆两列   收入 / 支出各一列，而不是借 / 贷；只有「金额 + 方向」时折算
     没有凭证     一行一笔交易，`流水号` 才是行级身份证（可选）
-    有账户维度   同一份文件可能混着几个银行账户；`账户` 列用来拆账户
+    有账户维度   同一份文件可能混着几个银行账户；`银行账号` 既是拆账户的键，
+                 也是下游「账号 → 明细科目」的钥匙，属于必需字段
 
 字段口径与 README「银行流水匹配」一节一致；新增列前先想清楚哪个功能会用它。
 """
@@ -80,10 +81,14 @@ BANK_FIELDS: Tuple[FieldSpec, ...] = (
                  "serial", "transaction_id"),
     ),
     FieldSpec(
-        key="account", label="账户",
-        # 拆账户用：同一份流水混了几个账户时靠它分组
-        aliases=("银行账号", "账号", "账户名称", "账户", "卡号", "account_no",
-                 "account_name", "account"),
+        key="account", label="银行账号",
+        # 本方账号：拆账户靠它，更要紧的是下游拿它配明细科目。必须是**本方**——
+        # 「对方账号」几乎每行都有，认错等于把整份流水配到对方账户上，所以带
+        # 对方/收付款人/子账号/归集/名称的一律排除（「账户名称」是户名，不是账号）。
+        aliases=("银行账号", "银行帐号", "银行账户", "银行账户号", "本方账号", "本方帐号",
+                 "查询账号", "账号", "帐号", "账户", "卡号", "银行卡号",
+                 "account_no", "account"),
+        excludes=("对方", "收款人", "付款人", "子账号", "归集", "商户", "客户", "名称"),
     ),
     FieldSpec(
         key="balance", label="余额", kind="money",
@@ -97,9 +102,10 @@ BANK_FIELD_BY_KEY: Dict[str, FieldSpec] = {f.key: f for f in BANK_FIELDS}
 BANK_HEADER_WORDS: Tuple[str, ...] = tuple(BANK_WORDS) + tuple(
     alias for field in BANK_FIELDS for alias in field.aliases)
 
-# 一份表要跑银行流水核对，至少得认到这四个
-BANK_REQUIRED: Tuple[str, ...] = ("tx_date", "counterparty", "income", "expense")
-BANK_OPTIONAL: Tuple[str, ...] = ("summary", "serial_no", "account", "balance")
+# 一份流水要能被下游用，至少得认到这几个。**账号是必需**：合并少一列账号也能
+# 拼出一张表，但核对要靠它去找银行明细科目——链条断在这里，合并"成功"也没用。
+BANK_REQUIRED: Tuple[str, ...] = ("tx_date", "account", "counterparty", "income", "expense")
+BANK_OPTIONAL: Tuple[str, ...] = ("summary", "serial_no", "balance")
 
 
 def label_of(key: str) -> str:
@@ -164,6 +170,84 @@ def _values(series: pd.Series, limit: int = 60) -> List[str]:
         if text and text.lower() != "nan":
             texts.append(text)
     return texts
+
+
+# ============================================================================
+# 本方账号：规范化与损坏检测
+# ============================================================================
+
+ACCOUNT_MIN_DIGITS = 8      # 少于此多半不是账号（序号、"卡号后四位"）
+ACCOUNT_SAFE_DIGITS = 15    # float64 能精确表示的十进制位；再长就已经丢了
+
+_SCI_NOTATION = re.compile(r"^[+-]?\d+(?:\.\d+)?[eE][+-]?\d+$")
+_FW_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
+
+
+def clean_account(value: Any) -> Tuple[str, str]:
+    """账号 → 纯数字串 + 问题标记（`""` = 没问题）。
+
+    真实流水里的账号有一堆写法：`7559 1859 3110 503`、`'755918593110503`、
+    `755918593110503.0`，还有 Excel 把长数字存成数字之后的 `7.55919E+14`。
+    配对是拿数字串比的，不先归一化就等于没配。
+
+    问题标记：
+
+        empty       空值，这一行没法配科目
+        precision   被 Excel 当数字存过，尾数可能已经丢了（不可逆，只能重导）
+        scientific  以科学计数法**文本**出现，同样不可逆
+        short       位数不足 8 位，多半不是账号
+    """
+    if value is None:
+        return "", "empty"
+    if not isinstance(value, str) and pd.api.types.is_number(value) and pd.isna(value):
+        return "", "empty"
+    raw = str(value).strip()
+    if not raw or raw.lower() in ("nan", "none", "nat"):
+        return "", "empty"
+    raw = raw.lstrip("'\"‘’").translate(_FW_DIGITS)
+
+    # Excel 数字：15 位以内 double 存得下，完整还原；再长就是补零，已经不是原值
+    if not isinstance(value, str) and pd.api.types.is_number(value):
+        number = float(value)
+        digits = str(int(number)) if number.is_integer() else re.sub(r"\D", "", raw)
+        if len(digits) > ACCOUNT_SAFE_DIGITS:
+            return digits, "precision"
+        return digits, ("" if len(digits) >= ACCOUNT_MIN_DIGITS else "short")
+
+    # 文本形式的科学计数法：原始尾数已经不知道了，没法还原
+    if _SCI_NOTATION.match(raw):
+        try:
+            return str(int(float(raw))), "precision"
+        except (ValueError, OverflowError):
+            return re.sub(r"\D", "", raw), "precision"
+
+    text = re.sub(r"\.0+$", "", raw)        # 755918593110503.0
+    digits = re.sub(r"\D", "", text)
+    if not digits:
+        return "", "empty"
+    if len(digits) < ACCOUNT_MIN_DIGITS:
+        return digits, "short"
+    return digits, ""
+
+
+def account_problems(bank: "Bank") -> List[Dict[str, Any]]:
+    """账号列的问题汇总：空值 / 精度丢失 / 位数可疑，各带样例。"""
+    col = bank.schema.get("account")
+    if not col or col not in bank.df.columns:
+        return []
+    buckets: Dict[str, Dict[str, Any]] = {}
+    for value in bank.df[col].tolist():
+        _digits, problem = clean_account(value)
+        if not problem:
+            continue
+        bucket = buckets.setdefault(
+            problem, {"kind": problem, "count": 0, "samples": []})
+        bucket["count"] += 1
+        raw = str(value).strip()
+        if raw and raw not in bucket["samples"] and len(bucket["samples"]) < 3:
+            bucket["samples"].append(raw[:40])
+    order = {"empty": 0, "precision": 1, "scientific": 2, "short": 3}
+    return sorted(buckets.values(), key=lambda item: order.get(item["kind"], 9))
 
 
 def fix_date_mapping(df: pd.DataFrame, mapping: Dict[str, str]) -> Dict[str, str]:
@@ -384,13 +468,14 @@ def apply_mapping(bank: Bank, mapping: Dict[str, str]) -> None:
 
 
 def normalize(bank: Bank, ordinal: int = 0, source: str = "") -> pd.DataFrame:
-    """一份流水 → 规范列。不丢行号、不丢来源文件。"""
+    """一份流水 → 规范列。不丢行号、不丢来源文件，账号归一成纯数字。"""
     name = source or Path(bank.source).name
+    account = bank.keys("account").map(lambda value: clean_account(value)[0])
     frame = pd.DataFrame({
         "_file": int(ordinal),
         "_source": name,
         "_row": list(range(len(bank.df))),
-        "account": bank.keys("account"),
+        "account": account,
         "date": bank.dates("tx_date"),
         "party": bank.keys("counterparty"),
         "income": bank.money("income"),
@@ -412,6 +497,27 @@ def _report_file(part: pd.DataFrame, name: str) -> Dict[str, Any]:
         "date_to": str(dates.max())[:10] if dates.notna().any() else "",
         "accounts": sorted({str(value) for value in accounts})[:20],
     }
+
+
+def account_summary(table: pd.DataFrame) -> List[Dict[str, Any]]:
+    """按账号汇总：每个账号多少行、覆盖哪段日期、来自哪些文件。
+
+    账号是下游配明细科目的键，合并阶段就得让人看见"这次到底涉及哪几个户、
+    每个户覆盖到哪天"——比只看文件级汇总更接近对账的视角。
+    """
+    if table.empty or "account" not in table.columns:
+        return []
+    rows: List[Dict[str, Any]] = []
+    for value, part in table.groupby("account", sort=True):
+        dates = pd.to_datetime(part["date"], errors="coerce")
+        rows.append({
+            "account": str(value),
+            "rows": int(len(part)),
+            "date_from": str(dates.min())[:10] if dates.notna().any() else "",
+            "date_to": str(dates.max())[:10] if dates.notna().any() else "",
+            "files": sorted({str(item) for item in part["_source"].tolist()}),
+        })
+    return rows
 
 
 def find_duplicates(table: pd.DataFrame, limit: int = 20) -> Dict[str, Any]:
@@ -446,7 +552,7 @@ def merge_banks(frames: Sequence[pd.DataFrame], *, dedupe: bool = False
     """
     if not frames:
         table = pd.DataFrame(columns=MERGED_COLUMNS)
-        return table, {"rows": 0, "files": [],
+        return table, {"rows": 0, "files": [], "accounts": [],
                        "duplicates": {"groups": 0, "rows": 0, "extra": 0, "samples": []}}
 
     table = pd.concat(frames, ignore_index=True)
@@ -463,6 +569,7 @@ def merge_banks(frames: Sequence[pd.DataFrame], *, dedupe: bool = False
         "deduped": int(duplicates["extra"]) if dedupe else 0,
         "duplicates": duplicates,
         "files": [],
+        "accounts": account_summary(table),
     }
     for _ordinal, part in table.groupby("_file", sort=True):
         name = str(part["_source"].iloc[0]) if len(part) else ""
@@ -486,6 +593,13 @@ def load_bank_files(specs: Sequence[Dict[str, Any]], *,
                          sheet=spec.get("sheet"), header_row=spec.get("header_row"))
         apply_mapping(bank, spec.get("mapping") or {})
         bank.require(BANK_REQUIRED)
+        if bank.schema.has("account"):
+            filled = sum(1 for value in bank.df[bank.schema.get("account")].tolist()
+                         if clean_account(value)[0])
+            if not filled:
+                raise ValueError(
+                    f"{name}：账户列「{bank.schema.get('account')}」一个有效账号都没有，"
+                    "没法与银行明细科目联动。检查是不是认错了列（比如认成了「对方账号」）。")
         frames.append(normalize(bank, ordinal=ordinal, source=name))
         metas.append({
             "file": name,
@@ -494,6 +608,7 @@ def load_bank_files(specs: Sequence[Dict[str, Any]], *,
             "header_confident": bool(bank.schema.header_confident),
             "engine": bank.schema.engine,
             "mapping": dict(bank.schema.mapping),
+            "account_problems": account_problems(bank),
         })
     table, report = merge_banks(frames, dedupe=dedupe)
 

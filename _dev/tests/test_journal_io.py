@@ -356,6 +356,7 @@ def check_bank():
     with tempfile.TemporaryDirectory() as tmp:
         one = Path(tmp) / "金额方向.xlsx"
         pd.DataFrame({
+            "账号": ["62220001", "62220002", "62220003"],
             "日期": ["2025/1/3", "20250105", "2025-01-08 10:12:35"],
             "交易方": ["甲", "乙", "丙"],
             "金额": [100, -50, 20],
@@ -402,6 +403,31 @@ def check_bank():
         check(fixed.get("tx_date") == "交易日",
               f"人工映射里的时间列没有被纠正：{fixed}")
 
+        # 账号是必需字段：必须认「本方账号」，不能被「对方账号」抢走
+        acc = J.detect_bank(["对方账号", "账号", "交易日期", "交易方",
+                             "收入金额", "支出金额"])
+        check(acc.get("account") == "账号", f"本方账号认错了列：{acc}")
+        only_other = J.detect_bank(["对方账号", "交易日期", "交易方",
+                                    "收入金额", "支出金额"])
+        check(not only_other.get("account"), f"对方账号被当成本方账号：{only_other}")
+
+        # 账号归一：空格/横杠/前导引号/.0 都要还原成纯数字；长数字被 Excel
+        # 当数字存过之后尾数已经丢了，必须报出来，而不是当正常账号去配科目。
+        for raw, digits, problem in [
+            ("7559 1859 3110 503", "755918593110503", ""),
+            ("'442501000056", "442501000056", ""),
+            ("442501000056.0", "442501000056", ""),
+            (755918593110503, "755918593110503", ""),
+            (4425010000561234, "4425010000561234", "precision"),
+            ("7.55919E+14", "", "precision"),
+            ("1234", "1234", "short"),
+            ("", "", "empty"),
+        ]:
+            got, flag = J.clean_account(raw)
+            check(flag == problem, f"账号 {raw!r} 的问题标记该是 {problem!r}，实际 {flag!r}")
+            if digits:
+                check(got == digits, f"账号 {raw!r} 该归一成 {digits}，实际 {got}")
+
         broken = Path(tmp) / "缺字段.xlsx"
         pd.DataFrame({"流水日期": ["2025-01-03"], "金额": [100]}).to_excel(broken, index=False)
         try:
@@ -427,9 +453,9 @@ def check_bank_layout():
             ["中国建设银行账户交易明细", None, None, None, None, None],
             ["账号：442501000056", "户名：某公司", "期间：2025-01", None, None, None],
             [None] * 6,
-            ["交易日期", "交易方名称", "借方金额", "贷方金额", "摘要", "流水号"],
-            ["2025-01-05", "甲", 1019.55, 0, "货款", "SN1"],
-            ["2025-01-06", "乙", 0, 5000, "收款", "SN2"],
+            ["交易日期", "交易方名称", "借方金额", "贷方金额", "摘要", "流水号", "账号"],
+            ["2025-01-05", "甲", 1019.55, 0, "货款", "SN1", "442501000056"],
+            ["2025-01-06", "乙", 0, 5000, "收款", "SN2", "442501000056"],
         ]).to_excel(ccb, index=False, header=False)
 
         bank = J.read_bank(ccb, requires=J.BANK_REQUIRED)
@@ -444,6 +470,7 @@ def check_bank_layout():
         with pd.ExcelWriter(book) as writer:
             pd.DataFrame([["封面"]]).to_excel(writer, sheet_name="封面", index=False, header=False)
             pd.DataFrame({
+                "账号": ["442501000056"],
                 "交易日期": ["2025-02-01"], "交易方名称": ["丙"],
                 "借方金额": [100], "贷方金额": [0], "摘要": ["付"], "流水号": ["SN3"],
             }).to_excel(writer, sheet_name="对账单", index=False)
@@ -455,6 +482,7 @@ def check_bank_layout():
 
         cmb = Path(tmp) / "招行.xlsx"
         pd.DataFrame({
+            "账号": ["755918593110503"],
             "交易日": ["2025-01-07"], "交易方名称": ["丁"],
             "收入金额": [200], "支出金额": [0], "摘要": ["收"], "流水号": ["SN4"],
         }).to_excel(cmb, index=False)
@@ -471,6 +499,22 @@ def check_bank_layout():
               f"合并报告不对：{report['files']}")
         check(report["files"][0]["date_from"] == "2025-01-05",
               f"每份的日期范围不对：{report['files'][0]}")
+        check({item["account"] for item in report.get("accounts") or []}
+              == {"442501000056", "755918593110503"},
+              f"合并报告该按账号汇总：{report.get('accounts')}")
+
+        # 账号列在、但一个有效值都没有：链条断在这里，必须当失败而不是"合并成功"
+        blank = Path(tmp) / "账号全空.xlsx"
+        pd.DataFrame({
+            "交易日期": ["2025-03-01"], "交易方": ["甲"],
+            "收入金额": [1], "支出金额": [0], "账号": [""],
+        }).to_excel(blank, index=False)
+        try:
+            J.load_bank_files([{"path": str(blank), "name": "账号全空.xlsx"}])
+        except ValueError as exc:
+            check("有效账号" in str(exc), f"账号全空的报错该说清楚：{exc}")
+        else:
+            check(False, "账号列全空却当正常流水合并了")
 
         twice, dup = J.load_bank_files([
             {"path": str(ccb), "name": "建行.xlsx"},
