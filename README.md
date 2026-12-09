@@ -11,7 +11,7 @@
 ![License](https://img.shields.io/badge/License-MIT-green.svg)
 
 > 💡 不懂代码也没关系：在 DSH 里 **插件 → 添加插件** 输入 `dsh-auditor` 装上（发布在 npm），
-> 再到「审计工作台」页签点「环境配置」，从上到下点完六步，就有能跑的引擎了。
+> 再到「审计工作台」页签点「环境配置」，点「一键安装」，就有能跑的引擎了。
 >
 > 🧭 装哪个目录、模块之间谁依赖谁，看 [`INSTALL.md`](INSTALL.md)。
 > 旧的 Streamlit、FastAPI + React、3.0 打包版都已归档到 `_archive/`（见其 README）。
@@ -111,8 +111,8 @@
 `dsh-auditor-<版本>.zip` 解压到**一个固定目录**，例如 `D:\dsh-auditor`，别解压到下载目录——
 以后升级要覆盖同一个目录；然后在 **插件 → 添加插件** 里填这个目录的绝对路径）。
 
-装完打开「审计工作台」→「环境配置」，从上到下点完六步：Python 解释器 → 虚拟环境 →
-基础依赖 → CPU 版 torch → 模型文件 → 基座 BGE。引擎与模型落在
+装完打开「审计工作台」→「环境配置」，点「一键安装」：Python 解释器 → 虚拟环境 →
+基础依赖 → 模型依赖 → 模型文件，缺什么装什么（也能逐步点）。引擎与模型落在
 `%LOCALAPPDATA%\dsh-auditor\engine`、venv 落在 `%LOCALAPPDATA%\dsh-auditor\venv`（引擎目录
 之外），**都与插件目录无关**：以后换新版本，不用重装环境。
 

@@ -104,8 +104,8 @@ plugin_manager install_bundle  target = <本目录绝对路径>
   记录一起删掉。点两下确认，红条会写清删的是什么、不能恢复。没有回收站——那条路
   只做了一半（挪进 `.trash` 但页面上恢复不了），既不保护也不省空间。老版本压进去
   的东西还留着，右栏底下会报"回收站残留 N 项 · 32MB"，给一个「清空」，删不删由人点。
-- **环境配置是六步**：Python 解释器 → 虚拟环境 → 基础依赖 → 模型依赖（CPU/GPU 二选一）
-  → 模型文件（hajishou-V2.0）→ 基座模型（BGE，1.6GB）。打包版的引擎目录是
+- **环境配置是五步**：Python 解释器 → 虚拟环境 → 基础依赖 → 模型依赖（CPU/GPU 二选一）
+  → 模型文件（hajishou-V2.0）。点「一键安装」会按顺序把缺的装完。打包版的引擎目录是
   `%LOCALAPPDATA%\dsh-auditor\engine`，而 **venv 建在它的兄弟目录
   `%LOCALAPPDATA%\dsh-auditor\venv`**：DSH 的 Windows 沙箱会给引擎目录打 ACL，venv 的
   启动器躺在里面会读不到 `pyvenv.cfg`（报错像"没装 Python"）。老装在引擎目录里的

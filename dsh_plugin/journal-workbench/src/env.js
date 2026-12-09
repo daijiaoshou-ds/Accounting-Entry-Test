@@ -148,8 +148,6 @@ export function createEnv({ settings }) {
       ? MODEL_FILES.map((name) => ({ name, ok: existsSync(join(modelDir, name)) }))
       : []
     const modelOk = !!modelDir && files.length > 0 && files.every((file) => file.ok)
-    // 基座 BGE（1.6GB）第一次分类时才用到；不预先下好，第一本账会静默等十几分钟
-    const bgeOk = !!layout?.modelCache && bgeCached(layout.modelCache)
 
     const baseOk = repoOk && probe.ok && BASE_PACKAGES.every((name) => packages[name].ok)
     const nnPkgsOk = repoOk && probe.ok && NN_PACKAGES.every((name) => packages[name].ok)
@@ -182,7 +180,7 @@ export function createEnv({ settings }) {
         : '',
     }
 
-    // 六步走：解释器 → 虚拟环境 → 基础依赖 → 模型依赖 → 模型文件 → 基座模型
+    // 五步走：解释器 → 虚拟环境 → 基础依赖 → 模型依赖 → 模型文件
     const steps = [
       { id: 'python', label: 'Python 解释器', ok: verdict.ok, detail: verdict.detail, hint: verdict.hint },
       venvStep,
@@ -195,9 +193,6 @@ export function createEnv({ settings }) {
       { id: 'model', label: '模型文件', ok: modelOk,
         detail: !modelDir ? '读不到引擎布局（journal env 没跑起来）'
           : modelOk ? MODEL_REPO : `缺 ${files.filter((f) => !f.ok).map((f) => f.name).join('、')}` },
-      { id: 'bge', label: '基座模型（BGE）', ok: bgeOk,
-        detail: !layout?.modelCache ? '读不到引擎布局'
-          : bgeOk ? 'bge-large-zh 已在缓存' : '缺（约 1.6GB，第一次分类时才用，会在后台等很久）' },
     ]
 
     const blockers = steps.filter((step) => !step.ok)
@@ -222,14 +217,14 @@ export function createEnv({ settings }) {
       },
       packages,
       torchCuda: probe.torch_cuda || '',
-      model: { dir: modelDir, files, ok: modelOk, bge: bgeOk, repo: MODEL_REPO },
+      model: { dir: modelDir, files, ok: modelOk, repo: MODEL_REPO },
       steps,
       modes: {
         cpu: { ready: baseOk && torchOk && nnPkgsOk, detail: 'torch CPU 版（约 122MB，装完 540MB）' },
         gpu: { ready: baseOk && torchOk && cudaOk && nnPkgsOk,
           detail: cudaOk ? `torch CUDA 版（当前 CUDA ${probe.torch_cuda}）` : 'torch CUDA 版（约 2.4GB；当前是 CPU 版，装 CUDA 版才能用显卡）' },
       },
-      ready: { basic: baseOk, model: baseOk && torchOk && nnPkgsOk && modelOk && bgeOk },
+      ready: { basic: baseOk, model: baseOk && torchOk && nnPkgsOk && modelOk },
       blockers,
       mirrors: MIRRORS,
       modelRepo: MODEL_REPO,
@@ -454,20 +449,13 @@ export function createEnv({ settings }) {
       const target = current.model?.dir || ''
       if (!target) throw new Error('读不到引擎布局（journal env 没跑起来），不知道该把模型下到哪')
       return {
-        skipLabel: `模型 ${MODEL_REPO} 与基座 BGE 都已经在了`,
+        skipLabel: `模型 ${MODEL_REPO} 已经在了`,
         steps: [{
           label: `下载模型 ${MODEL_REPO}（ModelScope）`,
           satisfied: current.model.ok,
           ...cmd([python, ['-c',
             'from modelscope import snapshot_download;'
             + ` snapshot_download(${JSON.stringify(MODEL_REPO)}, local_dir=${JSON.stringify(target)})`]]),
-        }, {
-          // 基座 1.6GB：不预下的话，第一本账跑分类时会静默等十几分钟
-          label: '下载基座模型 BGE（约 1.6GB）',
-          satisfied: current.model.bge,
-          ...cmd([python, ['-c',
-            'from core.nn.model_loader import resolve_model_dir;'
-            + ' print(resolve_model_dir("BAAI/bge-large-zh-v1.5"))']]),
         }],
       }
     }
@@ -622,15 +610,6 @@ export function createEnv({ settings }) {
   }
 
   return { status, start, task, latest, cancel, mirrors: MIRRORS, modelRepo: MODEL_REPO, modelFiles: MODEL_FILES }
-}
-
-/**
- * BGE 缓存在不在：两种布局都认——引擎自己下的 `BAAI__bge-large-zh-v1.5/`，
- * 和 modelscope 快照目录 `models/BAAI--bge-.../snapshots/`。
- */
-function bgeCached(dir) {
-  return existsSync(join(dir, 'BAAI__bge-large-zh-v1.5', 'config.json'))
-    || existsSync(join(dir, 'models', 'BAAI--bge-large-zh-v1.5', 'snapshots'))
 }
 
 /**

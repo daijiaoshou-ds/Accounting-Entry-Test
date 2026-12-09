@@ -53,9 +53,9 @@ dsh-auditor
 
 这个包是装配好的插件 + 随包 Python 引擎（源码仍在本仓库）：插件第一次运行
 把引擎复制到 `%LOCALAPPDATA%\dsh-auditor\engine`，模型装在那棵树的
-`core/nn/_storage` 与 `core/nn/models` 下；**venv 单独放在 `%LOCALAPPDATA%\dsh-auditor\venv`**，
+`core/nn/_storage` 下（`core/nn/models` 只有重训时才用）；**venv 单独放在 `%LOCALAPPDATA%\dsh-auditor\venv`**，
 不在引擎目录里（沙箱会挡住引擎目录里的 venv 启动器，见打包版 `INSTALL.md` 第六节）。
-插件升级不会冲掉这些。装完在「审计工作台」里点「环境配置」，六步点完即可用。
+插件升级不会冲掉这些。装完在「审计工作台」里点「环境配置」，点「一键安装」即可。
 
 **离线装（网络都不通时）**：把 `dsh-auditor-<版本>.zip` 解压到一个固定目录
 （例如 `D:\dsh-auditor`），在 **插件 → 添加插件** 里填该目录绝对路径即可；
@@ -68,16 +68,15 @@ dsh-auditor
 
 ## 模型
 
-模型（约 622MB）**不在仓库里**，落在 `core/nn/_storage/`；基座 BGE（约 1.6GB）
-落在 `core/nn/models/`，第一次跑分类时自动下（也可以按上面第 ④ 步先下好）：
+模型（约 622MB）**不在仓库里**，落在 `core/nn/_storage/`，点「模型文件」一步下好：
 
 ```cmd
 venv\Scripts\python.exe -X utf8 -c "import sys; from modelscope import snapshot_download; print(snapshot_download('daijiaoshou/hajishou-V2.0', local_dir=sys.argv[1]))" "core\nn\_storage"
 ```
 
 4 件交付物必须配套（`fine_tuned/` + `finance_classifier.pt` + `subject_to_index.json`
-+ `index_to_bucket.json`），**版本不一致时直接报错**——这是刻意的。
-基础模型（BGE）缓存在 `core/nn/models/`，首次推理时自动下载；两者都不进 git。
++ `index_to_bucket.json`），**版本不一致时直接报错**——这是刻意的。交付物不进 git；
+重训时才需要基础模型 BGE（下到 `core/nn/models/`），普通使用不需要。
 
 ## 各目录的关系
 
