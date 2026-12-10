@@ -140,8 +140,9 @@ engine.py        字段契约与数据视图
 
 ### 银行流水匹配（`features/bank_match/`）
 
-阶段链：`read → match → review_unmatched → export`。唯一要**两份输入**的功能：
-建任务时按域 `bank` 的两个角色传「序时账 + 银行流水」，`ctx.input("bank")` 取第二份。
+阶段链：`read → match → review_unmatched → export`。唯一要**两份资料**的功能：
+声明里 `needs=("ledger", "bank")`，工作区里账与流水各一份，`ctx.input("bank")`
+取第二份。它**硬依赖**「银行流水合并」：合并没跑完，卡片置灰、不允许起跑。
 
 - `read`：journal_io 认两份表（账用 `FIELDS`、流水用 `BANK_FIELDS`），按「账户列 →
   文件名/账号关键字 → 唯一候选」把流水配到「银行存款-XX」明细科目；配不上不猜。
@@ -187,13 +188,19 @@ review-guide.md  AI 复核指导（候选怎么读、什么情况判未达）
 
 ## 五、加一个新功能
 
+0. **先写声明**：在 `features/declarations.py` 加一条 `Decl`——要哪些资料
+   （`needs`）、每类资料要哪些字段（`required` / `optional`）、依赖哪些功能
+   （`upstream_required` / `upstream_optional`）。缺声明契约测试（
+   `_dev/tests/test_feature_contract.py`）不过，功能不许上线。
 1. 建 `features/<新id>/`，写 `__init__.py` 里的 `build()` 返回 `Feature`：
-   `id` / `name` / `requires` / `stages` / `exports`。
+   `Feature(**contract("<新id>"), description=…, stages=…, exports=…)`
+   ——`id` / `name` / 字段 / 依赖都从声明来，不抄第二份。
 2. 阶段函数放 `stages.py`。要读表就 `from core.ledger import read_journal`；
    要判桶就复用 `clean` 阶段；要复核业务桶就 `from core.ledger import review_items`。
 3. 需要 AI 复核的阶段：`actor="ai"` + `review=` 返回 `ReviewRequest`。
 4. 写 `review-guide.md`（复核口径），叫醒时会整份发给复核会话。
-5. 在 `journal_io/contracts.py` 的 `DOMAINS` 里登记，前端会出现卡片。
+5. 声明里 `available=True` 之后，前端自动出现卡片；要一类新资料（kind）才改
+   `journal_io/kinds.py`（同类型的字段空间不同才需要）。
 
 不用改插件：功能清单、阶段链、必需字段、复核取值全部从 `journal features` 和
 `review.request.json` 读。

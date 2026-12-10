@@ -31,13 +31,13 @@
 
 过程稿：为什么这么设计、当初想了什么。**不是现行实现说明**，看实现请看 `reports/technical_report4.0.md`。
 
-### design/workspace_v6.md —— 工作区架构（2026-12 定稿，待实施）
+### design/workspace_v6.md —— 工作区架构（2026-12 实施）
 
 > **compact / 换会话之后的接力入口。** 先读这份，再动代码。
 
 | 文件 | 讲什么 | 状态 |
 |---|---|---|
-| `workspace_v6.md` | 用「工作区 + 资料」替代「任务 + 域」：功能声明 needs / fields / upstream，必须字段做工作区门槛；含字段盘点、实施步骤、现状坑 | **定稿，待实施** |
+| `workspace_v6.md` | 用「工作区 + 资料」替代「任务 + 域」：功能声明 needs / fields / upstream，必须字段做工作区门槛；含字段盘点、实施记录、现状坑 | **已实施** |
 
 ### design/cleaner/ —— 序时账清洗
 
