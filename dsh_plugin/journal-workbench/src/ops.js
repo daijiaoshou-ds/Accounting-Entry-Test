@@ -1,4 +1,4 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { isAbsolute, join, resolve } from 'node:path'
 
@@ -18,8 +18,31 @@ import {
   formatTodos,
 } from './format.js'
 
-/** `journal features` 要把每个功能都 import 一遍（连带 torch，约 5s），缓存一会儿。 */
+/** `journal features` 要把每个功能都 import 一遍（连带 torch，约 2s），缓存一会儿。 */
 const FEATURES_TTL_MS = 10 * 60 * 1000
+
+/**
+ * 缓存指纹：契约文件一改就失效。
+ *
+ * 只按时间缓存的话，改了 `features/declarations.py` 之后页面上还是旧的门槛与依赖，
+ * 得等 10 分钟或者重启插件——改声明正是最常做的一件事，不能靠等。
+ */
+const CONTRACT_FILES = [
+  join('features', 'declarations.py'),
+  join('journal_io', 'kinds.py'),
+]
+
+function contractStamp(repo) {
+  const parts = []
+  for (const rel of CONTRACT_FILES) {
+    try {
+      parts.push(String(statSync(join(repo, rel)).mtimeMs))
+    } catch {
+      parts.push('-')
+    }
+  }
+  return parts.join(':')
+}
 
 /** `journal_next` 在任务跑着时最多等多久：够一次读表+一段分类推进。 */
 const WAIT_MS = 40_000
@@ -126,11 +149,12 @@ export function createOps(settings, runner, notifier, tasks) {
   async function features(agent) {
     const ctx = await ctxFor(agent)
     const cached = featureCache.get(ctx.repo)
-    if (cached && Date.now() - cached.at < FEATURES_TTL_MS) {
+    if (cached && Date.now() - cached.at < FEATURES_TTL_MS
+        && cached.stamp === contractStamp(ctx.repo)) {
       return clamp(formatFeatures(cached.value))
     }
     const value = await call(ctx, ['features'])
-    featureCache.set(ctx.repo, { at: Date.now(), value })
+    featureCache.set(ctx.repo, { at: Date.now(), stamp: contractStamp(ctx.repo), value })
     return clamp(formatFeatures(value))
   }
 
@@ -647,10 +671,13 @@ export function createOps(settings, runner, notifier, tasks) {
   /** 功能清单原文（页面用它画功能卡与阶段链）。 */
   async function featuresRaw(agent) {
     const ctx = await ctxFor(agent)
+    const stamp = contractStamp(ctx.repo)
     const cached = featureCache.get(ctx.repo)
-    if (cached && Date.now() - cached.at < FEATURES_TTL_MS) return cached.value
+    if (cached && Date.now() - cached.at < FEATURES_TTL_MS && cached.stamp === stamp) {
+      return cached.value
+    }
     const value = await call(ctx, ['features'])
-    featureCache.set(ctx.repo, { at: Date.now(), value })
+    featureCache.set(ctx.repo, { at: Date.now(), stamp, value })
     return value
   }
 
