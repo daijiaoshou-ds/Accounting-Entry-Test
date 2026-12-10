@@ -30,6 +30,44 @@ window.__ModuleLoader__.load({
     /** 资料类型的图标：按 kind id 认，认不出的给一张表。 */
     const KIND_ICON = { ledger: 'table', bank: 'bank', purchase: 'calculator' }
 
+    /** 能上传的后缀。文件夹里常混着 .DS_Store / 说明.txt，先滤掉再传。 */
+    const ACCEPT_FILE = /\.(xlsx|xls|xlsm|csv)$/i
+
+    /** 一次最多几份：整本账拆成几百个文件不现实，多半是拖错目录了。 */
+    const MAX_FILES = 200
+
+    const readEntries = (reader) => new Promise((resolve, reject) => reader.readEntries(resolve, reject))
+
+    /**
+     * 拖进来的是一个**文件夹**时，DataTransfer 里给的是 entry，不是文件：
+     * 必须递归读一遍才拿得到里面的 xlsx。支持文件夹这件事对银行流水很实用
+     * （一个目录放 12 个月），所以拖拽和"选文件夹"两条路都走这里。
+     */
+    async function filesFromDrop(dataTransfer) {
+      const items = Array.from(dataTransfer?.items || [])
+      const entries = items
+        .map((item) => (item.webkitGetAsEntry ? item.webkitGetAsEntry() : null))
+        .filter(Boolean)
+      if (!entries.length) return Array.from(dataTransfer?.files || [])
+      const out = []
+      const walk = async (entry) => {
+        if (entry.isFile) {
+          const file = await new Promise((resolve, reject) => entry.file(resolve, reject))
+          out.push(file)
+          return
+        }
+        if (!entry.isDirectory) return
+        const reader = entry.createReader()
+        let batch = await readEntries(reader)
+        while (batch.length) {
+          for (const child of batch) await walk(child)
+          batch = await readEntries(reader)
+        }
+      }
+      for (const entry of entries) await walk(entry)
+      return out
+    }
+
     // ── 文案 ──────────────────────────────────────────────────────────────
     // 注册进 Client 的 locale 服务；其中 zh 同时充当兜底（键缺了也别渲染成空）。
     const DICT = {
@@ -63,6 +101,13 @@ window.__ModuleLoader__.load({
         cancel: '取消',
         back: '返回',
         anyFile: '文件',
+        chooseFiles: '选择文件',
+        chooseFolder: '选择文件夹',
+        orPick: '也可以：',
+        pickKindBelow: '这批文件是什么？选一类，我按它的字段认列',
+        noUsableFiles: '这些文件里没有能读的表（只支持 xlsx / xls / xlsm / csv）',
+        tooManyFiles: '一次最多 {n} 份；整本账请先合成一份，别把整个目录拖进来',
+        kindsMissing: '后端还没返回资料类型。这次改的是 Host 侧代码：把插件关掉再打开一次，然后刷新这个页面（只刷新页面不够）。',
         stagedRemove: '清空',
         cardNeedKind: '缺资料',
         cardNeedKindHint: '这个工作区里还没有「{name}」，先加一份再来跑。',
@@ -298,6 +343,13 @@ window.__ModuleLoader__.load({
         cancel: 'Cancel',
         back: 'Back',
         anyFile: 'files',
+        chooseFiles: 'Choose files',
+        chooseFolder: 'Choose folder',
+        orPick: 'Or: ',
+        pickKindBelow: 'What are these files? Pick a kind and I will map its fields',
+        noUsableFiles: 'No readable tables in these files (only xlsx / xls / xlsm / csv)',
+        tooManyFiles: 'At most {n} files at once; merge multi-month ledgers first',
+        kindsMissing: 'The backend did not return dataset kinds. Host-side code changed — disable and re-enable the plugin, then reload this page.',
         stagedRemove: 'Clear',
         cardNeedKind: 'Missing data',
         cardNeedKindHint: 'This workspace has no “{name}” yet — add one first.',
@@ -2721,6 +2773,7 @@ window.__ModuleLoader__.load({
 
       const kindOf = useCallback(
         (id) => (kinds || []).find((item) => item.id === id) || null, [kinds])
+
       const have = new Set([
         ...((task && task.kinds) || []),
         ...ready.map((item) => item.kind),
@@ -2785,8 +2838,19 @@ window.__ModuleLoader__.load({
       }, [api, kindOf, onError, t])
 
       const stageFiles = useCallback(async (fileList) => {
-        const list = Array.from(fileList || [])
-        if (!list.length) return
+        const all = Array.from(fileList || [])
+        // 文件夹里混着封面截图、`.DS_Store`、说明.txt：只传能读的，别让它们
+        // 变成"选完文件夹什么都没发生"
+        if (!all.length) return          // 用户点了取消：别顺手把上一条报错清掉
+        const list = all.filter((file) => ACCEPT_FILE.test(String(file?.name || "")))
+        if (!list.length) {
+          onError(t("noUsableFiles"))
+          return
+        }
+        if (list.length > MAX_FILES) {
+          onError(fill(t("tooManyFiles"), { n: MAX_FILES }))
+          return
+        }
         setWorking("upload")
         onError("")
         try {
@@ -3048,6 +3112,21 @@ window.__ModuleLoader__.load({
             }, t("alignSkip"))))
       }
 
+      // 后端还是旧版本（`/features` 没带 kinds）：页面画不出"这批是什么"，
+      // 也没法算门槛。直接说清楚要重启插件，别让人对着一片空白猜。
+      if (!(kinds || []).length) {
+        return h("div", { className: "jw-card" },
+          h("header", null,
+            h("h3", null, adding ? fill(t("addDataset"), { name: task.name }) : t("taskNew")),
+            h("span", { className: "jw-spacer" }),
+            onCancel && h("button", {
+              className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onCancel,
+            }, t("back"))),
+          h("div", { className: "jw-banner err" },
+            h(Icon, { name: "alert", size: 15 }),
+            h("span", null, t("kindsMissing"))))
+      }
+
       /** 一份资料的卡：已经确认 / 已经在这个工作区里。 */
       const datasetCard = ({ kindId, files, rows, mapping, onRemove }) => {
         const target = kindOf(kindId)
@@ -3210,29 +3289,45 @@ window.__ModuleLoader__.load({
           !live && h("span", { className: "jw-domcard-meta" }, t("soon")))
         }))
 
-      const dropZone = () => h("label", {
-        className: `jw-drop${drag ? " drag" : ""}`,
-        onDragOver: (event) => { event.preventDefault(); setDrag(true) },
-        onDragLeave: () => setDrag(false),
-        onDrop: (event) => {
-          event.preventDefault()
-          setDrag(false)
-          stageFiles(event.dataTransfer?.files)
-        },
+      const filePicker = (folder) => h("label", {
+        className: "jw-btn jw-btn-ghost jw-btn-tiny", style: { cursor: "pointer" },
       },
+      folder ? t("chooseFolder") : t("chooseFiles"),
       h("input", {
-        type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
+        type: "file",
+        accept: ".xlsx,.xls,.xlsm,.csv",
+        multiple: true,
+        // 选文件夹：webkitdirectory 是 Chromium 的私有属性，React 原样透传
+        ...(folder ? { webkitdirectory: "", directory: "" } : {}),
         style: { display: "none" },
         onChange: (event) => {
           stageFiles(event.target.files)
           event.target.value = ""
         },
-      }),
-      h(Icon, { name: "upload", size: 22, className: "jw-drop-icon" }),
-      // 还没选类型时别写"上传序时账"：那会让人以为必须先传账
-      h("div", null, fill(t("uploadTo"), { name: (spec && spec.label) || t("anyFile") })),
-      h("div", { className: "jw-muted jw-small" },
-        (spec && spec.many) ? t("uploadHintMany") : t("uploadHint")))
+      }))
+
+      const dropZone = () => h("div", { className: "jw-dropzone" },
+        h("label", {
+          className: `jw-drop${drag ? " drag" : ""}`,
+          onDragOver: (event) => { event.preventDefault(); setDrag(true) },
+          onDragLeave: () => setDrag(false),
+          onDrop: async (event) => {
+            event.preventDefault()
+            setDrag(false)
+            // 拖文件夹时 dataTransfer.files 是空的（里面是 entry），得先摊平
+            const files = await filesFromDrop(event.dataTransfer)
+            stageFiles(files)
+          },
+        },
+        h(Icon, { name: "upload", size: 22, className: "jw-drop-icon" }),
+        // 还没选类型时别写"上传序时账"：那会让人以为必须先传账
+        h("div", null, fill(t("uploadTo"), { name: (spec && spec.label) || t("anyFile") })),
+        h("div", { className: "jw-muted jw-small" },
+          (spec && spec.many) ? t("uploadHintMany") : t("uploadHint"))),
+        h("div", { className: "jw-row", style: { marginTop: 8, gap: 8 } },
+          h("span", { className: "jw-muted jw-small" }, t("orPick")),
+          filePicker(false),
+          filePicker(true)))
 
       return h("div", { className: "jw-card" },
         h("header", null,
@@ -3284,14 +3379,14 @@ window.__ModuleLoader__.load({
               className: "jw-btn jw-btn-ghost jw-btn-tiny",
               onClick: () => setStaged(null),
             }, t("removeFile"))),
-          h("div", { className: "jw-section-label" }, t("pickKind")),
+          h("div", { className: "jw-section-label" }, t("pickKindBelow")),
           kindPicker()),
 
         !pending && !staged && h("div", null,
           h("div", { className: "jw-section-label" }, t("pickKind")),
           kindPicker()),
 
-        !pending && h("div", { className: "jw-dropzone" },
+        !pending && h("div", null,
           !!wanted && h("div", { className: "jw-row", style: { marginBottom: 6 } },
             h("span", { className: "jw-chip" }, spec?.label || wanted),
             h("span", { className: "jw-muted jw-small" }, t("thenDrop")),
@@ -3703,6 +3798,7 @@ window.__ModuleLoader__.load({
           const data = await api.get('/features')
           setFeatures(data.features || [])
           setKinds(data.kinds || [])
+          if (!(data.kinds || []).length) setError(t('kindsMissing'))
         } catch (caught) {
           setError(caught.message)
         }

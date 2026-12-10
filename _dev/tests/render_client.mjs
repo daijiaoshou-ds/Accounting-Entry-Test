@@ -407,6 +407,18 @@ check(createForm.includes('必须 8 字段'), '序时账卡没写门槛字段数
 check(createForm.includes('必须 5 字段'), '流水卡没写门槛字段数')
 check(createForm.includes('上传银行流水'), '选了流水类型却没有上传入口')
 check(!createForm.includes('上传序时账'), '选了流水类型还多出一个账的上传槽')
+check(createForm.includes('选择文件') && createForm.includes('选择文件夹'),
+  '上传入口缺了"选文件 / 选文件夹"两个按钮')
+check(createForm.includes('webkitdirectory'), '选文件夹的输入框没有 webkitdirectory（等于只能选文件）')
+
+// 后端是旧版本（没有 kinds）：不能画一片空白，要直接说清楚要重启插件
+const staleFeature = { id: 'cleaning', name: '序时账清洗', needs: ['ledger'], available: true, stages: [] }
+const staleForm = render(React.createElement(I.TaskCreate, {
+  api, t, kinds: [], features: [staleFeature],
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(staleForm.includes('后端还没返回资料类型'), '后端没返回资料类型时页面没有提示')
+check(staleForm.includes('把插件关掉再打开'), '提示没说该怎么修（重启插件）')
 
 const singleFeature = { id: 'cleaning', name: '序时账清洗', needs: ['ledger'], available: true, stages: [] }
 const singleForm = render(React.createElement(I.TaskCreate, {
