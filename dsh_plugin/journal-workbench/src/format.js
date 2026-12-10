@@ -105,7 +105,7 @@ export function formatInspect(payload) {
   }
   lines.push('')
   if (payload.mapping_complete) {
-    lines.push('必需字段都认到了，可以直接 journal_start。')
+    lines.push('必须字段都认到了：可以建工作区，也可以直接 journal_start。')
   } else {
     lines.push(`缺必须字段：${(payload.missing_labels || payload.missing || []).join('、')}。`
       + '这些是工作区门槛（缺了建不出来），确认过对应列后，在 journal_start 的 mapping 里指定。')

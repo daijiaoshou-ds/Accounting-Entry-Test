@@ -218,67 +218,17 @@ const out2 = join(process.env.TEMP || '/tmp', `jw_preview_detail${SUFFIX}.html`)
 writeFileSync(out2, shell(detail), 'utf8')
 console.log(out2)
 
-// ── 第三张：新建任务配字段。上半是账域（已认全 → 只有一行结论），
-//    下半是成本域（缺 3 个 → 自动展开，且这一层没有可用功能时说明原因）──
-const rowsOf = (items) => items.map(([label, picked, sample]) => `
-      <span class="jw-muted jw-small">${label}<span class="jw-req">*</span></span>
-      <select class="jw-select">${['—'].concat(sample.cols).map((col) => (
-        `<option${col === picked ? ' selected' : ''}>${col}</option>`)).join('')}</select>
-      <span class="jw-muted jw-small">${picked === '—' ? '' : sample.value}</span>`).join('')
-
-const create = `<div class="jw-stack">
-  <div class="jw-card">
-    <header><h3>新建任务</h3><span class="jw-muted jw-small">序时账处理</span>
-      <span class="jw-spacer"></span>
-      <button class="jw-btn jw-btn-ghost jw-btn-tiny">换一层</button></header>
-    <div class="jw-row" style="margin-bottom:10px">
-      <span class="jw-muted jw-small">任务名</span>
-      <input class="jw-input" style="flex:1;min-width:180px;max-width:320px" value="序时账1"></div>
-    <div class="jw-row" style="margin-bottom:10px"><strong>序时账1.xlsx</strong>
-      <span class="jw-muted jw-small">11,604 行 · 27 列</span>
-      <span class="jw-spacer"></span>
-      <button class="jw-btn jw-btn-ghost">取消</button></div>
-    <div class="jw-maphead"><span class="jw-chip on">必需字段已识别 4/4</span>
-      <span class="jw-spacer"></span>
-      <button class="jw-btn jw-btn-ghost jw-btn-tiny">展开调整</button></div>
-    <div class="jw-unused"><b>10 列未使用</b>
-      <span class="jw-tag">会计分录特征</span><span class="jw-tag">审核人</span>
-      <span class="jw-tag">主管签字人</span><span class="jw-tag">出纳签字人</span>
-      <span class="jw-tag">审核日期</span><span class="jw-tag">记账人</span>
-      <span class="jw-tag">系统名</span><span class="jw-tag">备注</span>
-      <div class="jw-unused-hint">不参与计算，导出时原样保留</div></div>
-    <div class="jw-actions"><button class="jw-btn jw-btn-primary">创建任务</button></div>
-  </div>
-
-  <div class="jw-card">
-    <header><h3>新建任务</h3><span class="jw-muted jw-small">成本计算</span>
-      <span class="jw-spacer"></span>
-      <button class="jw-btn jw-btn-ghost jw-btn-tiny">换一层</button></header>
-    <div class="jw-banner" style="margin-bottom:10px">这一层还没有可用的功能，配好的数据暂时没人能跑</div>
-    <div class="jw-row" style="margin-bottom:10px">
-      <span class="jw-muted jw-small">任务名</span>
-      <input class="jw-input" style="flex:1;min-width:180px;max-width:320px" value="2 月采购"></div>
-    <div class="jw-row" style="margin-bottom:10px"><strong>采购明细.xlsx</strong>
-      <span class="jw-muted jw-small">1,208 行 · 9 列</span>
-      <span class="jw-spacer"></span>
-      <button class="jw-btn jw-btn-ghost">取消</button></div>
-    <div class="jw-maphead"><span class="jw-chip warn">还缺 3</span>
-      <span class="jw-muted jw-small">物料、数量、单价</span>
-      <span class="jw-spacer"></span>
-      <button class="jw-btn jw-btn-ghost jw-btn-tiny">收起</button></div>
-    <div class="jw-map">${rowsOf([
-      ['物料', '品名', { cols: ['—', '品名', '规格', '供应商'], value: 'A4 复印纸 / 订书机' }],
-      ['数量', '—', { cols: ['—', '入库数', '装箱数', '金额'], value: '' }],
-      ['单价', '—', { cols: ['—', '含税价', '不含税价', '金额'], value: '' }],
-    ])}</div>
-    <div class="jw-unused"><b>4 列未使用</b>
-      <span class="jw-tag">规格</span><span class="jw-tag">供应商</span>
-      <span class="jw-tag">备注</span><span class="jw-tag">录入人</span>
-      <div class="jw-unused-hint">不参与计算，导出时原样保留</div></div>
-    <div class="jw-actions"><button class="jw-btn jw-btn-primary" disabled>创建任务</button></div>
-  </div>
-</div>`
-
+// ── 第三张：新建工作区（真实组件，不是手搭的静态 HTML）──
+// 第一屏是"这批是什么"：三类资料各一张卡，门槛字段数直接标在卡上。
+const create = renderToStaticMarkup(React.createElement(I.TaskCreate, {
+  api, t, kinds, features, initialKind: '',
+  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+}))
+const addForm = renderToStaticMarkup(React.createElement(I.TaskCreate, {
+  api, t, kinds, features, task: tasks[0],
+  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+}))
+const page = `<div class="jw-stack">${create}${addForm}</div>`
 const out3 = join(process.env.TEMP || '/tmp', `jw_preview_create${SUFFIX}.html`)
-writeFileSync(out3, shell(create), 'utf8')
+writeFileSync(out3, shell(page), 'utf8')
 console.log(out3)

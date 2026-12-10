@@ -150,7 +150,7 @@ check(bankReady.note.includes('银行流水合并'), '硬依赖提示没点名�
 const costState = I.featureState(t, crossCostFeature, { env, task: tasks[0], features, kinds })
 check(costState.chip === '未接入', '成本计算的占位卡又没了')
 const noTaskBank = I.featureState(t, bankFeature, { env, task: null, features, kinds })
-check(noTaskBank.chip === '还没建任务', '没有工作区时功能卡状态说错了')
+check(noTaskBank.chip === '还没建工作区', '没有工作区时功能卡状态说错了')
 
 // ── ② 功能框：只有名字 + 状态，不带描述 ──
 const tile = render(React.createElement(I.FeatureTile, {
