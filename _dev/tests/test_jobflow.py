@@ -68,6 +68,22 @@ def fake_feature() -> Feature:
     )
 
 
+# ── 两份资料的假功能：账 + 流水，用来验多输入 ──
+# 资料类型（kind）就是输入角色，声明写在 Feature 上（真功能的声明在
+# `features/declarations.py`，这里只造一个最小的）。
+def multi_feature() -> Feature:
+    return Feature(
+        id="_two", name="两份资料的功能",
+        needs=("ledger", "bank"),
+        fields={"ledger": {"required": ()}, "bank": {"required": ()}},
+        stages=(
+            Stage(id="read", title="读", actor="program", run=run_read),
+            Stage(id="pick", title="选择", actor="ai", depends_on=("read",),
+                  review=review),
+        ),
+    )
+
+
 # ── 带"上游"的假功能：link + read + pick + apply ──
 # link 只在给了 options.upstream 时跑；给了上游，read/pick 整段跳过
 def run_link(ctx):
@@ -113,6 +129,8 @@ _real_get = features.get
 def patched_get(feature_id):
     if feature_id == "_test":
         return fake_feature()
+    if feature_id == "_two":
+        return multi_feature()
     if feature_id == "_linked":
         return linked_feature()
     return _real_get(feature_id)
@@ -261,7 +279,7 @@ def main() -> int:
     bank2.write_text("交易日期,交易方,收入金额,支出金额\n2025-01-03,甲,200,\n",
                      encoding="utf-8-sig")
 
-    jm = Job.create("_test", src, inputs={"bank": bank1}, root=tmp / "jobs")
+    jm = Job.create("_two", src, inputs={"bank": bank1}, root=tmp / "jobs")
     entries = jm.state["input"]["files"]
     check(len(entries) == 2, f"两份文件都该登记：{entries}")
     check([e["role"] for e in entries] == ["ledger", "bank"], f"角色不对：{entries}")
@@ -274,7 +292,7 @@ def main() -> int:
     check(jm.input_path("bank").read_text(encoding="utf-8-sig").splitlines()[1]
           .endswith("100,"), "任务里的流水副本内容不对")
 
-    jm2 = Job.create("_test", src, inputs={"bank": bank2}, root=tmp / "jobs")
+    jm2 = Job.create("_two", src, inputs={"bank": bank2}, root=tmp / "jobs")
     check(jm.stage_hash("read") != jm2.stage_hash("read"),
           "流水换了，阶段哈希必须变（否则改流水不会重跑）")
     check(jm.stage_hash("read") != job.stage_hash("read"),

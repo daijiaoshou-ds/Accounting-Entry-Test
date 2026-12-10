@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from core.ledger import (has_upstream, prepared_signature, run_clean, run_link,
                          run_read, upstream_signature)
+from features.declarations import contract
 from jobflow.feature import Feature
 from jobflow.stage import Stage
 
@@ -23,12 +24,9 @@ def _no_upstream(ctx) -> bool:
 
 def build() -> Feature:
     return Feature(
-        id="cashflow",
-        name="现金流量表编写",
+        **contract("cashflow"),
         description="先由 core/classify 判业务桶，再把「桶 + 货币资金方向」映射成现金流量项目",
-        requires=s.REQUIRES,
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
-        accepts_upstream=("cleaning",),
         stages=(
             Stage(id="link", title="接入上游清洗结果", actor="program",
                   run=run_link, enabled=has_upstream,

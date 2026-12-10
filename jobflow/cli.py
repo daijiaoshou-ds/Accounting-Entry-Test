@@ -148,10 +148,10 @@ def _parse_inputs(args) -> Dict[str, list]:
 
 
 def _primary_role(feature_id: str) -> str:
-    """功能所属域的主输入角色（不 import 功能模块）。"""
+    """功能的主资料类型（= 输入角色）。不 import 功能模块（那会拉起 torch）。"""
     try:
-        from journal_io import contracts
-        return contracts.get(contracts.of_feature(feature_id)).primary.role
+        from features import declarations
+        return declarations.get(feature_id).kind
     except Exception:               # noqa: BLE001 - 契约拿不到就按老行为走
         return ""
 
@@ -188,9 +188,9 @@ def _source_or_upstream(file, options: Dict[str, Any],
 
 def cmd_features(args) -> Dict[str, Any]:
     import features
-    # domains 是纯数据（不 import 功能模块）：前端靠它建分组标题和新建入口，
-    # 功能的阶段链/能不能跑仍然在 features 里。
-    return {"ok": True, "features": features.manifests(), "domains": features.domains()}
+    # kinds 是纯数据（不 import 功能模块）：页面靠它建"这批文件是什么"的选择器、
+    # 配置页的必须/可选字段、新工作区的资料卡。字段门槛是所有功能声明的并集。
+    return {"ok": True, "features": features.manifests(), "kinds": features.kinds()}
 
 
 def cmd_env(args) -> Dict[str, Any]:
@@ -230,50 +230,50 @@ def cmd_env(args) -> Dict[str, Any]:
 def cmd_inspect(args) -> Dict[str, Any]:
     """读表并报"列名 ↔ 字段"的识别结果：不建任务、不加载模型。
 
-    "上传 → 配置字段"以前只活 HTTP 那一层（`POST /api/flow/inspect`）。命令行
-    补上它，整条链才能不依赖服务端跑完：先 inspect 让人确认映射，再把确认结果
-    用 `--mapping` 传回 `run`/`create`。
-
-    **按域而不是按功能看表**（`--domain`）：域决定"这份文件算不算这个域的数据"，
-    所以字段空间是一个域的（5–8 个），不是二十个功能并集的那几百个。`--feature`
-    仍然可用，只是一个域里挑功能的写法。
+    **按资料类型看表**（`--kind`）：类型决定这份表算不算这类资料、要哪些字段。
+    字段门槛是**所有要这类资料的功能的并集**（`features/declarations.py` 的
+    `gate_of`），不是按功能现算——工作区的门槛就是这么来的。
 
     返回给前端的两段是关键：
-      · `required`：必需字段，每个带识别到的列 + 样例值 —— 已识别的默认折叠，
+      · `required`：必须字段，每个带识别到的列 + 样例值 —— 已识别的默认折叠，
         只把没认出来的摆到人面前；
       · `unused`：没参与映射的列，**默认状态就是"不参与"**，不是"待归类"。
         这样配置量才不随列数增长。
 
-    只读 `journal_io`（静态字段表 + 读表引擎），**不 import features**——
-    为一个字段清单把 torch 拉起来不值（约 5s）。
+    只读 `journal_io` + 纯数据的声明表，**不 import features 的功能模块**——
+    为一个字段清单把 torch 拉起来不值（约 2 秒）。
     """
     import journal_io
-    from journal_io import contracts
+    from features import declarations
+    from journal_io import kinds
 
     path = Path(args.file)
     if not path.is_file():
         raise SystemExit(f"文件不存在：{path}")
 
+    # 资料类型：--kind 是正名；--role 是它的老名字（同一个东西）；
+    # --domain 是更早的"域"，只在它恰好等于一个资料类型时还能用。
+    raw_kind = (getattr(args, "kind", "") or getattr(args, "role", "")
+                or getattr(args, "domain", "") or "").strip()
     feature_id = (args.feature or "").strip()
-    domain_id = (getattr(args, "domain", "") or "").strip()
-    if not domain_id:
-        domain_id = contracts.of_feature(feature_id or "cleaning")
-    spec = contracts.get(domain_id)
-
-    # 一个域可以有多个输入角色（银行流水核对：序时账 + 流水）。`--role` 决定
-    # 这次看的是哪个槽位：两边字段空间不同（账看借方/贷方，流水看收入/支出），
-    # 不分开就会拿流水的列去对账上的字段。
-    role = (getattr(args, "role", "") or "").strip()
+    if not raw_kind and feature_id:
+        try:
+            raw_kind = declarations.get(feature_id).kind
+        except KeyError:
+            raise SystemExit(f"未知功能 {feature_id!r}（可用：{declarations.ids()}）") from None
+    if not raw_kind:
+        raw_kind = "ledger"
     try:
-        target = contracts.input_of(domain_id, role)
+        spec = kinds.get(raw_kind)
     except KeyError as exc:
         raise SystemExit(str(exc)) from None
 
-    required = tuple(target.fields)
-    keys = contracts.ui_fields_of(domain_id, target.role)
+    gate = declarations.gate_of(spec.id)
+    required = tuple(gate["required"])
+    keys = required + tuple(k for k in gate["optional"] if k not in required)
 
     sheet_info: List[Dict[str, Any]] = []
-    if target.reader == "bank":
+    if spec.reader == "bank":
         # 一份工作簿可能有十几张表（封面/分月/业务明细）。先探针把所有 sheet 的
         # 表头都看一遍，再把"最像流水的那张"读出来给配置页——只读第一张会让人
         # 对着一张封面配字段。`--sheet` / `--header-row` 是页面改过表头行之后的
@@ -368,32 +368,32 @@ def cmd_inspect(args) -> Dict[str, Any]:
     return {
         "ok": True,
         "filename": path.name,
-        # feature 只为兼容老调用方；新代码看 domain
-        "feature": feature_id or domain_id,
-        "domain": domain_id,
-        "domain_name": spec.name,
-        "role": target.role,
-        "reader": target.reader,
-        "input_label": target.label,
-        "input_hint": target.hint,
-        "input_many": target.many,
+        # 这份表是什么（资料类型），以及页面上怎么称呼它
+        "kind": spec.id,
+        "kind_label": spec.label,
+        "kind_many": bool(spec.many),
+        "hint": spec.hint,
+        "reader": spec.reader,
         "rows": int(len(j)),
         "columns": list(j.columns),
         "engine": j.schema.engine,
         "sheet": getattr(j.schema, "sheet", ""),
         "header_row": int(getattr(j.schema, "header_row", 0) or 0),
-        # 工作簿里每张表的探测结果（bank 角色才有）：配置页据此让人勾选/改表头行
+        # 工作簿里每张表的探测结果（银行流水才有）：配置页据此让人勾选/改表头行
         "sheets": sheet_info,
         "suggested_mapping": mapping,
         "unmapped": [item["column"] for item in unused],
-        # ── 新结构：配置页只渲染这两段 ──
+        # ── 配置页只渲染这两段 ──
         "required": required_rows,
         "optional": optional_rows,
         "unused": unused,
+        # 门槛：必须字段缺了就不能建工作区（页面标红，不给跳过）
+        "gate": {"required": list(required),
+                 "optional": [k for k in keys if k not in required]},
         "missing": missing,
         "missing_labels": label_list(missing),
         "mapping_complete": not missing,
-        # 老结构：agent 侧文本渲染和早一版页面还在读它
+        # 老结构：agent 侧文本渲染与早一版页面还在读它
         "fields": [{"key": r["key"], "label": r["label"], "required": r["required"],
                     "column": r["column"]} for r in required_rows + optional_rows],
         # 前 5 行够看出列长什么样；整表交给前端也没意义（一本账 6 万行）
@@ -797,12 +797,14 @@ def build_parser() -> argparse.ArgumentParser:
 
     i = sub.add_parser("inspect", help="读表：列名 + 建议映射 + 缺哪些必需字段")
     i.add_argument("file")
+    i.add_argument("--kind", default="",
+                   help="资料类型（ledger / bank / purchase）；缺省按 --feature 的第一个 need，再缺省 ledger")
     i.add_argument("--feature", default="",
-                   help="功能 id（决定看哪个域；默认按 cleaning 的域）")
-    i.add_argument("--role", default="",
-                   help="域里的输入角色（银行流水核对：ledger / bank；缺省=主角色）")
-    # 域比功能高一层：域决定字段空间（5–8 个）和上传标的，功能只决定能不能跑
-    i.add_argument("--domain", default="", help="数据域 id（ledger / cost），优先于 --feature")
+                   help="功能 id（只为省事：用它的主资料类型）")
+    # 角色就是资料类型：老调用方一直写 --role，留一个别名，不另算一套
+    i.add_argument("--role", default="", help="--kind 的别名（同一个东西）")
+    i.add_argument("--domain", default="",
+                   help="老参数：域 id，只在一个资料类型同名时仍可用（ledger / bank）")
     i.add_argument("--sheet", default="",
                    help="银行流水：只看这张表（多 sheet 工作簿里指定）")
     i.add_argument("--header-row", type=int, default=None,

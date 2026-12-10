@@ -15,9 +15,10 @@
 
 from __future__ import annotations
 
-from core.ledger import (REQUIRES, REVIEW_HELP_BUCKET, has_upstream,
+from core.ledger import (REVIEW_HELP_BUCKET, has_upstream,
                          prepared_signature, review_items, run_clean, run_read)
 from core.ledger.review import ASSIGNABLE_BUCKETS
+from features.declarations import contract
 from jobflow.feature import Feature
 from jobflow.stage import Stage
 
@@ -26,15 +27,12 @@ from . import stages as s
 
 def build() -> Feature:
     return Feature(
-        id="cleaning",
-        name="序时账清洗",
+        **contract("cleaning"),
         # 取值个数从复核面来：以前这里写死「24 类」，而 value_enum 实际给了 27 个，
         # AI 一看就觉得口径不一致。
         description=f"模型判业务桶（{len(ASSIGNABLE_BUCKETS)} 个可指派取值）"
                     "+ 四类硬约束；复核中/低置信后写回原表",
-        requires=REQUIRES,
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
-        accepts_upstream=("contra",),
         stages=(
             Stage(id="read", title="载入序时账", actor="program",
                   run=run_read, hash_extra=prepared_signature),

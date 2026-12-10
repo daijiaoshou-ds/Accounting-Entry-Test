@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from core.ledger import (has_upstream, prepared_signature, run_link,
                          upstream_signature)
+from features.declarations import contract
 from jobflow.feature import Feature
 from jobflow.stage import Stage
 
@@ -41,13 +42,10 @@ def _no_upstream(ctx) -> bool:
 
 def build() -> Feature:
     return Feature(
-        id="entry_test",
-        name="会计分录测试",
+        **contract("entry_test"),
         description="完整性（含金额首位分布背景）→ 业务活动画像 → 分块检验（金额特征孤立 / 科目与业务活动不匹配 / 科目组合异常 / 大额库存现金收付 / 跨期冲销）；"
                     "科目组合与活动科目由 AI 复核误报，其余程序直出",
-        requires=s.REQUIRES,
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
-        accepts_upstream=("cleaning",),
         stages=(
             Stage(id="link", title="接入上游清洗的业务分类", actor="program",
                   run=run_link, enabled=has_upstream,

@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 from core.ledger import prepared_signature
+from features.declarations import contract
 from jobflow.feature import Feature
 from jobflow.stage import Stage
 
@@ -19,11 +20,9 @@ from . import stages as s
 
 def build() -> Feature:
     return Feature(
-        id="contra",
-        name="对方科目分析",
+        **contract("contra"),
         description="把多借多贷凭证拆成一对一的对方科目（穷举 + 奥卡姆剃刀）；"
                     "并列或高频的模式交给人定案",
-        requires=s.REQUIRES,
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
         stages=(
             Stage(id="read", title="载入序时账", actor="program",

@@ -7,9 +7,10 @@
 多头读原件的话，表头/列名/日期口径各认各的，同一笔流水在不同功能里会算出不同
 结果；合并做成基座之后，核对与以后的分析只认那一组规范列。
 
-和账务四功能最大的不同：**它要两份输入**（序时账 + 银行流水）。输入的"要几份、
-什么角色"由 `journal_io.contracts` 的 bank 域声明，jobflow 按角色把文件复制进
-任务（`ctx.input("bank")`），页面按角色渲染两个上传槽；这个功能自己不再拼路径。
+和账务四功能最大的不同：**它要两份资料**（序时账 + 银行流水）。声明在
+`features/declarations.py`（`needs=("ledger", "bank")`），jobflow 按资料类型
+把文件复制进任务（`ctx.input("bank")`），页面按资料卡渲染两份；这个功能自己
+不再拼路径。硬依赖「银行流水合并」：没跑完不能起跑。
 
 理论见 `docs/design/bank/theory.md` 与 `Modify.md`：匹配本身是确定性的
 （1v1 → 双向聚合漏斗 → 回溯/DP → 时序兜底），AI 只在**匹配完还剩下、且程序
@@ -20,6 +21,7 @@
 from __future__ import annotations
 
 from core.ledger import prepared_signature
+from features.declarations import contract
 from jobflow.feature import Feature
 from jobflow.stage import Stage
 
@@ -28,13 +30,10 @@ from . import stages as s
 
 def build() -> Feature:
     return Feature(
-        id="bank_match",
-        name="银行流水匹配",
+        **contract("bank_match"),
         description="接「银行流水合并」的规范表，按「银行存款-XX」明细科目核对："
                     "精确/聚合/DP 匹配后，把剩余可配对项交 AI 复核（未达账项 / 指认候选）",
-        requires=s.REQUIRES,
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
-        accepts_upstream=("bank_merge",),
         stages=(
             Stage(id="link", title="接入银行流水合并结果", actor="program",
                   run=s.run_link, hash_extra=s.upstream_signature),

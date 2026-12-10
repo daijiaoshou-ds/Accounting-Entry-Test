@@ -115,7 +115,7 @@ FIELDS: Tuple[FieldSpec, ...] = (
         key="counterparty", label="对方科目", kind="text",
         aliases=("对方科目名称", "对方科目", "对应科目", "counter_subject"),
     ),
-    # ── 成本计算域（`contracts.DOMAINS` 的 cost）──
+    # ── 采购明细（`journal_io.kinds` 的 purchase，成本计算用）──
     # 这三个字段序时账里也可能出现（数量金额式明细账就有「数量」），认领了也不
     # 影响账务功能：没有哪个账务功能把它们列进契约。
     FieldSpec(key="item", label="物料", kind="text",
@@ -137,10 +137,10 @@ ALL_KEYS: Tuple[str, ...] = tuple(f.key for f in FIELDS)
 
 
 # ── 字段契约在哪 ──────────────────────────────────────────────────────
-# "这个功能要哪些字段"只有一处：功能自己的 `Feature.requires`（`core/ledger.REQUIRES`
-# 或功能 `stages.REQUIRES`）；"这个域上传什么"是 `contracts.DOMAINS` 的 `inputs`。
-# 这里原来还有一份 `FEATURE_REQUIRES` / `FEATURE_OPTIONAL`（老 HTTP 接口的表单用），
-# 已经没人读了——留着就是第三份真相，删掉。
+# "这个功能要哪些字段"只有一处：`features/declarations.py` 的 `Decl.fields`
+# （必须 / 可选分开）；"一类资料的门槛"是 `declarations.gate_of(kind)`——
+# 所有要这类资料的功能的必须字段并集，不手写常量。
+# 这里只是**列名别名表**：哪些写法算哪个字段。不要把功能需求抄回这里。
 
 
 def labels(keys: Iterable[str]) -> List[str]:

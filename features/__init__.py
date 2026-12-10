@@ -1,9 +1,14 @@
 # -*- coding: utf-8 -*-
 """功能注册表。
 
-一个功能 = 一个 `Feature`（阶段链 + 字段需求 + 导出项）。注册在这里而不是散在
-API 路由里，是为了让 **CLI、API、前端读同一份清单**（`journal features` /
-`GET /api/features`）。
+一个功能 = 一个 `Feature`（阶段链 + 契约声明 + 导出项）。注册在这里而不是散在
+API 路由里，是为了让 **CLI、API、前端读同一份清单**（`journal features`）。
+
+两个来源，各司其职：
+
+    features/declarations.py   契约声明（要哪些资料 / 字段 / 依赖谁）——
+                               纯数据，不 import 业务代码，配置页与门槛都读它
+    features/<id>/__init__.py   阶段链与导出项（`build()` 才会把 torch 拉起来）
 
 按需导入：`get("cashflow")` 才会 import 现金流那套（连带 torch），
 列清单时不要把所有功能都拉起来。
@@ -15,25 +20,15 @@ import importlib
 from typing import Dict, List
 
 from jobflow.feature import Feature
-from journal_io import contracts
+
+from . import declarations
 
 # id → 模块路径（模块里要有 build() -> Feature）。
-# **顺序和归属都从域契约来**（`journal_io/contracts.py` 的 DOMAINS）：层决定卡片
-# 顺序，也决定新建任务时上传什么。功能模块名一律是 `features.<id>`，所以这里只
-# 摊平一次，不再手写第二份清单——手写的那份迟早和契约对不上。
-_LOADERS: Dict[str, str] = {fid: f"features.{fid}" for fid in contracts.feature_ids()}
+# 顺序从声明来：**声明是唯一真相**，这里只摊平一次，不手写第二份清单。
+_LOADERS: Dict[str, str] = {fid: f"features.{fid}" for fid in declarations.ids()}
 
-# id → 中文名。**只给"读状态"用**（`jobflow.scan` 列任务清单时不能 import 功能
-# 模块——那会把 torch 拉起来）。真正的名字在 Feature.name，这里只是老任务的兜底。
-_NAMES: Dict[str, str] = {
-    "cleaning": "序时账清洗",
-    "cashflow": "现金流量表编写",
-    "contra": "对方科目分析",
-    "entry_test": "会计分录测试",
-    "bank_merge": "银行流水合并",
-    "bank_match": "银行流水匹配",
-    "cost": "成本计算",
-}
+# id → 中文名（不 import 功能模块，老任务列名字用）
+_NAMES: Dict[str, str] = {decl.id: decl.name for decl in declarations.all()}
 
 _cache: Dict[str, Feature] = {}
 
@@ -57,17 +52,29 @@ def names() -> Dict[str, str]:
     return dict(_NAMES)
 
 
-def domains() -> List[dict]:
-    """域清单（纯数据，不 import 任何功能模块）。
+def declarations_of(feature_id: str) -> declarations.Decl:
+    return declarations.get(feature_id)
 
-    前端拿它建分组标题和"新建任务"的入口；功能卡本身还是从 `manifests()` 来，
-    因为名字、状态、能不能跑都在功能自己身上。
+
+def kinds() -> List[dict]:
+    """资料类型清单 + 字段门槛（纯数据，不 import 功能模块）。
+
+    前端拿它渲染"这批文件是什么"的选择器、配置页的必须/可选字段、以及
+    新工作区的资料卡；`required` / `optional` 是所有功能声明的并集，
+    **不是手写常量**（`features/declarations.py` 的 `gate_of`）。
     """
-    return contracts.manifests()
-
-
-def domain_of(feature_id: str) -> str:
-    return contracts.of_feature(feature_id)
+    from journal_io import kinds as registry
+    out: List[dict] = []
+    for item in registry.manifest():
+        gate = declarations.gate_of(item["id"])
+        out.append({
+            **item,
+            "required": list(gate["required"]),
+            "optional": list(gate["optional"]),
+            # 传了这类资料能跑哪些功能（页面提示"传了能干什么"）
+            "features": declarations.features_needing(item["id"]),
+        })
+    return out
 
 
 def all() -> List[Feature]:

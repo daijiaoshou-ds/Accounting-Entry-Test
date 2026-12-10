@@ -18,7 +18,7 @@
 分层与迁移见 `docs/design/architecture_v5.md`。
 """
 
-from . import contracts  # noqa: F401
+from . import kinds  # noqa: F401
 from .bank import (  # noqa: F401
     BANK_FIELD_BY_KEY,
     BANK_FIELDS,

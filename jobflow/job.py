@@ -123,11 +123,15 @@ def normalize_inputs(inputs) -> Dict[str, List[Path]]:
 
 
 def input_roles(feature: Feature) -> List[tuple]:
-    """功能所属域声明的输入角色 [(role, label)]；契约拿不到就给空。"""
+    """功能声明的输入角色 [(role, label)]。
+
+    角色就是**资料类型**（`journal_io.kinds`）：起跑时 `--input ledger=…`，
+    下游的阶段代码一行都不用改。功能没声明 needs（只在测试里会这样）时返回空，
+    调用方退回"单文件"的老行为。
+    """
     try:
-        from journal_io import contracts
-        spec = contracts.get(feature.domain)
-        return [(item.role, item.label) for item in spec.inputs]
+        from journal_io import kinds
+        return [(kind, kinds.label_of(kind)) for kind in (feature.needs or ())]
     except Exception:               # noqa: BLE001 - 契约被裁剪/自定义功能：退回单输入
         return []
 

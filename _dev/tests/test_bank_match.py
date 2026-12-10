@@ -104,15 +104,20 @@ def run_to_stop(job):
 
 
 def make_chain(journal, bank, root, *, merge_options=None, match_options=None):
-    """先合并、再核对——核对只认合并结果，没有上游直接失败。"""
-    merge = Job.create("bank_merge", journal, inputs={"bank": bank}, root=root,
+    """先合并、再核对——核对只认合并结果，没有上游直接失败。
+
+    合并只要银行流水（新的资料模型下它不读序时账）：这正是"功能和资料需求
+    分开"之后的效果——只跑合并的工作区不必传账。
+    """
+    banks = [Path(item) for item in (bank if isinstance(bank, (list, tuple)) else [bank])]
+    merge = Job.create("bank_merge", inputs={"bank": banks}, root=root,
                        options=merge_options or None)
     act = merge.advance(log=lambda *_a, **_k: None)
     if act["status"] != "done":
         raise AssertionError(f"合并没跑完：{act.get('status')} {act.get('error')}")
     options = dict(match_options or {})
     options["upstream"] = merge.id
-    match = Job.create("bank_match", journal, inputs={"bank": bank},
+    match = Job.create("bank_match", journal, inputs={"bank": banks},
                        root=root, options=options)
     return merge, match
 
@@ -132,10 +137,10 @@ def main() -> int:
     feature = features.get("bank_match")
     check(feature.stage_ids() == ["link", "read", "match", "review_unmatched", "export"],
           f"阶段链不对：{feature.stage_ids()}")
-    check(feature.domain == "bank", f"域不对：{feature.domain}")
+    check(feature.needs == ("ledger", "bank"), f"资料声明不对：{feature.needs}")
     check(feature.accepts_upstream == ("bank_merge",),
           f"上游声明不对：{feature.accepts_upstream}")
-    roles = [item["role"] for item in feature.manifest().get("inputs") or []]
+    roles = list(feature.needs)
     check(roles == ["ledger", "bank"], f"输入角色不对：{roles}")
     merge_feature = features.get("bank_merge")
     check(merge_feature.stage_ids() == ["read", "export"],

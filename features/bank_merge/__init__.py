@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+from features.declarations import contract
 from jobflow.feature import Feature
 from jobflow.stage import Stage
 
@@ -27,11 +28,9 @@ from . import stages as s
 
 def build() -> Feature:
     return Feature(
-        id="bank_merge",
-        name="银行流水合并",
+        **contract("bank_merge"),
         description="多份银行流水（多银行 / 多月 / 多 sheet）逐份认列后合成一张规范表，"
                     "银行流水核对与后续分析都从这张表取数",
-        requires=s.REQUIRES,
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
         stages=(
             Stage(id="read", title="逐份读入并合并", actor="program",
