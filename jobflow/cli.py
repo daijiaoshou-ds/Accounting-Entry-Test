@@ -452,6 +452,12 @@ def cmd_prepare(args) -> Dict[str, Any]:
             raise ValueError(f"mapping 里 {key}={col!r}：表里没有这一列")
         j.schema.mapping[key] = col
     j.require(("voucher_id", "subject_l1", "debit", "credit"))
+    if getattr(args, "gate", False):
+        # 工作区建账：按**资料门槛**再校验一遍（所有功能的必须字段并集）。
+        # 页面已经拦过一次，这里是服务端那一道——别让一次直连 API 绕过门槛，
+        # 建出一份"所有功能都跑不动"的工作区。
+        from features import declarations
+        j.require(tuple(declarations.gate_of("ledger")["required"]))
 
     out_dir = Path(args.out)
     summary = prepare(j, out_dir)
@@ -770,6 +776,8 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("file", help="序时账文件")
     pr.add_argument("--out", required=True, help="输出目录（combo.parquet + combo.json）")
     pr.add_argument("--mapping", default="", help="字段映射：JSON 串 / @文件")
+    pr.add_argument("--gate", action="store_true",
+                    help="按序时账门槛校验必须字段（建工作区时用）")
 
     al = sub.add_parser("alias", help="把「账上写法 → 标准一级科目」写进别名表（全局）")
     al.add_argument("--set", action="append", nargs="+", metavar="写法=科目",

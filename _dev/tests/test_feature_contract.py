@@ -187,6 +187,31 @@ def main() -> int:
             declarations.features_needing(kind.id)),
               f"{kind.id} 列出用得上它的功能")
 
+    print("\n=== ⑦ 服务端也拦：`journal prepare --gate` ===")
+    import tempfile
+
+    tmp = Path(tempfile.mkdtemp(prefix="gate_"))
+    # 够跑清洗（4 个必需字段）但缺工作区门槛里的摘要 / 制单人
+    weak = tmp / "缺字段账.csv"
+    weak.write_text("凭证号,记账日期,一级科目,借方金额,贷方金额\n"
+                    "记-0001,2025-01-03,库存现金,100,0\n", encoding="utf-8-sig")
+    run = subprocess.run(
+        [python, "-X", "utf8", str(ROOT / "journal.py"), "prepare", str(weak),
+         "--out", str(tmp / "prepared"), "--gate"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        cwd=str(ROOT), check=False)
+    text = (run.stdout or "") + (run.stderr or "")
+    check(run.returncode != 0, "缺门槛字段的账被 prepare --gate 拒绝")
+    check("制单人" in text or "摘要" in text, "报错点名了缺哪个必须字段")
+
+    # 同一份账不加 --gate 仍然能配（命令行老路不被卡死）
+    run2 = subprocess.run(
+        [python, "-X", "utf8", str(ROOT / "journal.py"), "prepare", str(weak),
+         "--out", str(tmp / "prepared2")],
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        cwd=str(ROOT), check=False)
+    check(run2.returncode == 0, f"不带 --gate 时不受门槛限制（{run2.stderr[-120:] if run2.returncode else 'ok'}）")
+
     print(f"\n通过 {passed} 项，失败 {len(failed)} 项")
     for item in failed:
         print(f"  - {item}")

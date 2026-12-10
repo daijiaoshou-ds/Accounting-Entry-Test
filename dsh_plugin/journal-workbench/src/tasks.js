@@ -211,8 +211,15 @@ export function createTasks({ settings }) {
       doc.sha256 = sha256Of(head.file)
     }
 
-    // 配账（解析 + 科目组合）只属于序时账：加了账就（重）算一次，所有功能共用
+    // 配账（解析 + 科目组合）只属于序时账：加了账就（重）算一次，所有功能共用。
+    // 账达不到门槛（缺必须字段 / 解析不了）就别把工作区落下来：它建出来也跑不动，
+    // 用户还得自己判断该删还是该修。
     await refreshLedger(agent, doc)
+    const ledger = (doc.datasets || []).find((item) => item.kind === 'ledger')
+    if (ledger && ledger.combo && ledger.combo.ok === false) {
+      if (!existingId) rmSync(folder, { recursive: true, force: true })
+      throw new Error(`这份账还不能用：${ledger.combo.error}`)
+    }
     writeFileSync(join(folder, 'task.json'), JSON.stringify(doc, null, 2), 'utf8')
     return { ...summary(doc, {}), standard: ledgerStandard(doc) }
   }
@@ -415,7 +422,9 @@ export function createTasks({ settings }) {
     const python = settings.pythonFor(repo)
     const file = dataset.files[0].file
     const out = join(folder, dataset.kind, PREPARED_DIR)
-    const args = ['prepare', file, '--out', out]
+    // --gate：按序时账门槛（所有功能的必须字段并集）再校验一遍。页面拦过一次，
+    // 这是服务端那一道，免得直连接口建出一份"所有功能都跑不动"的工作区。
+    const args = ['prepare', file, '--out', out, '--gate']
     if (dataset.mapping && Object.keys(dataset.mapping).length) {
       const tmp = join(folder, dataset.kind, '.mapping.json')
       writeFileSync(tmp, JSON.stringify(dataset.mapping), 'utf8')

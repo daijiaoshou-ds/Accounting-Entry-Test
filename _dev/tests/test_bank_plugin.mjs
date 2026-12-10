@@ -11,7 +11,7 @@
  *     node _dev/tests/test_bank_plugin.mjs
  */
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -43,11 +43,12 @@ const tasks = createTasks({ settings })
 const ops = createOps(settings, runner, null, tasks)
 
 const journalCsv = join(work, '序时账.csv')
-writeFileSync(journalCsv, '\ufeff凭证号,记账日期,摘要,一级科目,明细科目,借方金额,贷方金额,客商\n'
-  + '记-0001,2025-01-03,收货款,银行存款,银行存款-建行0911,100000,0,甲\n'
-  + '记-0001,2025-01-03,收货款,应收账款,应收账款-甲,0,100000,\n'
-  + '记-0002,2025-01-20,付运费,银行存款,银行存款-建行0911,0,5000,丙物流\n'
-  + '记-0002,2025-01-20,付运费,销售费用,销售费用-运费,5000,0,\n', 'utf8')
+// 序时账要过工作区门槛（8 个必须字段：凭证号/日期/一级/明细/摘要/借/贷/制单人）
+writeFileSync(journalCsv, '\ufeff凭证号,记账日期,摘要,一级科目,明细科目,借方金额,贷方金额,客商,制单人\n'
+  + '记-0001,2025-01-03,收货款,银行存款,银行存款-建行0911,100000,0,甲,张三\n'
+  + '记-0001,2025-01-03,收货款,应收账款,应收账款-甲,0,100000,,张三\n'
+  + '记-0002,2025-01-20,付运费,银行存款,银行存款-建行0911,0,5000,丙物流,张三\n'
+  + '记-0002,2025-01-20,付运费,销售费用,销售费用-运费,5000,0,,张三\n', 'utf8')
 
 const bankCsv = join(work, '银行流水.csv')
 writeFileSync(bankCsv, '\ufeff交易日期,交易方,收入金额,支出金额,摘要,流水号,账号\n'
@@ -77,6 +78,32 @@ const run = async () => {
   })))
   const inputs = inputsOf(task)
   const mappingOf = (doc, kind) => ((doc.datasets || []).find((item) => item.kind === kind) || {}).mapping || {}
+
+  // ①b 门槛是**服务端**也拦的：缺制单人的账建不出工作区（页面拦过一次，
+  //    直连接口那一道也必须拦——不然会建出一份"所有功能都跑不动"的工作区）
+  const weak = join(work, '缺字段账.csv')
+  writeFileSync(weak, '\ufeff凭证号,记账日期,摘要,一级科目,明细科目,借方金额,贷方金额\n'
+    + '记-0001,2025-01-03,收货款,银行存款,银行存款-建行0911,100000,0\n', 'utf8')
+  let gateError = ''
+  try {
+    await tasks.save(null, {
+      name: '缺字段',
+      datasets: [{ kind: 'ledger', files: [{ file: weak }], mapping: {} }],
+    })
+  } catch (error) {
+    gateError = error.message
+  }
+  check(gateError.includes('制单人'), `门槛没拦住缺字段的账：${gateError}`)
+  const leftover = readdirSync(join(jobs, '.tasks')).filter((name) => {
+    const meta = join(jobs, '.tasks', name, 'task.json')
+    if (!existsSync(meta)) return false
+    try {
+      return JSON.parse(readFileSync(meta, 'utf8')).name === '缺字段'
+    } catch {
+      return false
+    }
+  })
+  check(leftover.length === 0, '被门槛拒绝的工作区还留在列表里')
 
   // ② 两份表各自认列：一份看借方/贷方，一份看收入/支出
   const inspected = await ops.inspect({ file: journalCsv, bank: bankCsv }, null)

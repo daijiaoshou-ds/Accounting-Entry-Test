@@ -43,9 +43,10 @@ const tasks = createTasks({ settings })
 const ops = createOps(settings, runner, null, tasks)
 
 const journalCsv = join(work, '序时账.csv')
-writeFileSync(journalCsv, '\ufeff凭证号,记账日期,摘要,一级科目,明细科目,借方金额,贷方金额\n'
-  + '记-0001,2025-01-05,付货款,银行存款,银行存款-建行442501000056,0,1019.55\n'
-  + '记-0001,2025-01-05,付货款,原材料,原材料-钢材,1019.55,0\n', 'utf8')
+// 序时账要过工作区门槛（8 个必须字段：凭证号/日期/一级/明细/摘要/借/贷/制单人）
+writeFileSync(journalCsv, '\ufeff凭证号,记账日期,摘要,一级科目,明细科目,借方金额,贷方金额,制单人\n'
+  + '记-0001,2025-01-05,付货款,银行存款,银行存款-建行442501000056,0,1019.55,张三\n'
+  + '记-0001,2025-01-05,付货款,原材料,原材料-钢材,1019.55,0,张三\n', 'utf8')
 
 const ccb = join(work, '建行.xlsx')
 const cmb = join(work, '招行.xlsx')
