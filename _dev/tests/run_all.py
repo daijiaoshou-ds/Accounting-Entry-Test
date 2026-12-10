@@ -4,6 +4,7 @@
 **为什么有 runner**：测试之间有代价差，改一处不必跑全套。
 
     1. test_layering.py       分层：运行时不 import tools、功能之间不互相 import —— 秒级
+       test_feature_contract.py 功能契约：needs/fields/upstream 齐全且与门槛一致 —— 2 秒
     2. test_journal_io.py     数据层契约（列名识别 / 视图 / 折算 / 落盘）—— 秒级
         test_bank_library.py  银行流水全局库（表头映射 / 词票 / 账号台账）—— 秒级
     3. test_jobflow.py        编排层（状态机 / 决策 / 哈希短路 / 弃权）  —— 秒级
@@ -45,6 +46,8 @@ SLOW = set()
 ORDER = [
     # 分层规则（运行时不 import tools、功能之间不互相 import）—— 秒级
     "test_layering.py",
+    # 功能契约：每个功能都声明了要什么资料/字段/依赖，门槛是声明并出来的 —— 2 秒
+    "test_feature_contract.py",
     "test_journal_io.py",
     # 银行流水全局库：表头签名映射 / 词级别名 / 账号台账 —— 秒级
     "test_bank_library.py",
