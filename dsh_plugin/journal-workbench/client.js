@@ -183,7 +183,11 @@ window.__ModuleLoader__.load({
         envConfirmTip: '即将开始：',
         envStart: '开始',
         envInstallAll: '一键安装',
-        envInstallAllHint: '缺什么装什么',
+        envInstallAllHint: '按顺序把缺的装完，不用一步步点',
+        envInstallAllDone: '五步都齐了，不需要再装',
+        envInstallAllLeft: '还缺 {n} 步',
+        envInstallCta: '开始安装',
+        envManual: '也可以单独装某一步（已经就绪的会跳过）',
         envCancel: '取消',
         envStop: '中止',
         envCancelled: '已中止',
@@ -391,7 +395,11 @@ window.__ModuleLoader__.load({
         envConfirmTip: 'About to run: ',
         envStart: 'Start',
         envInstallAll: 'One-click install',
-        envInstallAllHint: 'fills in what is missing',
+        envInstallAllHint: 'runs the missing steps in order, no clicking one by one',
+        envInstallAllDone: 'all five steps are ready',
+        envInstallAllLeft: '{n} step(s) missing',
+        envInstallCta: 'Install now',
+        envManual: 'or install one step at a time (ready steps are skipped)',
         envCancel: 'Cancel',
         envStop: 'Abort',
         envCancelled: 'Aborted',
@@ -663,6 +671,24 @@ window.__ModuleLoader__.load({
 .jw-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .jw-stack{display:flex;flex-direction:column;gap:14px}
 .jw-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:16px}
+/* 一键安装：从一排按钮里提出来，单独一条横幅（已就绪时收成灰底） */
+.jw-installbar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  padding:14px 16px;margin-bottom:14px;border-radius:var(--jw-r-tile);
+  border:1px solid var(--jw-brand-line);
+  background:linear-gradient(120deg,color-mix(in srgb,var(--jw-brand) 12%,transparent),transparent 62%),
+    var(--jw-surface)}
+.jw-installbar.ok{border-color:color-mix(in srgb,var(--jw-good) 26%,var(--jw-line));
+  background:linear-gradient(120deg,color-mix(in srgb,var(--jw-good) 8%,transparent),transparent 62%),
+    var(--jw-surface)}
+.jw-installbar-icon{width:34px;height:34px;flex:none;border-radius:11px;
+  display:inline-flex;align-items:center;justify-content:center;
+  background:linear-gradient(135deg,color-mix(in srgb,var(--jw-brand) 86%,#fff 14%),var(--jw-brand));
+  color:#fff;box-shadow:0 8px 16px -10px var(--jw-brand)}
+.jw-installbar.ok .jw-installbar-icon{background:var(--jw-good);box-shadow:none}
+.jw-installbar-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.jw-installbar-text strong{font-size:15px;font-weight:650;line-height:1.3}
+.jw-installbar-left{font-size:12.5px;color:var(--jw-warn);white-space:nowrap}
+.jw-installbar-btn{min-height:36px;padding:6px 18px;font-size:13.5px}
 
 /* ──  页头：标题带一枚小印记，底边一道渐变收口  ─────────────────── */
 .jw-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:none;
@@ -2394,10 +2420,10 @@ window.__ModuleLoader__.load({
       const running = task?.status === 'running'
       const stepOf = (id) => (env.steps || []).find((step) => step.id === id) || { ok: false, detail: '' }
       const nnReady = mode === 'gpu' ? !!env.modes?.gpu?.ready : !!stepOf('nn').ok
+      const allReady = !!env.ready?.model
+      const missing = (env.steps || []).filter((step) => !step.ok).length
 
       const actions = [
-        { id: 'all', label: t('envInstallAll'), ok: !!env.ready?.model,
-          hint: t('envInstallAllHint') },
         { id: 'python', label: t('envPython'), ok: stepOf('python').ok, hint: '约 28MB' },
         { id: 'venv', label: env.venv?.elsewhere && !env.venv?.ok ? t('envVenvMove') : t('envVenv'),
           ok: stepOf('venv').ok, hint: env.venv?.elsewhere && !env.venv?.ok ? '不重装依赖' : '' },
@@ -2424,6 +2450,29 @@ window.__ModuleLoader__.load({
             h('span', null, t('envBlockers') + env.blockers.join('；')))),
 
         h('div', { className: 'jw-card' },
+          h('div', { className: `jw-installbar${allReady ? ' ok' : ''}` },
+            h('span', { className: 'jw-installbar-icon' },
+              h(Icon, { name: allReady ? 'check' : 'download', size: 17 })),
+            h('div', { className: 'jw-installbar-text' },
+              h('strong', null, t('envInstallAll')),
+              h('span', { className: 'jw-muted jw-small' },
+                allReady ? t('envInstallAllDone') : t('envInstallAllHint'))),
+            h('span', { className: 'jw-spacer' }),
+            !allReady && h('span', { className: 'jw-installbar-left' },
+              fill(t('envInstallAllLeft'), { n: missing })),
+            allReady
+              ? h('span', { className: 'jw-tag on' },
+                h(Icon, { name: 'check', size: 12 }), t('envReady'))
+              : h('button', {
+                className: 'jw-btn jw-installbar-btn jw-btn-primary',
+                disabled: busy || running,
+                onClick: () => setConfirm(confirm === 'all' ? '' : 'all'),
+              }, running ? t('envRunning') : t('envInstallCta'))),
+          confirm === 'all' && h('div', { className: 'jw-confirm' },
+            h('span', null, `${t('envConfirmTip')}${t('envDo_all')}`),
+            h('button', { className: 'jw-btn jw-btn-primary', disabled: busy, onClick: () => run('all') },
+              t('envStart')),
+            h('button', { className: 'jw-btn', onClick: () => setConfirm('') }, t('envCancel'))),
           h('div', { className: 'jw-section' }, t('envSteps')),
           h('ol', { className: 'jw-vsteps' },
             (env.steps || []).map((step, index) => h('li', {
@@ -2464,6 +2513,7 @@ window.__ModuleLoader__.load({
               onChange: (event) => setMirror(event.target.value),
             }, (env.mirrors || []).map((item) => h('option', { key: item.id, value: item.id }, item.name)))),
 
+          h('div', { className: 'jw-muted jw-small', style: { marginTop: 14 } }, t('envManual')),
           h('div', { className: 'jw-actions' },
             actions.map((action) => h('button', {
               key: action.id,
@@ -2478,7 +2528,7 @@ window.__ModuleLoader__.load({
             h('button', { className: 'jw-btn', disabled: busy || running, onClick: () => onReload() },
               t('envRecheck'))),
 
-          confirm && h('div', { className: 'jw-confirm' },
+          confirm && confirm !== 'all' && h('div', { className: 'jw-confirm' },
             h('span', null, `${t('envConfirmTip')}${t(`envDo_${confirm}`)}`),
             h('button', { className: 'jw-btn jw-btn-primary', disabled: busy, onClick: () => run(confirm) },
               t('envStart')),

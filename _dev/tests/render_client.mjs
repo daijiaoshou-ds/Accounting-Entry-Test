@@ -142,6 +142,7 @@ const envPanel = render(React.createElement(I.EnvPanel, {
   api, t, env, onReload() {}, onError() {},
 }))
 check(envPanel.includes('一键安装'), '环境页没有「一键安装」')
+check(envPanel.includes('jw-installbar'), '一键安装没做成独立横幅')
 check(envCard.includes('Python 3.13.5'), '环境卡没显示解释器')
 check(envCard.includes('CUDA 12.6'), '环境卡没显示 CUDA')
 
