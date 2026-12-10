@@ -74,17 +74,18 @@ window.__ModuleLoader__.load({
       zh: {
         tab: '审计工作台',
         title: '审计工作台',
-        newJob: '新建任务',
+        newJob: '新建工作区',
         noRuns: '这个功能在这份账上还没跑过。',
         startRun: '开始处理',
-        collapse: '收起任务栏',
+        collapse: '收起工作区栏',
         fieldsAuto: '字段读表时自动识别',
-        // ── 分层 / 新建任务（域在前，功能在后）──
+        // ── 新建工作区：资料类型 → 文件 → 字段 ──
         pickKind: '这批是什么资料？',
         pickKindHint: '同一类资料一个工作区只放一份；功能自己声明要哪些资料、哪些字段',
         uploadTo: '上传{name}',
         uploadHint: '把文件拖到这里，或点击选择；一个工作区只放一份（多月分表请先合成一份）',
         uploadHintMany: '可一次选多份；工作簿里的封面、说明页会自动跳过，也能逐张改',
+        uploadHintAny: 'xlsx / xls / csv；可以一次选多个，也可以整个文件夹一起传',
         stagedFiles: '已选 {n} 份文件',
         thenDrop: '把文件拖到下面，传完自动认列',
         kindAdded: '已添加',
@@ -104,6 +105,7 @@ window.__ModuleLoader__.load({
         chooseFiles: '选择文件',
         chooseFolder: '选择文件夹',
         orPick: '也可以：',
+        folderHint: '整个文件夹一起传（多份流水按目录放的场景）',
         pickKindBelow: '这批文件是什么？选一类，我按它的字段认列',
         noUsableFiles: '这些文件里没有能读的表（只支持 xlsx / xls / xlsm / csv）',
         tooManyFiles: '一次最多 {n} 份；整本账请先合成一份，别把整个目录拖进来',
@@ -317,7 +319,7 @@ window.__ModuleLoader__.load({
       en: {
         tab: 'Journal',
         title: 'Journal workbench',
-        newJob: 'New task',
+        newJob: 'New workspace',
         noRuns: 'This feature has not run on this ledger yet.',
         startRun: 'Start',
         collapse: 'Collapse task list',
@@ -327,6 +329,7 @@ window.__ModuleLoader__.load({
         uploadTo: 'Upload {name}',
         uploadHint: 'Drop files here or click to choose; one dataset per workspace',
         uploadHintMany: 'Select several at once; cover pages are skipped, and every sheet can be adjusted',
+        uploadHintAny: 'xlsx / xls / csv; pick several at once or drop a whole folder',
         stagedFiles: '{n} file(s) selected',
         thenDrop: 'Drop the files below; columns are detected right after upload',
         kindAdded: 'Added',
@@ -346,6 +349,7 @@ window.__ModuleLoader__.load({
         chooseFiles: 'Choose files',
         chooseFolder: 'Choose folder',
         orPick: 'Or: ',
+        folderHint: 'a whole folder at once (one month per file)',
         pickKindBelow: 'What are these files? Pick a kind and I will map its fields',
         noUsableFiles: 'No readable tables in these files (only xlsx / xls / xlsm / csv)',
         tooManyFiles: 'At most {n} files at once; merge multi-month ledgers first',
@@ -984,21 +988,22 @@ window.__ModuleLoader__.load({
 .jw-dropzone{margin-top:10px}
 .jw-dropzone .jw-drop{margin-top:0}
 
-/* 新建任务第一步：选一层（选完才决定上传什么） */
-.jw-domcards{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px}
-.jw-domcard{display:flex;flex-direction:column;gap:4px;text-align:left;
-  padding:14px 16px;border:1px solid var(--jw-line);border-radius:14px;
+/* 新建工作区第一步：选这批文件是什么资料 */
+.jw-kindcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
+.jw-kindcard{display:flex;flex-direction:column;gap:3px;text-align:left;
+  padding:9px 11px;border:1px solid var(--jw-line);border-radius:10px;
   background:var(--jw-surface);color:var(--jw-ink);font:inherit;cursor:pointer;
-  box-shadow:var(--jw-shadow);
-  transition:border-color .22s var(--jw-ease),box-shadow .22s var(--jw-ease),
-    transform .22s var(--jw-ease)}
-.jw-domcard:hover{transform:translateY(-2px);box-shadow:var(--jw-lift);
-  border-color:color-mix(in srgb,var(--jw-brand) 45%,var(--jw-line))}
-.jw-domcard.off{opacity:.62}
-.jw-domcard.off:hover{transform:none;box-shadow:var(--jw-shadow);border-color:var(--jw-line)}
-.jw-domcard-name{font-size:14px;font-weight:650}
-.jw-domcard-desc{font-size:12.5px;line-height:1.55;color:var(--jw-dim)}
-.jw-domcard-meta{font-size:12px;color:var(--jw-dim);margin-top:3px}
+  min-width:0;transition:border-color .18s var(--jw-ease),box-shadow .18s var(--jw-ease)}
+.jw-kindcard:hover:enabled{border-color:color-mix(in srgb,var(--jw-brand) 45%,var(--jw-line));
+  box-shadow:var(--jw-shadow)}
+.jw-kindcard.off{opacity:.55;cursor:default}
+.jw-kindcard.dead{background:var(--jw-sunken)}
+.jw-kindcard-head{display:flex;align-items:center;gap:6px;min-width:0}
+.jw-kindcard-head>.jw-icon{color:var(--jw-brand);flex:none}
+.jw-kindcard-name{font-size:12.5px;font-weight:640;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.jw-kindcard-meta{font-size:11px;color:var(--jw-dim);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
 
 /* ──  功能卡：横向紧凑一块，一行能放四个，加功能只多一行  ─────────
    高度约 70px：图标在左、名字与状态在右；颜色按序循环，靠左一条竖线认功能。
@@ -1042,7 +1047,7 @@ window.__ModuleLoader__.load({
 .jw-tile:nth-child(5n+3){--jw-tone:color-mix(in srgb,#8a63b8 94%,var(--jw-ink) 6%)}
 .jw-tile:nth-child(5n+4){--jw-tone:color-mix(in srgb,#c08a3e 94%,var(--jw-ink) 6%)}
 .jw-tile:nth-child(5n+5){--jw-tone:color-mix(in srgb,#4a86b8 94%,var(--jw-ink) 6%)}
-/* 「还没建任务 / 依赖未完成」不是错误：颜色只留给状态胶囊 */
+/* 「还没建工作区 / 缺资料 / 依赖未完成」不是错误：颜色只留给状态胶囊 */
 .jw-tile.tone-warn .jw-tile-icon{background:color-mix(in srgb,var(--jw-tone) 12%,transparent);
   color:var(--jw-tone);border-color:color-mix(in srgb,var(--jw-tone) 22%,transparent)}
 .jw-tile.tone-good{--jw-tone:var(--jw-good)}
@@ -1480,9 +1485,7 @@ window.__ModuleLoader__.load({
   font-size:var(--jw-fs-12);color:var(--jw-dim)}
 .jw-report-name{color:var(--jw-ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .jw-report-foot{justify-content:flex-end}
-/* ──  新建任务：域卡片图标、拖拽上传、未使用列  ───────────────────── */
-.jw-domcard-head{display:flex;align-items:center;gap:8px}
-.jw-domcard-head>.jw-icon{color:var(--jw-brand)}
+/* ──  新建工作区：资料卡片、拖拽上传、未使用列  ───────────────────── */
 .jw-domcard.off .jw-domcard-head>.jw-icon{color:var(--jw-dim)}
 .jw-drop{display:flex;flex-direction:column;align-items:center;gap:6px}
 .jw-drop-icon{color:var(--jw-dim);transition:color var(--jw-dur) var(--jw-ease)}
@@ -3262,51 +3265,40 @@ window.__ModuleLoader__.load({
                 cfg.mapping[field.key] || "")))))
       }
 
-      /** 问「这批是什么」：一类一张卡；已经有的类型点不动。 */
-      const kindPicker = () => h("div", { className: "jw-domcards" },
+      /** 问「这批是什么」：一类一张小卡；已经有的类型点不动。
+       *
+       * 卡上只放"叫什么 / 必须几个字段 / 几个功能用得上"，详细口径压在悬停里——
+       * 资料类型以后还会加（采购明细之后还有存货、发票…），卡片一高就排不下了。
+       */
+      const kindPicker = () => h("div", { className: "jw-kindcards" },
         (kinds || []).map((item) => {
           const taken = have.has(item.id)
           const live = (features || []).some(
             (feature) => (feature.needs || []).includes(item.id) && feature.available !== false)
           return h("button", {
             key: item.id,
-            className: `jw-domcard${taken || !live ? " off" : ""}`,
+            className: `jw-kindcard${taken ? " off" : ""}${live ? "" : " dead"}`,
             disabled: taken,
+            title: [item.hint, fill(t("kindMust"), { n: (item.required || []).length }),
+                    fill(t("kindOptional"), { n: (item.optional || []).length })].filter(Boolean).join("\n"),
             onClick: () => {
               if (staged) inspectFiles(item.id, staged.files)
               else setWanted(item.id)
             },
           },
-          h("span", { className: "jw-domcard-head" },
-            h(Icon, { name: KIND_ICON[item.id] || "table", size: 16 }),
-            h("span", { className: "jw-domcard-name" }, item.label),
+          h("span", { className: "jw-kindcard-head" },
+            h(Icon, { name: KIND_ICON[item.id] || "table", size: 14 }),
+            h("span", { className: "jw-kindcard-name" }, item.label),
             taken && h("span", { className: "jw-chip" }, t("kindAdded"))),
-          h("span", { className: "jw-domcard-desc" }, item.hint || ""),
-          h("span", { className: "jw-domcard-meta" },
+          h("span", { className: "jw-kindcard-meta" },
             `${fill(t("kindMust"), { n: (item.required || []).length })}`
-            + ` · ${fill(t("kindOptional"), { n: (item.optional || []).length })}`
             + ` · ${fill(t("domainCount"), { n: (item.features || []).length })}`),
-          !live && h("span", { className: "jw-domcard-meta" }, t("soon")))
+          !live && h("span", { className: "jw-kindcard-meta" }, t("soon")))
         }))
 
-      const filePicker = (folder) => h("label", {
-        className: "jw-btn jw-btn-ghost jw-btn-tiny", style: { cursor: "pointer" },
-      },
-      folder ? t("chooseFolder") : t("chooseFiles"),
-      h("input", {
-        type: "file",
-        accept: ".xlsx,.xls,.xlsm,.csv",
-        multiple: true,
-        // 选文件夹：webkitdirectory 是 Chromium 的私有属性，React 原样透传
-        ...(folder ? { webkitdirectory: "", directory: "" } : {}),
-        style: { display: "none" },
-        onChange: (event) => {
-          stageFiles(event.target.files)
-          event.target.value = ""
-        },
-      }))
-
       const dropZone = () => h("div", { className: "jw-dropzone" },
+        // 这块本身就是一个 <label>：点它等于点里面的 file input，拖进来也能接。
+        // 不要再把 input 挪到外面——那样"点上传文件"就没反应了（只剩拖拽可用）。
         h("label", {
           className: `jw-drop${drag ? " drag" : ""}`,
           onDragOver: (event) => { event.preventDefault(); setDrag(true) },
@@ -3319,15 +3311,36 @@ window.__ModuleLoader__.load({
             stageFiles(files)
           },
         },
+        h("input", {
+          type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
+          style: { display: "none" },
+          onChange: (event) => {
+            stageFiles(event.target.files)
+            event.target.value = ""
+          },
+        }),
         h(Icon, { name: "upload", size: 22, className: "jw-drop-icon" }),
         // 还没选类型时别写"上传序时账"：那会让人以为必须先传账
         h("div", null, fill(t("uploadTo"), { name: (spec && spec.label) || t("anyFile") })),
         h("div", { className: "jw-muted jw-small" },
-          (spec && spec.many) ? t("uploadHintMany") : t("uploadHint"))),
+          !spec ? t("uploadHintAny")
+            : (spec.many ? t("uploadHintMany") : t("uploadHint")))),
         h("div", { className: "jw-row", style: { marginTop: 8, gap: 8 } },
           h("span", { className: "jw-muted jw-small" }, t("orPick")),
-          filePicker(false),
-          filePicker(true)))
+          // 文件夹入口单独一个按钮（上面那块是"选文件"）
+          h("label", {
+            className: "jw-btn jw-btn-ghost jw-btn-tiny", style: { cursor: "pointer" },
+          },
+          t("chooseFolder"),
+          h("input", {
+            type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
+            webkitdirectory: "", directory: "", style: { display: "none" },
+            onChange: (event) => {
+              stageFiles(event.target.files)
+              event.target.value = ""
+            },
+          })),
+          h("span", { className: "jw-muted jw-small" }, t("folderHint"))))
 
       return h("div", { className: "jw-card" },
         h("header", null,
@@ -3460,9 +3473,9 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 右栏：任务列表（窄栏里一块一个任务）。
+     * 右栏：工作区列表（窄栏里一块一个工作区）。
      *
-     * 一个任务 = 一份账 + 在这份账上跑过的功能。切任务是**换一份账**，不是换视图，
+     * 一个工作区 = 一批资料 + 在它上面跑过的功能。切工作区是**换一批资料**，不是换视图，
      * 所以每块先讲账（文件名、多少行、组合算没算），再把四个功能摆成可点的 chip——
      * 从任务直接跳进那个功能，不用先"选中"再回主区点一次。
      *
@@ -3567,7 +3580,7 @@ window.__ModuleLoader__.load({
               h("span", { className: "jw-taskrow-name" }, task.name),
               task.id === activeId && h("span", { className: "jw-chip current" }, t("inUse")),
               h("span", { className: "jw-spacer" }),
-              // 低频操作收成一个小符号，把横向空间让给任务名；文案留在提示里
+              // 低频操作收成一个小符号，把横向空间让给工作区名；文案留在提示里
               h("button", {
                 className: "jw-btn jw-btn-ghost jw-btn-tiny jw-btn-icon",
                 title: `${t("comboRun")} · ${t("combo")}`,
@@ -4081,7 +4094,7 @@ window.__ModuleLoader__.load({
         }))
       }, [features, job])
 
-      // ── 功能卡片的状态（和「新建任务」面板共用 featureState）──
+      // ── 功能卡片的状态（和「新建工作区」面板共用 featureState）──
       const cardState = (feature) => featureState(t, feature, { env, task, features, kinds })
 
       const currentFeature = view.startsWith('feature:')
@@ -4108,7 +4121,7 @@ window.__ModuleLoader__.load({
         openFeature(featureId, viewTasks.find((item) => item.id === ownerId) || null)
       }
 
-      /** 建任务：先选一层（层决定上传什么），再配字段。 */
+      /** 新建工作区 / 加资料：先选这批文件是什么，再按门槛配字段。 */
       /** 新建工作区（可预选资料类型）；`owner` 给了就是"给这个工作区加资料"。 */
       const openCreate = (kind = '', owner = '') => {
         setCreateKind(String(kind || ''))
@@ -4146,7 +4159,7 @@ window.__ModuleLoader__.load({
           'aria-label': t('refresh'),
           onClick: () => { loadJobs(); loadTasks(); loadEnv(true) },
         }, h(Icon, { name: 'refresh', size: 15 })),
-        // 常驻开关：右栏收起后就靠它把任务列表叫回来
+        // 常驻开关：右栏收起后就靠它把工作区列表叫回来
         h('button', {
           className: `jw-btn jw-btn-ghost jw-side-toggle${sideCollapsed ? ' on' : ''}`,
           title: sideCollapsed ? t('taskTab') : t('collapse'),
@@ -4362,7 +4375,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 一个任务的整块视图：头部 + 阶段链 + （在跑 / 待办 / 结果）。
+     * 一次运行的整块视图：头部 + 阶段链 + （在跑 / 待办 / 结果）。
      *
      * 单独抽出来是为了能离线渲染：这个仓库里没有浏览器，`Workbench` 的数据靠
      * effect 拉，SSR 不会跑 effect——只有把它做成纯组件，才能拿真账的 JSON

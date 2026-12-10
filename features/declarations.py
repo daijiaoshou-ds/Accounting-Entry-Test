@@ -13,8 +13,13 @@
     needs              要哪些资料类型（`journal_io.kinds` 的 id，同时是输入角色）
     fields             每类资料要哪些字段：required = 必须（工作区门槛）
                        optional = 可选（缺了不拦，影响效果）
-    upstream_required  硬依赖的功能：没跑完，卡片置灰、不允许起跑
-    upstream_optional  软依赖的功能：跑完了就接上它的结果，没有也能自己跑
+    upstream_required  必须先跑的功能：没跑完，卡片置灰、不允许起跑
+    upstream_optional  跑完了就接上它的结果，不挡路（目前没有功能用它；
+                       保留给"接上也行、不接也能跑"的那种关系）
+
+**本项目的依赖就是"要先跑"**：下游吃的是上游的产物（业务分类、对方科目、规范
+流水表），不是"有个上游更好"。所以管线上的每一段都写 `upstream_required`——
+分录测试拿不到对方科目、现金流拿不到业务分类，跑出来的东西是不能用的。
 
 **必须字段是工作区门槛**，不是「缺了效果差一点」：缺了这份资料建不出来。
 可选字段不拦；但对结果有重大影响的可选字段应该升为 required（这一版已经把
@@ -131,7 +136,7 @@ DECLARATIONS: Tuple[Decl, ...] = (
             optional=("date", "subject_l2", "period", "currency", "amount_orig",
                       "amount", "dc_flag"),
         )},
-        upstream_optional=("contra",),
+        upstream_required=("contra",),
     ),
     Decl(
         id="cashflow",
@@ -141,7 +146,7 @@ DECLARATIONS: Tuple[Decl, ...] = (
             required=("voucher_id", "subject_l1", "debit", "credit"),
             optional=("date", "subject_l2", "summary", "period", "currency"),
         )},
-        upstream_optional=("cleaning",),
+        upstream_required=("cleaning",),
     ),
     Decl(
         id="entry_test",
@@ -154,7 +159,7 @@ DECLARATIONS: Tuple[Decl, ...] = (
             optional=("subject_l2", "subject_code", "period", "customer",
                       "supplier", "dept", "staff", "project"),
         )},
-        upstream_optional=("cleaning",),
+        upstream_required=("cleaning",),
     ),
     Decl(
         id="bank_merge",

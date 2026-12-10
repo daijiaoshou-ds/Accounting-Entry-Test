@@ -101,8 +101,13 @@ def main() -> int:
             check(target != decl.id, f"{decl.id} 没有依赖自己")
     check(declarations.get("bank_match").upstream_required == ("bank_merge",),
           "银行流水核对硬依赖「银行流水合并」")
-    check(declarations.get("cleaning").upstream_optional == ("contra",),
-          "清洗软依赖「对方科目分析」")
+    # 管线上的依赖都是"要先跑"：下游吃的是上游产物，不是可有可无
+    check(declarations.get("cleaning").upstream_required == ("contra",),
+          "清洗必须接在「对方科目分析」后面")
+    check(declarations.get("cashflow").upstream_required == ("cleaning",),
+          "现金流必须接在「序时账清洗」后面")
+    check(declarations.get("entry_test").upstream_required == ("cleaning",),
+          "分录测试必须接在「序时账清洗」后面")
     for fid in ("contra", "bank_merge", "cost"):
         decl = declarations.get(fid)
         check(not decl.accepts_upstream, f"{fid} 不依赖别的功能")

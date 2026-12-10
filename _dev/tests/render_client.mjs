@@ -72,10 +72,10 @@ const kinds = [
   },
 ]
 const features = [
-  { id: 'cleaning', name: '序时账清洗', description: '模型判业务桶', needs: ['ledger'], upstream_optional: ['contra'], stages: [] },
-  { id: 'cashflow', name: '现金流量表编写', description: '桶+方向 → 项目', needs: ['ledger'], upstream_optional: ['cleaning'], stages: [] },
+  { id: 'cleaning', name: '序时账清洗', description: '模型判业务桶', needs: ['ledger'], upstream_required: ['contra'], stages: [] },
+  { id: 'cashflow', name: '现金流量表编写', description: '桶+方向 → 项目', needs: ['ledger'], upstream_required: ['cleaning'], stages: [] },
   { id: 'contra', name: '对方科目分析', description: '拆一对一', needs: ['ledger'], stages: [] },
-  { id: 'entry_test', name: '会计分录测试', description: '异常打分', needs: ['ledger'], upstream_optional: ['cleaning'], stages: [] },
+  { id: 'entry_test', name: '会计分录测试', description: '异常打分', needs: ['ledger'], upstream_required: ['cleaning'], stages: [] },
   { id: 'bank_merge', name: '银行流水合并', description: '多份流水合成规范表', needs: ['bank'], stages: [] },
 ]
 const datasetsOf = (name, rows) => ([{
@@ -147,6 +147,23 @@ const bankReady = I.featureState(t, bankFeature, { env, task: withBank, features
 check(bankReady.chip === '依赖未完成', `资料齐了却报缺资料：${bankReady.chip}`)
 check(bankReady.note.includes('银行流水合并'), '硬依赖提示没点名要先跑哪个功能')
 
+// ── 管线依赖：资料齐了也不能跳过前置（声明的 upstream_required 就是"要先跑"）──
+const byId = (id) => features.find((item) => item.id === id)
+const onlyContra = { ...tasks[0], runs: { contra: { status: 'done' } } }
+const cleaningReady = I.featureState(t, byId('cleaning'), { env, task: onlyContra, features, kinds })
+check(!cleaningReady.disabled, '对方科目跑完了，清洗还挡着')
+const cashBlocked = I.featureState(t, byId('cashflow'), { env, task: onlyContra, features, kinds })
+check(cashBlocked.chip === '依赖未完成' && cashBlocked.note.includes('序时账清洗'),
+  `现金流没等清洗就解锁了：${cashBlocked.chip} / ${cashBlocked.note}`)
+const etBlocked = I.featureState(t, byId('entry_test'), { env, task: onlyContra, features, kinds })
+check(etBlocked.chip === '依赖未完成' && etBlocked.note.includes('序时账清洗'),
+  `分录测试没等清洗就解锁了：${etBlocked.chip} / ${etBlocked.note}`)
+const chainDone = { ...tasks[0], runs: { contra: { status: 'done' }, cleaning: { status: 'done' } } }
+for (const id of ['cashflow', 'entry_test']) {
+  const st = I.featureState(t, byId(id), { env, task: chainDone, features, kinds })
+  check(!st.disabled, `${id} 的前置都跑完了还挡着`)
+}
+
 const costState = I.featureState(t, crossCostFeature, { env, task: tasks[0], features, kinds })
 check(costState.chip === '未接入', '成本计算的占位卡又没了')
 const noTaskBank = I.featureState(t, bankFeature, { env, task: null, features, kinds })
@@ -208,7 +225,7 @@ check(railTrash.includes('回收站残留 2 项') && railTrash.includes('32.0MB'
 check(railTrash.includes('清空'), '残留那儿没有清空入口')
 check(I.DICT.zh.taskDeleteNote.includes('永久删除') && I.DICT.zh.taskDeleteNote.includes('不能恢复'),
   '删除确认只说"删除"，没说是永久的')
-check(emptyRail.includes('新建任务'), '空状态里没有建任务入口')
+check(emptyRail.includes('新建工作区'), '空状态里没有新建工作区入口')
 
 // ── ③ 整个工作台：主区在前、右栏在后，中间有可拖的分隔条 ──
 const page = render(React.createElement(I.Workbench, { sessionId: 'session-abc' }))
@@ -410,6 +427,14 @@ check(!createForm.includes('上传序时账'), '选了流水类型还多出一�
 check(createForm.includes('选择文件') && createForm.includes('选择文件夹'),
   '上传入口缺了"选文件 / 选文件夹"两个按钮')
 check(createForm.includes('webkitdirectory'), '选文件夹的输入框没有 webkitdirectory（等于只能选文件）')
+// 点上传块也要能弹选择框：file input 必须在 <label class="jw-drop"> 里面，
+// 挪到外面就只剩拖拽可用（踩过：点"上传文件"没反应）
+check((createForm.match(/type="file"/g) || []).length >= 2, '上传入口的 file input 不够两处')
+check(/class="jw-drop[^"]*"[^>]*><input[^>]*type="file"/.test(createForm)
+  || /<label class="jw-drop[^"]*"><input[^>]*type="file"/.test(createForm),
+  '点上传块不能弹选择框（file input 不在 label 里）')
+check(createForm.includes('jw-kindcards') && createForm.includes('jw-kindcard'),
+  '资料类型卡没有用紧凑样式（类型一多就排不下）')
 
 // 后端是旧版本（没有 kinds）：不能画一片空白，要直接说清楚要重启插件
 const staleFeature = { id: 'cleaning', name: '序时账清洗', needs: ['ledger'], available: true, stages: [] }
