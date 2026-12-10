@@ -12,15 +12,17 @@ export function createTools(ops) {
   return [
     textTool({
       name: 'journal_features',
-      description: '列出可用的账务功能（序时账清洗、现金流量表编写…）与每个功能的阶段链、必需字段。'
+      description: '列出可用的账务功能（序时账清洗、现金流量表编写…）、每类资料的必须字段，'
+        + '以及每个功能的阶段链与依赖（硬依赖没跑完不能开始）。'
         + '阶段里标「复核」的那一步会停下来等结论。',
       parameters: { type: 'object', properties: {}, additionalProperties: false },
     }, (args, agent) => ops.features(agent)),
 
     textTool({
       name: 'journal_inspect',
-      description: '读一份表，报列名、建议的字段映射、必需字段缺哪些。建任务前先看这个，'
+      description: '读一份表，报列名、建议的字段映射、必须字段缺哪些。建工作区前先看这个，'
         + '确认后用 journal_start 的 mapping 传回。不加载模型。'
+        + '必须字段是所有相关功能声明的并集（工作区门槛）：缺了建不出工作区。'
         + '银行流水核对要两份表：把流水路径放在 bank 里，一次看两份，各自一套字段空间。',
       parameters: {
         type: 'object',
@@ -29,11 +31,18 @@ export function createTools(ops) {
           bank: {
             type: 'string',
             description: '银行流水文件路径；给了就同时看两份（流水用交易日期/交易方/收支两列那套字段）',
-          },          feature: { type: 'string', description: '功能 id，决定必需字段；默认 cleaning' },
-          role: {
-            type: 'string',
-            description: '域里的输入角色（银行流水核对：ledger / bank）；只查一份时用',
           },
+          kind: {
+            type: 'string',
+            enum: ['ledger', 'bank', 'purchase'],
+            description: '资料类型：ledger 序时账 / bank 银行流水 / purchase 采购明细；'
+              + '它决定按哪套字段认列、必须字段是哪几个',
+          },
+          feature: {
+            type: 'string',
+            description: '功能 id：只给 feature 时，按它的主资料类型看表（省得自己记 kind）',
+          },
+          role: { type: 'string', description: 'kind 的老名字（同一个东西），留作兼容' },
         },
         required: ['file'],
         additionalProperties: false,
@@ -75,8 +84,8 @@ export function createTools(ops) {
           max_review: { type: 'integer', description: '每个复核阶段最多给多少条待办，默认 100' },
           task: {
             type: 'string',
-            description: '归属哪个任务（页面上的任务 id，task_…）。页面建任务时会给；'
-              + '不给自己单独跑，运行记录就不进任何任务',
+            description: '归属哪个工作区（页面上的 task_…）。页面起跑时会给；'
+              + '不给自己单独跑，运行记录就不进任何工作区',
           },
         },
         required: ['feature'],

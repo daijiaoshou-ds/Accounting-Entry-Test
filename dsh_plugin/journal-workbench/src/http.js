@@ -114,9 +114,10 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
     }
 
     if (method === 'GET' && route === '/features') {
-      // domains 是纯数据（不拉 torch）：页面靠它建分组标题和"新建任务"的入口
+      // kinds 是纯数据（不拉 torch）：页面靠它建"这批是什么"的选择器、
+      // 配置页的必须/可选字段（字段门槛 = 所有功能声明的并集）
       const manifest = await ops.featuresRaw(agent)
-      return json({ ok: true, features: manifest.features || [], domains: manifest.domains || [] })
+      return json({ ok: true, features: manifest.features || [], kinds: manifest.kinds || [] })
     }
 
     // ── 任务（账 + 它名下的运行记录）──
@@ -281,10 +282,18 @@ async function cleanupIncoming(file, settings, agent) {
 function inputPaths(payload) {
   const paths = []
   if (payload?.file) paths.push(payload.file)
-  if (Array.isArray(payload?.files)) {
-    for (const item of payload.files) {
+  for (const item of Array.isArray(payload?.files) ? payload.files : []) {
+    if (item?.file) paths.push(item.file)
+  }
+  // 新模型：资料清单，一份资料可以有多个文件
+  for (const dataset of Array.isArray(payload?.datasets) ? payload.datasets : []) {
+    for (const item of Array.isArray(dataset?.files) ? dataset.files : []) {
       if (item?.file) paths.push(item.file)
     }
+  }
+  // 起跑时页面把资料摊成 inputs（kind 就是角色）
+  for (const item of Array.isArray(payload?.inputs) ? payload.inputs : []) {
+    if (item?.file) paths.push(item.file)
   }
   return paths
 }

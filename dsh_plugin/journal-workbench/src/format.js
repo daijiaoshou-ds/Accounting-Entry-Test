@@ -42,21 +42,39 @@ export function stageLine(stages) {
 
 export function formatFeatures(payload) {
   const features = payload?.features || []
+  const kinds = payload?.kinds || []
   if (!features.length) return '没有注册任何功能。'
+  const labelOf = (id) => (kinds.find((item) => item.id === id) || {}).label || id
   const lines = [`可用功能（${features.length}）`]
+  if (kinds.length) {
+    lines.push('')
+    lines.push('资料类型（每个工作区每类最多一份）：')
+    for (const kind of kinds) {
+      lines.push(`  ${kind.id} · ${kind.label}${kind.many ? '（可多份文件）' : ''}`
+        + `；必须字段：${(kind.required || []).join('、') || '（无）'}`
+        + `${(kind.optional || []).length ? `；可选：${(kind.optional || []).join('、')}` : ''}`)
+    }
+  }
   for (const feature of features) {
     lines.push('')
     lines.push(`${feature.id} · ${feature.name}${feature.description ? ` —— ${feature.description}` : ''}`)
-    const inputs = (feature.inputs || []).map((item) => item.label).filter(Boolean)
-    if (inputs.length) lines.push(`  输入：${inputs.join(' + ')}`)
-    const requires = (feature.requires || []).join('、') || '（无）'
-    lines.push(`  必需字段：${requires}`)
+    const needs = (feature.needs || []).map(labelOf)
+    if (needs.length) lines.push(`  需要资料：${needs.join(' + ')}`)
+    for (const [kind, need] of Object.entries(feature.fields || {})) {
+      lines.push(`  必须字段（${labelOf(kind)}）：${(need.required || []).join('、') || '（无）'}`)
+      if ((need.optional || []).length) {
+        lines.push(`  可选字段（${labelOf(kind)}）：${(need.optional || []).join('、')}`)
+      }
+    }
     const stages = (feature.stages || []).map((stage) => (
       stage.actor === 'ai' ? `${stage.title}(复核)` : `${stage.title}(程序)`
     ))
     lines.push(`  阶段：${stages.join(' → ')}`)
-    if ((feature.accepts_upstream || []).length) {
-      lines.push(`  可接上游：${feature.accepts_upstream.join('、')}（用 journal_start 的 upstream）`)
+    if ((feature.upstream_required || []).length) {
+      lines.push(`  硬依赖（没跑完不能开始）：${feature.upstream_required.join('、')}`)
+    }
+    if ((feature.upstream_optional || []).length) {
+      lines.push(`  可接上游：${feature.upstream_optional.join('、')}（跑完了自动接）`)
     }
   }
   return lines.join('\n')
@@ -68,10 +86,12 @@ export function formatInspect(payload) {
     return payload.inputs.map((item) => formatInspect(item)).join('\n\n')
   }
   const fields = payload?.fields || []
+  const gate = payload.gate || {}
   const lines = [
     `${payload.filename} · ${num(payload.rows)} 行 · ${(payload.columns || []).length} 列 · 引擎 ${payload.engine || '?'}`,
     '',
-    `字段映射（${payload.domain_name || payload.feature} · ${payload.input_label || '表'}）`,
+    `字段映射（${payload.kind_label || payload.kind || '表'}）`
+      + `${(gate.required || []).length ? ` · 必须 ${gate.required.length} 个` : ''}`,
   ]
   for (const field of fields) {
     const mark = field.column ? '✓' : (field.required ? '✗' : '·')
@@ -87,8 +107,8 @@ export function formatInspect(payload) {
   if (payload.mapping_complete) {
     lines.push('必需字段都认到了，可以直接 journal_start。')
   } else {
-    lines.push(`缺必需字段：${(payload.missing_labels || payload.missing || []).join('、')}。`
-      + '确认过对应列后，在 journal_start 的 mapping 里指定。')
+    lines.push(`缺必须字段：${(payload.missing_labels || payload.missing || []).join('、')}。`
+      + '这些是工作区门槛（缺了建不出来），确认过对应列后，在 journal_start 的 mapping 里指定。')
   }
   return lines.join('\n')
 }
@@ -98,7 +118,7 @@ export function formatStart(payload) {
     ? payload.inputs.map((item) => item.filename).filter(Boolean).join(' + ')
     : payload?.input?.filename || ''
   return [
-    `任务 ${payload.job_id} 已建：${payload.feature_name || payload.feature} · ${files}`,
+    `运行 ${payload.job_id} 已建：${payload.feature_name || payload.feature} · ${files}`,
     '程序阶段在后台跑，用 journal_next 看进度（1 万行约 4 分钟，6 万行更久）。',
   ].join('\n')
 }

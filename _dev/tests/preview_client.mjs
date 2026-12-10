@@ -32,39 +32,42 @@ const source = readFileSync(CLIENT, 'utf8')
 const css = /const CSS = `([\s\S]*?)`\r?\n/.exec(source)?.[1]
 if (!css) throw new Error('没从 client.js 里抽到 CSS')
 
-const features = [
-  { id: 'cleaning', name: '序时账清洗', description: '模型判业务桶（24 类）+ 四类硬约束', domain: 'ledger' },
-  { id: 'cashflow', name: '现金流量表编写', description: '桶 + 货币资金方向 → 现金流项目', domain: 'ledger' },
-  { id: 'contra', name: '对方科目分析', description: '多借多贷拆成一对一', domain: 'ledger' },
-  { id: 'entry_test', name: '会计分录测试', description: '业务群聚类打异常分', domain: 'ledger' },
-  { id: 'bank_match', name: '银行流水匹配', description: '账 + 流水按科目配对，剩下的交复核', domain: 'bank' },
-  { id: 'cost', name: '成本计算', description: '采购明细 → 物料成本；尚未接入', domain: 'cost', available: false },
+const kinds = [
+  {
+    id: 'ledger', label: '序时账', reader: 'journal', many: false,
+    required: ['voucher_id', 'date', 'subject_l1', 'subject_l2', 'summary', 'debit', 'credit', 'maker'],
+    optional: ['period', 'subject_code', 'currency'], features: ['contra', 'cleaning', 'cashflow', 'entry_test', 'bank_match'],
+    hint: '凭证号 / 日期 / 一级科目 / 明细科目 / 摘要 / 借方 / 贷方 / 制单人',
+  },
+  {
+    id: 'bank', label: '银行流水', reader: 'bank', many: true,
+    required: ['tx_date', 'account', 'counterparty', 'income', 'expense'],
+    optional: ['summary', 'serial_no', 'balance'], features: ['bank_merge', 'bank_match'],
+    hint: '交易日期 / 银行账号 / 交易方 / 收入 / 支出',
+  },
+  {
+    id: 'purchase', label: '采购明细', reader: 'journal', many: true,
+    required: ['item', 'qty', 'price'], optional: [], features: ['cost'], hint: '物料 / 数量 / 单价',
+  },
 ]
 
-// 功能层（域）：与 `journal_io/contracts.py` 的 DOMAINS 对齐
-const domains = [
-  {
-    id: 'ledger', name: '序时账处理', solo: false,
-    description: '一份序时账，四个功能共用：清洗、现金流、对方科目、分录测试',
-    features: ['cleaning', 'cashflow', 'contra', 'entry_test'],
-    inputs: [{ label: '序时账', hint: '凭证号 / 一级科目 / 借方 / 贷方，多个月分表也行' }],
-  },
-  {
-    id: 'bank', name: '银行流水核对', solo: true,
-    description: '一份序时账 + 一份银行流水：按银行明细科目配对核对',
-    features: ['bank_match'],
-    inputs: [{ label: '序时账' }, { label: '银行流水' }],
-  },
-  {
-    id: 'cost', name: '成本计算', solo: true,
-    description: '采购明细等成本资料，与序时账完全独立',
-    features: ['cost'],
-    inputs: [{ label: '采购明细' }],
-  },
+const features = [
+  { id: 'cleaning', name: '序时账清洗', description: '模型判业务桶（24 类）+ 四类硬约束', needs: ['ledger'], upstream_optional: ['contra'] },
+  { id: 'cashflow', name: '现金流量表编写', description: '桶 + 货币资金方向 → 现金流项目', needs: ['ledger'], upstream_optional: ['cleaning'] },
+  { id: 'contra', name: '对方科目分析', description: '多借多贷拆成一对一', needs: ['ledger'] },
+  { id: 'entry_test', name: '会计分录测试', description: '业务群聚类打异常分', needs: ['ledger'], upstream_optional: ['cleaning'] },
+  { id: 'bank_merge', name: '银行流水合并', description: '多份流水合成规范表', needs: ['bank'] },
+  { id: 'bank_match', name: '银行流水匹配', description: '账 + 流水按科目配对，剩下的交复核', needs: ['ledger', 'bank'], upstream_required: ['bank_merge'] },
+  { id: 'cost', name: '成本计算', description: '采购明细 → 物料成本；尚未接入', needs: ['purchase'], available: false },
 ]
+const taskDatasets = [{
+  kind: 'ledger', files: [{ filename: '序时账1.xlsx', file: '/tmp/序时账1.xlsx' }],
+  mapping: { voucher_id: '凭证编号', date: '制单日期', summary: '摘要', subject_l1: '一级科目' },
+  combo: { ok: true, rows: 11604, l1_patterns: 136, l1l2_patterns: 402 },
+}]
 const tasks = [
   {
-    id: 'task_a', name: '11 月账', filename: '序时账1.xlsx', domain: 'ledger', mapping: { a: 1, b: 2, c: 3 },
+    id: 'task_a', name: '11 月账', kinds: ['ledger'], datasets: taskDatasets,
     combo: { ok: true, rows: 11604, l1_patterns: 136, l1l2_patterns: 402 },
     session: 'session-abc',
     runs: {
@@ -74,7 +77,8 @@ const tasks = [
     },
   },
   {
-    id: 'task_b', name: '全年账', filename: '序时账-全年.xlsx', mapping: {},
+    id: 'task_b', name: '全年账', kinds: ['ledger'],
+    datasets: [{ ...taskDatasets[0], files: [{ filename: '序时账-全年.xlsx', file: '/tmp/序时账-全年.xlsx' }] }],
     combo: { ok: true, rows: 64255, l1_patterns: 214, l1l2_patterns: 880 }, runs: {},
   },
 ]
@@ -82,7 +86,7 @@ const env = {
   ready: { basic: true, model: true }, pythonVersion: '3.13.5',
   venv: { exists: true }, packages: { torch: { version: '2.13.0+cu126' } }, torchCuda: '12.6',
 }
-const stateOf = (feature) => I.featureState(t, feature, { env, task: tasks[0], features, domains })
+const stateOf = (feature) => I.featureState(t, feature, { env, task: tasks[0], features, kinds })
 const api = { get: async () => ({}), post: async () => ({}) }
 
 const gridOf = (items) => renderToStaticMarkup(React.createElement('div', { className: 'jw-grid' },
@@ -90,22 +94,11 @@ const gridOf = (items) => renderToStaticMarkup(React.createElement('div', { clas
     key: feature.id, feature, state: stateOf(feature), active: false, onOpen() {},
   }))))
 
-// 一层 = 一份可共用的数据：大簇画分隔标题，单例层标题退成灰色小字
-const domainHtml = (dom) => {
-  const items = features.filter((feature) => feature.domain === dom.id)
-  return `<section class="jw-domain${dom.solo ? ' solo' : ''}">
-  <div class="jw-domain-head">
-    <span class="jw-domain-name">${dom.name}</span>
-    <span class="jw-domain-count">${items.length} 个功能</span>
-    ${dom.description ? `<span class="jw-domain-desc">${dom.description}</span>` : ''}
-    <span class="jw-spacer"></span>
-    <button class="jw-btn jw-btn-ghost jw-btn-tiny">${icon('plus', 13)}新建</button>
-  </div>${gridOf(items)}</section>`
-}
+// 功能卡按声明顺序排成一格；缺资料/缺依赖由卡片自己说
 const envc = renderToStaticMarkup(React.createElement(I.EnvCard, { t, env, onOpen() {} }))
 const side = renderToStaticMarkup(React.createElement(React.Fragment, null,
   React.createElement(I.TaskRail, {
-    api, t, tasks, features, activeId: 'task_a',
+    kinds, api, t, tasks, features, activeId: 'task_a',
     onChanged: async () => {}, onUse() {}, onOpenFeature() {}, onNew() {}, onError() {},
   })))
 
@@ -168,7 +161,7 @@ ${css}
   </div>
 </div></body></html>`
 
-const home = shell(`${envc}${domains.map(domainHtml).join('')}`)
+const home = shell(`${envc}${gridOf(features)}`)
 const out = join(process.env.TEMP || '/tmp', `jw_preview${SUFFIX}.html`)
 writeFileSync(out, home, 'utf8')
 console.log(out)

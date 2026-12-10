@@ -134,33 +134,30 @@ export function createOps(settings, runner, notifier, tasks) {
     return clamp(formatFeatures(value))
   }
 
-  async function inspect({ file, feature, domain, role, bank }, agent) {
+  async function inspect({ file, feature, kind, role, bank }, agent) {
     // 银行流水核对要两份表：给 `bank` 就一次看两份，各自用自己那份字段空间
     // （账看借方/贷方，流水看收入/支出），不混在同一张映射表里。
     if (bank) {
-      const base = { feature, domain }
+      const base = { feature, kind }
       const parts = []
-      parts.push(await inspectRaw({ ...base, file, role: role || 'ledger' }, agent))
-      parts.push(await inspectRaw({ ...base, file: bank, role: 'bank' }, agent))
+      parts.push(await inspectRaw({ ...base, file, kind: kind || 'ledger' }, agent))
+      parts.push(await inspectRaw({ ...base, file: bank, kind: 'bank' }, agent))
       return clamp(formatInspect({ inputs: parts }))
     }
-    return clamp(formatInspect(await inspectRaw({ file, feature, domain, role }, agent)))
+    return clamp(formatInspect(await inspectRaw({ file, feature, kind, role }, agent)))
   }
 
   /** 和 `inspect` 同一个动作，只是把原始 JSON 交出去（页面要用它画映射表）。 */
-  async function inspectRaw({ file, feature, domain, role, sheet, header_row,
+  async function inspectRaw({ file, feature, kind, role, sheet, header_row,
                               header_rows }, agent) {
     const ctx = await ctxFor(agent)
     const target = resolveInput(file, ctx.repo)
-    // 按域看表：字段空间是一个域的（5–8 个），不是二十个功能并集的几百个。
-    // 没给域时才退回按功能（老调用方只传 feature）。
+    // 按**资料类型**看表：字段空间是一类资料的（5–8 个），不是所有功能并集的几百个。
+    // `role` 是 `kind` 的老名字（同一个东西），只给 feature 时用它的主资料类型。
     const args = ['inspect', target]
-    const domainId = String(domain || '').trim()
-    if (domainId) args.push('--domain', domainId)
+    const kindId = String(kind || role || '').trim()
+    if (kindId) args.push('--kind', kindId)
     else args.push('--feature', String(feature || 'cleaning').trim())
-    // 一个域有几个输入角色时，角色决定认哪套字段（序时账 / 银行流水）
-    const roleId = String(role || '').trim()
-    if (roleId) args.push('--role', roleId)
     // 多 sheet 工作簿：页面改过表头行之后要回读这一张（列名和映射跟着换）
     const sheetId = String(sheet || '').trim()
     if (sheetId) args.push('--sheet', sheetId)
@@ -269,13 +266,19 @@ export function createOps(settings, runner, notifier, tasks) {
         if (item) given.push({ role: 'bank', file: String(item) })
       }
     }
-    const ledgerFile = file || (given.find((item) => item.role === 'ledger') || {}).file
+    // 位置参数只留给"老调用方只给了一个文件"：给了角色清单就整份走 --input，
+    // 否则那个位置参数会被塞进**功能的主资料**槽——合并的主资料是流水，塞一份
+    // 账进去会让上游比对以为"合并的不是这批流水"。
+    const givenLedger = given.find((item) => item.role === 'ledger')
+    const ledgerFile = file || (givenLedger || {}).file
+    const positional = !givenLedger && ledgerFile ? resolveInput(ledgerFile, ctx.repo) : ''
 
     const args = ['create']
-    if (ledgerFile) args.push(resolveInput(ledgerFile, ctx.repo))
+    if (positional) args.push(positional)
     args.push('--feature', featureId)
     for (const item of given) {
-      if (!item.role || item.role === 'ledger') continue
+      if (!item.role) continue
+      if (item.role === 'ledger' && positional) continue
       args.push('--input', `${item.role}=${resolveInput(item.file, ctx.repo)}`)
     }
 
@@ -299,10 +302,11 @@ export function createOps(settings, runner, notifier, tasks) {
     if (up) args.push('--option', `upstream=${up}`)
     // 归属哪个任务：只用来把运行记录归到任务的账下面，不影响阶段哈希
     if (taskId) args.push('--option', `task=${taskId}`)
-    // 已解析的账：配账阶段解析过一次，这里直接载入，不再各自读 xlsx
+    // 已解析的账：配账阶段解析过一次，这里直接载入，不再各自读 xlsx。
+    // 没有账的工作区（只跑银行流水合并）没有 prepared，别传一个空路径。
     if (taskId && tasks?.ensure) {
       const prepared = await tasks.ensure(agent, taskId)
-      args.push('--option', `prepared=${prepared}`)
+      if (prepared) args.push('--option', `prepared=${prepared}`)
     }
     if (max_review) args.push('--max-review', String(Math.max(1, Math.floor(Number(max_review)))))
     const map = normalizeMapping(mapping)

@@ -57,20 +57,29 @@ writeFileSync(bankCsv, '\ufeff交易日期,交易方,收入金额,支出金额,�
 const run = async () => {
   // ① 一个任务装两份文件：角色、副本、prepared 都要对
   const task = await tasks.save(null, {
-    files: [{ role: 'ledger', file: journalCsv }, { role: 'bank', file: bankCsv }],
-    mappings: {},
     name: '银行流水测试',
-    domain: 'bank',
+    datasets: [
+      { kind: 'ledger', files: [{ file: journalCsv }], mapping: {} },
+      { kind: 'bank', files: [{ file: bankCsv }], mapping: {} },
+    ],
   })
-  check(task.inputs?.length === 2, `任务应登记两份输入：${JSON.stringify(task.inputs)}`)
-  check(task.inputs?.[0]?.role === 'ledger' && task.inputs?.[1]?.role === 'bank',
-    `输入角色/顺序不对：${JSON.stringify(task.inputs)}`)
-  check(task.file && existsSync(task.file), '主文件副本不存在')
-  check(task.inputs?.[1]?.file && existsSync(task.inputs[1].file), '流水副本不存在')
+  const datasets = task.datasets || []
+  check(datasets.length === 2, `工作区应登记两份资料：${JSON.stringify(datasets)}`)
+  check(datasets[0]?.kind === 'ledger' && datasets[1]?.kind === 'bank',
+    `资料类型/顺序不对：${JSON.stringify(datasets.map((item) => item.kind))}`)
+  check(datasets[0]?.files?.[0]?.file && existsSync(datasets[0].files[0].file),
+    '账的副本不存在')
+  check(datasets[1]?.files?.[0]?.file && existsSync(datasets[1].files[0].file),
+    '流水的副本不存在')
   check(task.prepared, `配账没跑成：${JSON.stringify(task.combo)}`)
+  const inputsOf = (doc) => (doc.datasets || []).flatMap((item) => (item.files || []).map((file) => ({
+    role: item.kind, file: file.file, options: file.options,
+  })))
+  const inputs = inputsOf(task)
+  const mappingOf = (doc, kind) => ((doc.datasets || []).find((item) => item.kind === kind) || {}).mapping || {}
 
   // ② 两份表各自认列：一份看借方/贷方，一份看收入/支出
-  const inspected = await ops.inspect({ file: journalCsv, bank: bankCsv, domain: 'bank' }, null)
+  const inspected = await ops.inspect({ file: journalCsv, bank: bankCsv }, null)
   check(inspected.includes('银行存款') || inspected.includes('交易方'),
     `inspect 没给出两份表的识别结果：${inspected.slice(0, 200)}`)
   check(inspected.includes('交易日期'), 'inspect 漏了流水那份表')
@@ -79,9 +88,8 @@ const run = async () => {
   const merged = await ops.startRaw({
     feature: 'bank_merge',
     task: task.id,
-    file: task.file,
-    inputs: task.inputs,
-    mapping: task.mapping,
+    inputs,
+    mapping: mappingOf(task, 'ledger'),
   }, null)
   check(Boolean(merged.job_id), `合并没建出任务：${JSON.stringify(merged)}`)
   const resumeJob = (jobId) => spawnSync(
@@ -98,10 +106,9 @@ const run = async () => {
   const started = await ops.startRaw({
     feature: 'bank_match',
     task: task.id,
-    file: task.file,
-    inputs: task.inputs,
-    mapping: task.mapping,
-    bank_mapping: (task.mappings || {}).bank || {},
+    inputs,
+    mapping: mappingOf(task, 'ledger'),
+    bank_mapping: mappingOf(task, 'bank'),
   }, null)
   check(Boolean(started.job_id), `没建出任务：${JSON.stringify(started)}`)
   check(runner.started.length === 2, '两次起跑都该交给后台执行')

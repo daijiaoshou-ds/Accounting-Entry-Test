@@ -82,7 +82,7 @@ check(built.status === 0, `造测试文件失败：${built.stderr?.slice(-400)}`
 const run = async () => {
   // ① 回读：指定 sheet + 表头行，拿到的是这张表的列
   const inspected = await ops.inspectRaw({
-    file: ccb, domain: 'bank', role: 'bank', sheet: '1月', header_row: 3,
+    file: ccb, kind: 'bank', sheet: '1月', header_row: 3,
   }, null)
   check(Array.isArray(inspected.sheets) && inspected.sheets.length === 4,
     `探针该看全 4 张表：${inspected.sheets?.map((s) => s.sheet)}`)
@@ -94,36 +94,45 @@ const run = async () => {
 
   // ② 建任务：逐张确认的读法跟着输入存下来
   const task = await tasks.save(null, {
-    files: [
-      { role: 'ledger', file: journalCsv },
-      {
-        role: 'bank',
-        file: ccb,
-        options: {
-          sheets: {
-            '1月': { header_row: 3 },
-            '2月': { header_row: 3 },
-            '封面': { include: false },
-            '销售明细': { include: false },
-          },
-        },
-      },
-      { role: 'bank', file: cmb },
-    ],
-    mappings: {},
     name: '多表流水',
-    domain: 'bank',
+    datasets: [
+      {
+        kind: 'ledger',
+        files: [{ file: journalCsv }],
+        mapping: {},
+      },
+      {
+        kind: 'bank',
+        files: [
+          {
+            file: ccb,
+            options: {
+              sheets: {
+                '1月': { header_row: 3 },
+                '2月': { header_row: 3 },
+                '封面': { include: false },
+                '销售明细': { include: false },
+              },
+            },
+          },
+          { file: cmb },
+        ],
+        mapping: {},
+      },
+    ],
   })
-  const saved = (task.inputs || []).find((item) => item.role === 'bank')
-  check(saved?.options?.sheets?.['1月']?.header_row === 3,
-    `逐张读法没存进任务：${JSON.stringify(saved?.options)}`)
+  const saved = (task.datasets || []).find((item) => item.kind === 'bank')
+  check(saved?.files?.[0]?.options?.sheets?.['1月']?.header_row === 3,
+    `逐张读法没存进工作区：${JSON.stringify(saved?.files?.[0]?.options)}`)
 
   // ③ 起跑：摊成 `文件!sheet` 的 --bank-options
+  const inputs = (task.datasets || []).flatMap((item) => (item.files || []).map((file) => ({
+    role: item.kind, file: file.file, options: file.options,
+  })))
   const merged = await ops.startRaw({
     feature: 'bank_merge',
     task: task.id,
-    file: task.file,
-    inputs: task.inputs,
+    inputs,
   }, null)
   const statePath = join(jobs, merged.job_id, 'state.json')
   const state = JSON.parse(readFileSync(statePath, 'utf8'))

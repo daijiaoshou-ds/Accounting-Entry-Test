@@ -1,25 +1,28 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { basename, dirname, join } from 'node:path'
+import { basename, join } from 'node:path'
 
 import { runJournal } from './cli.js'
 import { scanJobs } from './store.js'
 
 /**
- * 任务（task）= 一份账 + 在这份账上跑过的所有功能。
+ * 工作区（workspace）= 一次分析的全部资料 + 在它上面跑过的所有功能。
  *
- * 为什么要它：几个功能对**同一份账**干活，而且互相有依赖（现金流要等清洗，
- * 分录测试要等清洗 + 对方科目）。每个功能各自上传一次，就会出现"这份账配的是
- * 这张表、那份账配的是另一张表"的混乱。
+ * 为什么要它：几个功能对**同一批资料**干活，而且互相有依赖（现金流要等清洗，
+ * 核对要等合并）。每个功能各自上传一次，就会出现"这份账配的是这张表、那份账
+ * 配的是另一张表"的混乱。
  *
- * 所以：一个任务配一次账，之后几个功能都从它起跑；要换账就再建一个任务。
- * 任务目录放在 `_storage_jobs/.tasks/<id>/`，原件**复制**进去——原文件被挪走、
- * 被改名都不影响已经建好的任务。
+ * 资料按**类型**存（`journal_io/kinds.py`：序时账 / 银行流水 / 采购明细）：
+ * 每种类型最多一份，一份可以由多个文件组成（12 个月的流水）。同类型再传一份
+ * 直接拒绝——不做替换 / 追加两套分支，要换数据就新建工作区。
  *
- * 任务和运行记录的归属是**显式**的：建任务时 `--option task=<id>` 记进 state.json
+ * 工作区目录在 `_storage_jobs/.tasks/<id>/`：`<kind>/` 下放原件（复制进来的，
+ * 原文件被挪走、改名都不影响），`ledger/prepared/` 放已解析的账。
+ *
+ * 运行记录的归属是**显式**的：起跑时 `--option task=<id>` 记进 state.json
  * （这个选项不进阶段哈希，见 jobflow/job.py 的 `_HASH_IGNORED_OPTIONS`）。
- * 老任务没有这个字段，才退回按 sha256 认——同一份账被建成两个任务时，
- * 靠 sha 认会把运行记录算到两个任务头上，所以只当兼容留一条路。
+ * 老任务没有这个字段，才退回按 sha256 认——同一批资料被建成两个工作区时，
+ * 靠 sha 认会算到两个工作区头上，所以只当兼容留一条路。
  */
 
 const TASKS_DIR = '.tasks'
@@ -35,41 +38,85 @@ const TRASH_DIR = '.trash'
  */
 const PREPARED_DIR = 'prepared'
 
-/** 哪些字段进任务摘要卡（别把整个 mapping 塞给前端）。 */
+/** 一份资料的摘要（别把整个 mapping 和几十个 sheet 配置塞给前端）。 */
+function summariseDataset(dataset) {
+  return {
+    kind: String(dataset.kind || ''),
+    files: (dataset.files || []).map((item) => {
+      const out = { filename: item.filename, file: item.file, bytes: item.bytes || 0 }
+      // 逐张确认过的读法（银行流水：哪些 sheet 参加、表头行、映射）要能回到
+      // 页面，起跑时也要能摊成 --bank-options
+      if (item.options && typeof item.options === 'object') out.options = item.options
+      return out
+    }),
+    mapping: dataset.mapping || {},
+    prepared: dataset.prepared || null,
+    unknown: dataset.unknown || [],
+    combo: dataset.combo || null,
+  }
+}
+
+/**
+ * 工作区摘要：资料清单 + 它名下的运行记录。
+ *
+ * 页面上「一行摘要」（文件名、多少行、字段配了几个）是**派生的视图**，
+ * 真相在 `datasets` 里：账、流水各是一份资料，谁也不再冒充"主文件"。
+ */
 function summary(doc, runs) {
+  const datasets = (doc.datasets || []).map(summariseDataset)
+  // 配账（科目组合 / 未知科目）只属于序时账：它是账的属性，不是工作区的属性
+  const ledger = datasets.find((item) => item.kind === 'ledger') || null
+  const first = ledger || datasets[0] || null
+  const head = (first && first.files[0]) || {}
   return {
     id: doc.id,
     name: doc.name,
-    // 任务的归属层（`journal_io/contracts.py` 的域）。老任务没有这个字段：
-    // 一律补成 ledger —— 那时候只有账务功能，迁移是单调的，不需要人工判断。
-    domain: doc.domain || 'ledger',
-    filename: doc.filename,
-    file: doc.file,
-    // 角色化输入：银行流水核对要"序时账 + 流水"两份。老任务只有 file，
-    // 下面补一条 ledger，页面不用为两种形态各写一段。
-    inputs: Array.isArray(doc.inputs) && doc.inputs.length
-      ? doc.inputs.map((item) => {
-        const out = { role: item.role, filename: item.filename, file: item.file }
-        // 逐张确认过的读法（银行流水：哪些 sheet 参与、表头行、映射）要能
-        // 回到页面，起跑时也要能摊成 --bank-options
-        if (item.options && typeof item.options === 'object') out.options = item.options
-        return out
-      })
-      : [{ role: 'ledger', filename: doc.filename, file: doc.file }],
-    mappings: doc.mappings || (doc.mapping ? { ledger: doc.mapping } : {}),
-    mapping: doc.mapping || {},
-    bytes: doc.bytes || 0,
-    sha256: doc.sha256 || '',
     created_at: doc.created_at || '',
-    combo: doc.combo || null,
-    // 账解析好没有：没有就说明这个任务是老版本建的，开工前要先补一次
-    prepared: Boolean(doc.prepared),
-    prepared_at: doc.prepared?.at || '',
-    // 配账时归一化之后仍不是标准科目的写法：页面据此让人先对一下科目
-    unknown: doc.unknown || [],
-    // 这个任务绑的复核会话（第一次停到复核位时建），见 notify.js
     session: doc.session || '',
+    datasets,
+    kinds: datasets.map((item) => item.kind),
+    // 右栏与资料卡用的两个数：多少文件、多少行（有账看账，没账看第一份资料）
+    filename: head.filename || '',
+    bytes: head.bytes || 0,
+    sha256: doc.sha256 || '',
+    prepared: ledger ? ledger.prepared : null,
+    unknown: ledger ? ledger.unknown : [],
+    combo: ledger ? ledger.combo : null,
     runs,
+  }
+}
+
+/** 收上来的资料：只留后端认识的形状，别把页面的临时字段写进 task.json。 */
+function cleanDatasets(raw) {
+  const out = []
+  for (const item of Array.isArray(raw) ? raw : []) {
+    if (!item || !item.kind) continue
+    const files = []
+    for (const file of Array.isArray(item.files) ? item.files : []) {
+      if (!file || !file.file) continue
+      const entry = { path: String(file.file) }
+      if (file.options && typeof file.options === 'object') entry.options = file.options
+      files.push(entry)
+    }
+    if (!files.length) continue
+    out.push({
+      kind: String(item.kind || '').trim(),
+      files,
+      mapping: (item.mapping && typeof item.mapping === 'object') ? item.mapping : {},
+    })
+  }
+  return out
+}
+
+function assertKinds(datasets, existing) {
+  const seen = new Set((existing || []).map((item) => item.kind))
+  for (const item of datasets) {
+    if (!item.kind) throw new Error('有一份资料没说是什么类型')
+    if (seen.has(item.kind)) {
+      throw new Error(`这个工作区已经有一份「${item.kind}」资料了。`
+        + '同一类资料每个工作区只能有一份；要换数据请新建工作区。')
+    }
+    seen.add(item.kind)
   }
 }
 
@@ -99,6 +146,9 @@ export function createTasks({ settings }) {
       } catch {
         continue
       }
+      // 旧格式（domain + inputs）不再显示：资料模型改了，老任务没有资料清单，
+      // 既不能加资料也不能按门槛判卡片，留着只会让人以为它还能跑。
+      if (!Array.isArray(doc.datasets)) continue
       const runs = {}
       for (const job of jobs) {
         // 显式归属优先；老任务没记归属，才按哈希认（且不能抢别人已认领的）
@@ -118,104 +168,97 @@ export function createTasks({ settings }) {
     return { tasks, jobs, trash: trashInfo(jobsDir) }
   }
 
-  async function save(agent, { file, name, mapping, files, mappings, domain }) {
-    // 两种调用形态：老的单文件 `{file, mapping}`；银行流水核对这类多输入
-    // `{files: [{role, file}], mappings: {role: {...}}}`。合成一张清单再往下走。
-    const list = []
-    if (Array.isArray(files)) {
-      for (const item of files) {
-        if (!item || !item.file) continue
-        const role = String(item.role || '').trim() || `input${list.length + 1}`
-        const entry = { role, path: String(item.file) }
-        // 逐份/逐张的读法（银行流水：哪些 sheet 参与、表头行、映射）跟着输入走，
-        // 起跑时再摊成 --bank-options；页面重开也能照着恢复
-        if (item.options && typeof item.options === 'object') {
-          entry.options = item.options
-        }
-        if (item.mapping && typeof item.mapping === 'object') {
-          entry.mapping = item.mapping
-        }
-        list.push(entry)
-      }
-    }
-    if (!list.length && file) list.push({ role: 'ledger', path: String(file) })
-    if (!list.length) throw new Error('没有要保存的文件')
-
-    for (const item of list) {
-      if (!existsSync(item.path)) throw new Error(`文件不存在：${item.path}`)
-    }
+  /**
+   * 存工作区：新建（`{name, datasets}`）或**给已有工作区加一份资料**
+   * （`{id, datasets}`）。
+   *
+   * 为什么"加资料"走同一个入口：用户是分几次传的（先账、再流水、再采购明细），
+   * 每次只问这批是什么。同类型第二份直接拒绝——不做替换 / 追加两套分支，
+   * 要换数据就新建工作区（用户拍板）。
+   */
+  async function save(agent, payload) {
+    const incoming = cleanDatasets(payload?.datasets)
+    if (!incoming.length) throw new Error('没有要保存的资料')
     const { jobs: jobsDir } = await root(agent)
 
-    const id = `task_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
-    const folder = join(jobsDir, TASKS_DIR, id)
-    mkdirSync(folder, { recursive: true })
-
-    // 文件名保持原样：导出产物叫 `<原名>_业务分类.xlsx`，别掺 ID。两份文件同名时
-    // 第二份加角色前缀——覆盖掉一份是最坏的结果（谁都没发现）。
-    const inputs = []
-    for (const item of list) {
-      let filename = basename(item.path)
-      let target = join(folder, filename)
-      if (existsSync(target)) {
-        filename = `${item.role}_${filename}`
-        target = join(folder, filename)
+    const existingId = String(payload?.id || '').trim()
+    let doc
+    let folder
+    if (existingId) {
+      if (!/^task_[a-z0-9_]+$/.test(existingId)) throw new Error('工作区 id 不合法')
+      folder = join(jobsDir, TASKS_DIR, existingId)
+      const meta = join(folder, 'task.json')
+      if (!existsSync(meta)) throw new Error('工作区不存在')
+      doc = JSON.parse(readFileSync(meta, 'utf8'))
+      if (!Array.isArray(doc.datasets)) throw new Error('这是旧格式的工作区，已作废，请新建一个')
+      assertKinds(incoming, doc.datasets)
+      for (const item of incoming) doc.datasets.push(storeDataset(doc, folder, item))
+    } else {
+      assertKinds(incoming, [])
+      const id = `task_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`
+      folder = join(jobsDir, TASKS_DIR, id)
+      mkdirSync(folder, { recursive: true })
+      doc = {
+        id,
+        name: '',
+        datasets: [],
+        created_at: new Date().toISOString(),
       }
-      copyFileSync(item.path, target)
+      for (const item of incoming) doc.datasets.push(storeDataset(doc, folder, item))
+      const head = doc.datasets[0].files[0]
+      doc.name = String(payload?.name || head.stem || head.filename).trim()
+        || head.filename
+      doc.sha256 = sha256Of(head.file)
+    }
+
+    // 配账（解析 + 科目组合）只属于序时账：加了账就（重）算一次，所有功能共用
+    await refreshLedger(agent, doc)
+    writeFileSync(join(folder, 'task.json'), JSON.stringify(doc, null, 2), 'utf8')
+    return { ...summary(doc, {}), standard: ledgerStandard(doc) }
+  }
+
+  /** 把一份资料的原件复制进工作区目录（文件名保持原样：导出产物要认名字）。 */
+  function storeDataset(doc, folder, item) {
+    const kindDir = join(folder, item.kind)
+    mkdirSync(kindDir, { recursive: true })
+    const files = []
+    for (const file of item.files) {
+      if (!existsSync(file.path)) throw new Error(`文件不存在：${file.path}`)
+      let filename = basename(file.path)
+      let target = join(kindDir, filename)
+      let bump = 1
+      // 同一类资料里的两份同名文件（不同目录的"1月.xlsx"）：别互相覆盖
+      while (existsSync(target)) {
+        bump += 1
+        const stem = basename(file.path).replace(/\.[^.]+$/, '')
+        const ext = (basename(file.path).match(/\.[^.]+$/) || [''])[0]
+        filename = `${stem}_${bump}${ext}`
+        target = join(kindDir, filename)
+      }
+      copyFileSync(file.path, target)
       const saved = {
-        role: item.role,
         filename,
+        stem: basename(filename).replace(/\.[^.]+$/, ''),
         file: target,
         bytes: statSize(target),
         sha256: sha256Of(target),
       }
-      if (item.options && typeof item.options === 'object') saved.options = item.options
-      if (item.mapping && typeof item.mapping === 'object') saved.mapping = item.mapping
-      inputs.push(saved)
+      if (file.options && typeof file.options === 'object') saved.options = file.options
+      files.push(saved)
     }
-
-    const primary = inputs.find((item) => item.role === 'ledger') || inputs[0]
-    const chosen = (mappings && typeof mappings === 'object') ? mappings : {}
-    const primaryMapping = (chosen[primary.role]
-      || (mapping && typeof mapping === 'object' ? mapping : {}))
-
-    const doc = {
-      id,
-      name: String(name || primary.filename).trim() || primary.filename,
-      // 层决定这份数据"是什么"：账务域 = 序时账，成本域 = 采购明细。
-      // 缺省 ledger 是老调用方（命令行 / 早一版页面）的兼容。
-      domain: String(domain || 'ledger').trim() || 'ledger',
-      filename: primary.filename,
-      file: primary.file,
-      mapping: primaryMapping && typeof primaryMapping === 'object' ? primaryMapping : {},
-      mappings: { ...chosen, [primary.role]: primaryMapping || {} },
-      inputs,
-      bytes: statSize(primary.file),
-      sha256: sha256Of(primary.file),
-      created_at: new Date().toISOString(),
-    }
-    // 配好就跑一次：解析这份账 + 算科目组合。之后所有功能都从这里载入
-    const result = await prepareTask(agent, doc).catch((error) => ({ ok: false, error: error.message }))
-    doc.combo = result
-    doc.prepared = result.ok === false ? null : { at: result.at, rows: result.rows }
-    doc.unknown = result.unknown || []
-    doc.standard = result.standard || []
-    writeFileSync(join(folder, 'task.json'), JSON.stringify(doc, null, 2), 'utf8')
-    return { ...summary(doc, {}), standard: doc.standard }
+    return { kind: item.kind, files, mapping: item.mapping || {} }
   }
 
-  /** 重算某个任务的组合与已解析账（页面上的"重算"按钮）。 */
+  /** 重算某个工作区的资料（页面上的"重算"按钮）：只对账有意义。 */
   async function prepare(agent, id) {
     const { jobs: jobsDir } = await root(agent)
     const folder = join(jobsDir, TASKS_DIR, String(id || ''))
     const meta = join(folder, 'task.json')
-    if (!existsSync(meta)) throw new Error('任务不存在')
+    if (!existsSync(meta)) throw new Error('工作区不存在')
     const doc = JSON.parse(readFileSync(meta, 'utf8'))
-    doc.combo = await prepareTask(agent, doc)
-    doc.prepared = { at: doc.combo.at, rows: doc.combo.rows }
-    doc.unknown = doc.combo.unknown || []
-    doc.standard = doc.combo.standard || []
+    await refreshLedger(agent, doc)
     writeFileSync(meta, JSON.stringify(doc, null, 2), 'utf8')
-    return { ...summary(doc, {}), standard: doc.standard }
+    return { ...summary(doc, {}), standard: ledgerStandard(doc) }
   }
 
   /**
@@ -229,7 +272,7 @@ export function createTasks({ settings }) {
     const { repo, jobs: jobsDir } = await root(agent)
     const folder = join(jobsDir, TASKS_DIR, String(id || ''))
     const meta = join(folder, 'task.json')
-    if (!existsSync(meta)) throw new Error('任务不存在')
+    if (!existsSync(meta)) throw new Error('工作区不存在')
 
     const entries = Object.entries(pairs || {})
       .map(([raw, target]) => [String(raw || '').trim(), String(target || '').trim()])
@@ -248,34 +291,28 @@ export function createTasks({ settings }) {
 
     // 别名表变了：重新解析这份账（归一化 + 未知清单都重算），页面据此刷新
     const doc = JSON.parse(readFileSync(meta, 'utf8'))
-    doc.combo = await prepareTask(agent, doc)
-    doc.prepared = { at: doc.combo.at, rows: doc.combo.rows }
-    doc.unknown = doc.combo.unknown || []
-    doc.standard = doc.combo.standard || []
+    await refreshLedger(agent, doc)
     writeFileSync(meta, JSON.stringify(doc, null, 2), 'utf8')
-    return { ...summary(doc, {}), standard: doc.standard, alias: value }
+    return { ...summary(doc, {}), standard: ledgerStandard(doc), alias: value }
   }
 
   /**
-   * 已解析账的目录；老任务还没解析过就先补一次（0.6 秒），再返回。
+   * 已解析账的目录；账还没解析过就先补一次（0.6 秒），再返回。
    *
-   * 为什么"开工时才补"而不是建任务时就强制：`prepared/` 是这次改动才有的，
-   * 之前建的任务没有。让它们一开工自动补上，比让用户去点一次「重算」友好得多，
-   * 也比回退到"每个功能各自解析 xlsx"一致。
+   * 没账的工作区（只跑银行流水合并）返回空串：那种工作区不需要 prepared。
    */
   async function ensure(agent, id) {
     const { jobs: jobsDir } = await root(agent)
     const folder = join(jobsDir, TASKS_DIR, String(id || ''))
-    if (!existsSync(join(folder, 'task.json'))) throw new Error('任务不存在')
-    const dir = join(folder, PREPARED_DIR)
+    if (!existsSync(join(folder, 'task.json'))) throw new Error('工作区不存在')
+    const doc = JSON.parse(readFileSync(join(folder, 'task.json'), 'utf8'))
+    const ledger = (doc.datasets || []).find((item) => item.kind === 'ledger')
+    if (!ledger) return ''
+    const dir = join(folder, 'ledger', PREPARED_DIR)
     if (existsSync(join(dir, 'raw.parquet')) && existsSync(join(dir, 'schema.json'))) {
       return dir
     }
-    const doc = JSON.parse(readFileSync(join(folder, 'task.json'), 'utf8'))
-    doc.combo = await prepareTask(agent, doc)
-    doc.prepared = { at: doc.combo.at, rows: doc.combo.rows }
-    doc.unknown = doc.combo.unknown || []
-    doc.standard = doc.combo.standard || []
+    await refreshLedger(agent, doc)
     writeFileSync(join(folder, 'task.json'), JSON.stringify(doc, null, 2), 'utf8')
     return dir
   }
@@ -373,15 +410,15 @@ export function createTasks({ settings }) {
    * 那边固定了 `PYTHONIOENCODING=utf-8`/`PYTHONUTF8=1`，自己抄一个精简版就会
    * 把 RESULT 里带中文的字段解成乱码（写进 task.json 之后还看不出来）。
    */
-  async function prepareTask(agent, doc) {
+  async function prepareTask(agent, folder, dataset) {
     const { repo } = await root(agent)
     const python = settings.pythonFor(repo)
-    const folder = dirname(doc.file)
-    const out = join(folder, PREPARED_DIR)
-    const args = ['prepare', doc.file, '--out', out]
-    if (doc.mapping && Object.keys(doc.mapping).length) {
-      const tmp = join(folder, '.mapping.json')
-      writeFileSync(tmp, JSON.stringify(doc.mapping), 'utf8')
+    const file = dataset.files[0].file
+    const out = join(folder, dataset.kind, PREPARED_DIR)
+    const args = ['prepare', file, '--out', out]
+    if (dataset.mapping && Object.keys(dataset.mapping).length) {
+      const tmp = join(folder, dataset.kind, '.mapping.json')
+      writeFileSync(tmp, JSON.stringify(dataset.mapping), 'utf8')
       args.push('--mapping', `@${tmp}`)
     }
     const result = await runJournal({ python, repo, args, timeoutMs: 300_000 })
@@ -389,6 +426,35 @@ export function createTasks({ settings }) {
     const value = result.value || {}
     if (value.ok === false) throw new Error(value.error || 'prepare 失败')
     return { ...value, at: new Date().toISOString() }
+  }
+
+  /**
+   * 重算工作区里的账：解析 + 科目组合 + 未知科目清单。
+   *
+   * 失败不抛：一份账配不上（列名改了、文件坏了）是整个工作区的状态，页面上
+   * 要看得见「组合没算出来」，而不是连工作区都存不进去。错误留在账的 combo 里。
+   */
+  async function refreshLedger(agent, doc) {
+    const { jobs: jobsDir } = await root(agent)
+    const folder = join(jobsDir, TASKS_DIR, doc.id)
+    for (const dataset of doc.datasets || []) {
+      if (dataset.kind !== 'ledger') continue
+      let combo
+      try {
+        combo = await prepareTask(agent, folder, dataset)
+      } catch (error) {
+        combo = { ok: false, error: error.message }
+      }
+      dataset.combo = combo
+      dataset.prepared = combo.ok === false ? null : { at: combo.at, rows: combo.rows }
+      dataset.unknown = combo.unknown || []
+      dataset.standard = combo.standard || []
+    }
+  }
+
+  function ledgerStandard(doc) {
+    const ledger = (doc.datasets || []).find((item) => item.kind === 'ledger')
+    return (ledger && ledger.standard) || []
   }
 
   function metaPath(repo, id) {

@@ -52,17 +52,43 @@ const check = (ok, message) => { if (!ok) failures.push(message) }
 const render = (element) => renderToStaticMarkup(element)
 const t = (key) => I.DICT.zh[key] ?? key
 
-// ── 假数据：四功能、两任务，覆盖"没跑过 / 跑完 / 复核中 / 失败"──
-const features = [
-  { id: 'cleaning', name: '序时账清洗', description: '模型判业务桶', domain: 'ledger', stages: [] },
-  { id: 'cashflow', name: '现金流量表编写', description: '桶+方向 → 项目', domain: 'ledger', stages: [] },
-  { id: 'contra', name: '对方科目分析', description: '拆一对一', domain: 'ledger', stages: [] },
-  { id: 'entry_test', name: '会计分录测试', description: '异常打分', domain: 'ledger', stages: [] },
+// ── 假数据：四功能、两工作区，覆盖"没跑过 / 跑完 / 复核中 / 失败"──
+const kinds = [
+  {
+    id: 'ledger', label: '序时账', reader: 'journal', many: false,
+    required: ['voucher_id', 'date', 'subject_l1', 'subject_l2', 'summary', 'debit', 'credit', 'maker'],
+    optional: ['period', 'subject_code'], features: ['contra', 'cleaning', 'cashflow', 'entry_test', 'bank_match'],
+    hint: '凭证号 / 日期 / 一级科目 / 明细科目 / 摘要 / 借方 / 贷方 / 制单人',
+  },
+  {
+    id: 'bank', label: '银行流水', reader: 'bank', many: true,
+    required: ['tx_date', 'account', 'counterparty', 'income', 'expense'],
+    optional: ['summary', 'serial_no', 'balance'], features: ['bank_merge', 'bank_match'],
+    hint: '交易日期 / 银行账号 / 交易方 / 收入 / 支出',
+  },
+  {
+    id: 'purchase', label: '采购明细', reader: 'journal', many: true,
+    required: ['item', 'qty', 'price'], optional: [], features: ['cost'], hint: '物料 / 数量 / 单价',
+  },
 ]
+const features = [
+  { id: 'cleaning', name: '序时账清洗', description: '模型判业务桶', needs: ['ledger'], upstream_optional: ['contra'], stages: [] },
+  { id: 'cashflow', name: '现金流量表编写', description: '桶+方向 → 项目', needs: ['ledger'], upstream_optional: ['cleaning'], stages: [] },
+  { id: 'contra', name: '对方科目分析', description: '拆一对一', needs: ['ledger'], stages: [] },
+  { id: 'entry_test', name: '会计分录测试', description: '异常打分', needs: ['ledger'], upstream_optional: ['cleaning'], stages: [] },
+  { id: 'bank_merge', name: '银行流水合并', description: '多份流水合成规范表', needs: ['bank'], stages: [] },
+]
+const datasetsOf = (name, rows) => ([{
+  kind: 'ledger',
+  files: [{ filename: name, file: `/tmp/${name}` }],
+  mapping: { voucher_id: '凭证号' },
+  combo: { ok: true, rows, l1_patterns: 136, l1l2_patterns: 402 },
+}])
 const tasks = [
   {
-    id: 'task_a', name: '11 月账', filename: '序时账1.xlsx', domain: 'ledger',
-    mapping: { voucher_id: '凭证号' }, created_at: '2026-11-13T02:00:00Z',
+    id: 'task_a', name: '11 月账', kinds: ['ledger'],
+    datasets: datasetsOf('序时账1.xlsx', 11604),
+    created_at: '2026-11-13T02:00:00Z',
     combo: { ok: true, rows: 11604, l1_patterns: 136, l1l2_patterns: 402 },
     session: 'session-abc',
     runs: {
@@ -72,8 +98,9 @@ const tasks = [
     },
   },
   {
-    id: 'task_b', name: '全年账', filename: '序时账-全年.xlsx', domain: 'ledger',
-    mapping: {}, created_at: '2026-11-12T02:00:00Z', combo: { ok: false }, runs: {},
+    id: 'task_b', name: '全年账', kinds: ['ledger'],
+    datasets: datasetsOf('序时账-全年.xlsx', 0),
+    created_at: '2026-11-12T02:00:00Z', combo: { ok: false }, runs: {},
   },
 ]
 const api = {
@@ -88,38 +115,42 @@ const env = {
   ready: { basic: true, model: true }, pythonVersion: '3.13.5',
   venv: { exists: true }, packages: { torch: { version: '2.13.0+cu126' } }, torchCuda: '12.6',
 }
-const stateOf = (feature) => I.featureState(t, feature, { env, task: tasks[0], features })
+const stateOf = (feature) => I.featureState(t, feature, { env, task: tasks[0], features, kinds })
 
-// ── ① 跨层功能：当前的账务任务里也要画出来（藏了就等于功能不存在）──
-const layerDomains = [
-  { id: 'ledger', name: '序时账处理' }, { id: 'bank', name: '银行流水核对' },
-  { id: 'cost', name: '成本计算' },
-]
-const crossBankFeature = {
+// ── ① 缺资料的功能：当前工作区只有账，核对还要流水（藏了等于功能不存在）──
+const bankFeature = {
   id: 'bank_match', name: '银行流水匹配', description: '一份账 + 一份流水对照',
-  domain: 'bank', available: true, stages: [],
+  needs: ['ledger', 'bank'], upstream_required: ['bank_merge'], available: true, stages: [],
 }
-const crossCostFeature = { id: 'cost', name: '成本计算', description: '占位', domain: 'cost', available: false, stages: [] }
+const crossCostFeature = { id: 'cost', name: '成本计算', description: '占位', needs: ['purchase'], available: false, stages: [] }
 
-const bankState = I.featureState(t, crossBankFeature, {
-  env, task: tasks[0], features, domains: layerDomains,
+const bankState = I.featureState(t, bankFeature, {
+  env, task: tasks[0], features, kinds,
 })
-check(bankState.disabled && bankState.startDisabled, '跨层的功能卡还能点进去开跑')
-check(bankState.chip === '换个任务', '跨层功能卡没有说"换个任务"')
-check(bankState.note.includes('银行流水核对') && bankState.note.includes('11 月账'),
-  '跨层提示没说清要建哪一层、当前是哪一份账')
+check(bankState.disabled && bankState.startDisabled, '缺资料的功能卡还能点进去开跑')
+check(bankState.chip === '缺资料', '缺资料的功能卡没说"缺资料"')
+check(bankState.note.includes('银行流水'), '缺资料的提示没点名缺哪一类')
+check((bankState.missingKinds || []).includes('bank'), '没给出缺的是哪类资料')
 const bankTile = render(React.createElement(I.FeatureTile, {
-  feature: crossBankFeature, state: bankState, active: false, onOpen() {},
+  feature: bankFeature, state: bankState, active: false, onOpen() {},
 }))
-check(bankTile.includes('银行流水匹配') && bankTile.includes('换个任务'), '账务任务下看不到银行流水匹配')
-check(bankTile.includes('jw-tile off'), '跨层功能卡没有置灰')
+check(bankTile.includes('银行流水匹配') && bankTile.includes('缺资料'), '功能列表里看不到银行流水匹配')
+check(bankTile.includes('jw-tile off'), '缺资料的功能卡没有置灰')
 
-const costState = I.featureState(t, crossCostFeature, {
-  env, task: tasks[0], features, domains: layerDomains,
-})
+// 有流水的工作区：资料齐了就不再挡
+const withBank = { ...tasks[0], kinds: ['ledger', 'bank'], datasets: [
+  ...tasks[0].datasets,
+  { kind: 'bank', files: [{ filename: '建行.xlsx', file: '/tmp/建行.xlsx' }], mapping: {}, combo: null },
+] }
+const bankReady = I.featureState(t, bankFeature, { env, task: withBank, features, kinds })
+// 资料齐了，但硬依赖「银行流水合并」还没跑：这时候该挡在"先跑合并"，不是"缺资料"
+check(bankReady.chip === '依赖未完成', `资料齐了却报缺资料：${bankReady.chip}`)
+check(bankReady.note.includes('银行流水合并'), '硬依赖提示没点名要先跑哪个功能')
+
+const costState = I.featureState(t, crossCostFeature, { env, task: tasks[0], features, kinds })
 check(costState.chip === '未接入', '成本计算的占位卡又没了')
-const noTaskBank = I.featureState(t, crossBankFeature, { env, task: null, features, domains: layerDomains })
-check(noTaskBank.chip === '还没建任务', '没有任务时功能卡状态说错了')
+const noTaskBank = I.featureState(t, bankFeature, { env, task: null, features, kinds })
+check(noTaskBank.chip === '还没建任务', '没有工作区时功能卡状态说错了')
 
 // ── ② 功能框：只有名字 + 状态，不带描述 ──
 const tile = render(React.createElement(I.FeatureTile, {
@@ -360,42 +391,40 @@ check(top.topPad + (top.last - top.first) * 26 + top.bottomPad === TOTAL * 26,
 const huge = I.windowOf({ scrollTop: 99999999, boxH: BOX, headH: HEAD, total: 40 })
 check(huge.last === 40 && huge.first <= 40, '总行数比一屏还少时窗口算飞了')
 
-// ── ⑦ 新建任务：按域声明的输入角色渲染上传槽（银行流水核对要两份）──
-// 前端不写死"一份账"：`domain.inputs` 说几份就几份，每份各认各的字段。
-const bankDomain = {
-  id: 'bank', name: '银行流水核对', description: '一份序时账 + 一份银行流水',
-  inputs: [
-    { role: 'ledger', label: '序时账', hint: '凭证号 / 一级科目 / 借方 / 贷方' },
-    { role: 'bank', label: '银行流水', hint: '交易日期 / 交易方 / 收入 / 支出' },
-  ],
-  features: ['bank_match'],
-}
-const bankFeature = {
-  id: 'bank_match', name: '银行流水匹配', domain: 'bank', available: true,
-  inputs: [{ role: 'ledger', label: '序时账' }, { role: 'bank', label: '银行流水' }],
-  stages: [],
+// ── ⑦ 新建工作区：先问"这批是什么"，再按那类资料的门槛配字段 ──
+const bankMatchFeature = {
+  id: 'bank_match', name: '银行流水匹配', available: true,
+  needs: ['ledger', 'bank'], upstream_required: ['bank_merge'], stages: [],
 }
 const createForm = render(React.createElement(I.TaskCreate, {
-  api, t, domains: [bankDomain], features: [bankFeature], initialDomain: 'bank',
+  api, t, kinds, features: [bankMatchFeature, ...features], initialKind: 'bank',
   onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
 }))
-check(createForm.includes('上传序时账') && createForm.includes('上传银行流水'),
-  '两个输入角色没有各给一个上传槽')
-check(createForm.includes('还差：序时账、银行流水'),
-  '没提示还差哪几份文件（两份都没传时）')
+check(createForm.includes('这批是什么资料？'), '新建页没先问这批是什么')
+check(createForm.includes('序时账') && createForm.includes('银行流水') && createForm.includes('采购明细'),
+  '资料类型卡片不全')
+check(createForm.includes('必须 8 字段'), '序时账卡没写门槛字段数')
+check(createForm.includes('必须 5 字段'), '流水卡没写门槛字段数')
+check(createForm.includes('上传银行流水'), '选了流水类型却没有上传入口')
+check(!createForm.includes('上传序时账'), '选了流水类型还多出一个账的上传槽')
 
-const ledgerDomain = {
-  id: 'ledger', name: '序时账处理',
-  inputs: [{ role: 'ledger', label: '序时账', hint: '凭证号 / 一级科目 / 借方 / 贷方' }],
-  features: ['cleaning'],
-}
-const singleFeature = { id: 'cleaning', name: '序时账清洗', domain: 'ledger', available: true, stages: [] }
+const singleFeature = { id: 'cleaning', name: '序时账清洗', needs: ['ledger'], available: true, stages: [] }
 const singleForm = render(React.createElement(I.TaskCreate, {
-  api, t, domains: [ledgerDomain], features: [singleFeature], initialDomain: 'ledger',
+  api, t, kinds, features: [singleFeature], initialKind: 'ledger',
   onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
 }))
-check(singleForm.includes('上传序时账'), '单输入域的上传槽没了')
-check(!singleForm.includes('上传银行流水'), '单输入域多出了一个流水槽')
+check(singleForm.includes('上传序时账'), '选了账类型却没有上传入口')
+check(!singleForm.includes('上传银行流水'), '选了账类型却多出一个流水槽')
+check(singleForm.includes('至少要先加一份资料'), '没提示"至少要有一份资料"')
+
+// 给已有工作区加资料：已经有账了，账那张卡要写"已添加"、点不动
+const addForm = render(React.createElement(I.TaskCreate, {
+  api, t, kinds, features: [singleFeature], task: tasks[0],
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(addForm.includes('给「11 月账」加资料'), '加资料页没说给哪个工作区加')
+check(addForm.includes('已添加'), '已有的资料类型没标"已添加"')
+check(addForm.includes('禁用') || addForm.includes('disabled'), '已有的资料卡片还能再点')
 
 console.log(failures.length
   ? `\n${failures.map((item) => `FAIL ${item}`).join('\n')}`
