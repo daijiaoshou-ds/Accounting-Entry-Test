@@ -149,6 +149,7 @@ window.__ModuleLoader__.load({
         localPath: '例如 case/序时账1.xlsx',
         inspect: '读表并确认字段',
         inspecting: '读表中…',
+        uploading: '正在上传…',
         mapping: '字段映射',
         mappingHint: '必需字段认不全就没法开始',
         required: '必需',
@@ -393,6 +394,7 @@ window.__ModuleLoader__.load({
         localPath: 'e.g. case/journal1.xlsx',
         inspect: 'Read and confirm fields',
         inspecting: 'Reading…',
+        uploading: 'Uploading…',
         mapping: 'Field mapping',
         mappingHint: 'Required fields must all be mapped to start',
         required: 'required',
@@ -1177,10 +1179,17 @@ window.__ModuleLoader__.load({
 .jw-tab:hover{color:var(--jw-ink)}
 .jw-tab.on{color:var(--jw-brand);border-bottom-color:var(--jw-brand);font-weight:600}
 .jw-drop{display:block;border:1px dashed var(--jw-line-strong);border-radius:14px;
-  padding:22px;text-align:center;cursor:pointer;background:var(--jw-sunken);
+  padding:18px 22px;text-align:center;cursor:pointer;background:var(--jw-sunken);
   font-size:13.5px;
   transition:border-color .22s var(--jw-ease),background .22s var(--jw-ease)}
 .jw-drop:hover{border-color:var(--jw-brand);background:var(--jw-brand-soft)}
+/* 正在上传/读表：整块不接点击也不接拖拽，免得连点两次传两遍 */
+.jw-drop.busy{pointer-events:none;opacity:.78}
+.jw-drop.busy .jw-drop-icon{color:var(--jw-brand)}
+.jw-drop-alt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.jw-pickfolder{cursor:pointer}
+.jw-filecard{border:1px solid var(--jw-line);border-radius:12px;padding:10px 12px;
+  margin-top:10px;background:var(--jw-sunken)}
 /* 一个输入角色一块：账务层只有一块，银行流水核对是两块（账 + 流水）。
    分隔线用虚线，读起来是"同一张表单里的两段"，不是两个独立卡片。 */
 .jw-inputblock{border-top:1px dashed var(--jw-line-strong);padding-top:12px;margin-top:12px}
@@ -1646,6 +1655,7 @@ window.__ModuleLoader__.load({
       info: 'M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM12 11v5M12 8v.01',
       clock: 'M12 4.5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zM12 8.5V12l2.8 1.8',
       file: 'M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4',
+      folder: 'M4 6.5h5.5l2 2.5H20v10.5H4z',
       sheet: 'M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 12h6M9 15.5h4',
       table: 'M4 5.5h16v13H4zM4 10h16M9.5 5.5v13',
       download: 'M12 4.5v11M7.5 11.5L12 16l4.5-4.5M5 19.5h14',
@@ -2757,22 +2767,23 @@ window.__ModuleLoader__.load({
      * 要换数据就新建工作区，不做替换 / 追加两套分支。
      */
     function TaskCreate({ api, t, kinds, features, task, initialKind,
-                          onCreated, onCancel, onError, setBusy, busy }) {
+                          onCreated, onCancel, onError, setBusy, busy, preset }) {
       const adding = !!task
+      // preset：只给离线预览/断言用——把某一屏的内部状态直接摆出来（真实流程不传）
       // 先说这批是什么：类型决定按哪套字段认列（账看借方/贷方，流水看收入/支出）
       const [wanted, setWanted] = useState(String(initialKind || ""))
       // 拖进来、还没确认的文件（一个类型一份资料，可以是多份文件）
-      const [staged, setStaged] = useState(null)
+      const [staged, setStaged] = useState(preset?.staged || null)
       // 正在配的那份资料：{kind, entries: [{key, uploaded, inspect, sheets, mapping}]}
-      const [pending, setPending] = useState(null)
+      const [pending, setPending] = useState(preset?.pending || null)
       // 已经确认、等着建工作区的资料：[{kind, files, mapping, rows}]
-      const [ready, setReady] = useState([])
+      const [ready, setReady] = useState(preset?.ready || [])
       const [name, setName] = useState("")
       const [working, setWorking] = useState("")     // 正在上传/读表的 kind
       const [drag, setDrag] = useState(false)
       const [adjust, setAdjust] = useState(false)
       // 配账时归一化之后仍不是标准一级科目的写法：先让人对一遍，再往下跑
-      const [align, setAlign] = useState(null)
+      const [align, setAlign] = useState(preset?.align || null)
 
       const kindOf = useCallback(
         (id) => (kinds || []).find((item) => item.id === id) || null, [kinds])
@@ -3300,7 +3311,7 @@ window.__ModuleLoader__.load({
         // 这块本身就是一个 <label>：点它等于点里面的 file input，拖进来也能接。
         // 不要再把 input 挪到外面——那样"点上传文件"就没反应了（只剩拖拽可用）。
         h("label", {
-          className: `jw-drop${drag ? " drag" : ""}`,
+          className: `jw-drop${drag ? " drag" : ""}${working ? " busy" : ""}`,
           onDragOver: (event) => { event.preventDefault(); setDrag(true) },
           onDragLeave: () => setDrag(false),
           onDrop: async (event) => {
@@ -3313,27 +3324,31 @@ window.__ModuleLoader__.load({
         },
         h("input", {
           type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
-          style: { display: "none" },
+          disabled: !!working, style: { display: "none" },
           onChange: (event) => {
             stageFiles(event.target.files)
             event.target.value = ""
           },
         }),
-        h(Icon, { name: "upload", size: 22, className: "jw-drop-icon" }),
+        h(Icon, {
+          name: working ? "loader" : "upload", size: 22,
+          className: `jw-drop-icon${working ? " spin" : ""}`,
+        }),
         // 还没选类型时别写"上传序时账"：那会让人以为必须先传账
-        h("div", null, fill(t("uploadTo"), { name: (spec && spec.label) || t("anyFile") })),
+        h("div", null, working
+          ? (working === "upload" ? t("uploading") : t("inspecting"))
+          : fill(t("uploadTo"), { name: (spec && spec.label) || t("anyFile") })),
         h("div", { className: "jw-muted jw-small" },
           !spec ? t("uploadHintAny")
             : (spec.many ? t("uploadHintMany") : t("uploadHint")))),
-        h("div", { className: "jw-row", style: { marginTop: 8, gap: 8 } },
+        h("div", { className: "jw-drop-alt" },
           h("span", { className: "jw-muted jw-small" }, t("orPick")),
           // 文件夹入口单独一个按钮（上面那块是"选文件"）
-          h("label", {
-            className: "jw-btn jw-btn-ghost jw-btn-tiny", style: { cursor: "pointer" },
-          },
-          t("chooseFolder"),
+          h("label", { className: "jw-btn jw-btn-ghost jw-btn-tiny jw-pickfolder" },
+          h(Icon, { name: "folder", size: 14 }), t("chooseFolder"),
           h("input", {
             type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
+            disabled: !!working,
             webkitdirectory: "", directory: "", style: { display: "none" },
             onChange: (event) => {
               stageFiles(event.target.files)
@@ -3426,11 +3441,7 @@ window.__ModuleLoader__.load({
 
           perSheet
             ? pending.entries.map((entry) => h("div", {
-              key: entry.key,
-              style: {
-                border: "1px solid rgba(0,0,0,.10)", borderRadius: 8,
-                padding: "8px 10px", marginTop: 10,
-              },
+              key: entry.key, className: "jw-filecard",
             },
             h("div", { className: "jw-row" },
               h("strong", null, entry.uploaded.name),
@@ -3462,7 +3473,8 @@ window.__ModuleLoader__.load({
               onClick: confirmDataset,
             }, t("addToWorkspace")))),
 
-        h("div", { className: "jw-actions" },
+        // 正在配一份资料时把这条收起来：同一屏只留一个主按钮
+        !pending && h("div", { className: "jw-actions" },
           ready.length === 0 && !adding && h("span", { className: "jw-muted jw-small" },
             t("needOneDataset")),
           h("button", {
@@ -4200,18 +4212,16 @@ window.__ModuleLoader__.load({
       }
 
       if (view === 'new') {
-        body.push(h(Detail, {
-          title: t('taskNew'),
-          hint: task ? task.name : '',
-          t,
-          onBack: () => { setView('home'); setJobId(''); setJob(null); setReview(null) },
-        },
-        h(TaskCreate, {
+        // 不再套 Detail：TaskCreate 自己带标题和「返回」，套两层会出现两个返回、两个标题
+        body.push(h(TaskCreate, {
           api, t, busy, setBusy,
           kinds, features,
-          task: view === 'new' && addTo ? (tasks.find((item) => item.id === addTo) || null) : null,
+          task: addTo ? (tasks.find((item) => item.id === addTo) || null) : null,
           initialKind: createKind,
-          onCancel: () => { setView('home'); setCreateKind(''); setAddTo('') },
+          onCancel: () => {
+            setView('home'); setCreateKind(''); setAddTo('')
+            setJobId(''); setJob(null); setReview(null)
+          },
           onError: setError,
           // 先用回包里的任务顶上，再拉一次清单：拉清单失败时它也已经在了
           onCreated: async (created) => {
@@ -4224,7 +4234,7 @@ window.__ModuleLoader__.load({
             setCreateKind('')
             setAddTo('')
           },
-        })))
+        }))
       }
 
       /** 在这个功能里开工：用**当前工作区**的资料跑这一个功能。 */
