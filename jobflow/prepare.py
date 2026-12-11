@@ -126,7 +126,8 @@ def read_plan(plan_path: str | Path):
          "mapping": {"voucher_id": "凭证号", …}}
 
     同一组（同表头）的表列名必须完全一致；纵向拼时按第一张表的列序对齐。
-    原列原序保留——写回仍按行号回连，不做标准列改造（P3）。
+    原列原序保留——写回仍按行号回连，不做标准列改造，也不猜“列名不同但意思
+    相同”（只差一两个字的列名，语义可能完全不同）。
     """
     import journal_io
 
@@ -171,8 +172,8 @@ def read_plan(plan_path: str | Path):
     for frame, label in zip(frames, labels):
         if {str(column) for column in frame.columns} != set(base):
             raise ValueError(
-                f"{label} 的列名和第一张表不一致：同一组只能拼同表头的表"
-                "（跨表头标准列是 P3，还没做）")
+                f"{label} 的列名和第一张表不一致：同一组只能拼同表头的表。"
+                "列名不同就是不同结构，不做语义合并（即使只差一两个字）。")
     combined = pd.concat(
         [frame.reindex(columns=base) for frame in frames], ignore_index=True)
 

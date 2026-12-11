@@ -522,10 +522,27 @@ check(/<input[^>]*type="number"[^>]*value="3"/.test(scannedForm),
   '表头行输入没带上探测到的行号')
 check(scannedForm.includes('表头待确认'), '表头没把握时没有提示人确认')
 check(scannedForm.includes('必需字段已识别 8/8'), '账的映射没显示已齐')
+check(/<option value="ledger"[^>]*disabled/.test(scannedForm),
+  '已经有一组账时，其他组不能再选账')
 check(/<button[^>]*class="jw-btn jw-btn-primary"[^>]*>加入工作区/.test(scannedForm),
   '配好之后没有「加入工作区」按钮')
 check(!/<button[^>]*class="jw-btn jw-btn-primary"[^>]*disabled/.test(scannedForm),
   '配好之后「加入工作区」还是灰的')
+
+// 两个账组（表头结构不同）：不猜语义，页面直接拦住
+const secondLedger = {
+  ...ledgerGroup,
+  id: 'g-ledger2',
+  signature: 'sig-ledger2',
+  sheets: [sheetOf('3月', LEDGER_COLS)],
+}
+const doubleLedgerForm = render(React.createElement(I.DatasetAdd, addProps({
+  preset: { staged: stagedFiles, groups: [ledgerGroup, secondLedger] },
+})))
+check(doubleLedgerForm.includes('一个工作区只能选一组序时账'),
+  '两个账组没有提示"只能选一组"')
+check(/<button[^>]*class="jw-btn jw-btn-primary"[^>]*disabled/.test(doubleLedgerForm),
+  '两个账组时「加入工作区」不该能点')
 
 // 已有的类型不能再选（同类型一个工作区一份）
 const takenForm = render(React.createElement(I.DatasetAdd, addProps({

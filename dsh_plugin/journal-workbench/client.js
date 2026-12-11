@@ -139,6 +139,7 @@ window.__ModuleLoader__.load({
         uploadFirst: '先传文件；类型等扫完再选',
         scanning: '正在识别表头…',
         needOneGroup: '至少给一组选类型、配齐字段，才能加进这个工作区',
+        oneLedgerGroup: '账只支持同表头：一个工作区只能选一组序时账；列名不同的账请分开建工作区',
         noUsableFiles: '这些文件里没有能读的表（只支持 xlsx / xls / xlsm / csv）',
         tooManyFiles: '一次最多 {n} 份；整本账请先合成一份，别把整个目录拖进来',
         kindsMissing: '后端还没返回资料类型。这次改的是 Host 侧代码：把插件关掉再打开一次，然后刷新这个页面（只刷新页面不够）。',
@@ -418,6 +419,7 @@ window.__ModuleLoader__.load({
         uploadFirst: 'Upload first; pick the kind after the scan',
         scanning: 'Detecting headers…',
         needOneGroup: 'Give at least one group a kind and a complete mapping to add it here',
+        oneLedgerGroup: 'A ledger has one header structure per workspace; different headers need separate workspaces',
         noUsableFiles: 'No readable tables in these files (only xlsx / xls / xlsm / csv)',
         tooManyFiles: 'At most {n} files at once; merge multi-month ledgers first',
         kindsMissing: 'The backend did not return dataset kinds. Host-side code changed — disable and re-enable the plugin, then reload this page.',
@@ -3055,6 +3057,11 @@ window.__ModuleLoader__.load({
           })
           return
         }
+        if (kind === "ledger"
+            && groups.some((group) => group.id !== id && group.kind === "ledger")) {
+          onError(t("oneLedgerGroup"))
+          return
+        }
         const group = groups.find((item) => item.id === id)
         if (!group) return
         setWorking(id)
@@ -3247,6 +3254,9 @@ window.__ModuleLoader__.load({
 
       const groupCard = (group) => {
         const included = group.sheets.filter((sheet) => sheet.include).length
+        // 账只允许一组表头：已经有一组账时，别的组不能再选账
+        const ledgerTaken = taken.has("ledger")
+          || groups.some((item) => item.id !== group.id && item.kind === "ledger")
         return h("div", { key: group.id, className: "jw-filecard" },
           h("div", { className: "jw-row" },
             h(Icon, { name: "table", size: 15 }),
@@ -3260,7 +3270,9 @@ window.__ModuleLoader__.load({
             },
             h("option", { value: "" }, t("ignoreGroup")),
             (kinds || []).map((item) => h("option", {
-              key: item.id, value: item.id, disabled: taken.has(item.id),
+              key: item.id, value: item.id,
+              disabled: taken.has(item.id)
+                || (item.id === "ledger" && ledgerTaken),
             }, `${item.label}${taken.has(item.id) ? ` · ${t("kindAdded")}` : ""}`)))),
           h("div", { className: "jw-muted jw-small", style: { marginTop: 4 } },
             group.columns.slice(0, 8).join(" · ")
@@ -3286,7 +3298,10 @@ window.__ModuleLoader__.load({
           }
         }
       }
-      const canCreate = !!selected.length && gaps.length === 0 && !working
+      const ledgerCount = selected.filter((group) => group.kind === "ledger").length
+      const oneLedger = ledgerCount <= 1
+      const canCreate = !!selected.length && gaps.length === 0
+        && oneLedger && !working
 
       const flowAt = working === "upload" || working === "scan" ? 1
         : canCreate ? 3
@@ -3508,6 +3523,9 @@ window.__ModuleLoader__.load({
 
         gaps.length > 0 && h("div", { className: "jw-chip warn", style: { marginTop: 8 } },
           fill(t("needFields"), { labels: gaps.map((item) => item.label).join("、") })),
+
+        !oneLedger && h("div", { className: "jw-chip warn", style: { marginTop: 8 } },
+          t("oneLedgerGroup")),
 
         h("div", { className: "jw-footer" },
           h("span", { className: "jw-spacer" }),

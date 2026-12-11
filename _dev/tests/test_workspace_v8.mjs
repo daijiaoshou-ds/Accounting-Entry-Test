@@ -287,6 +287,41 @@ print(len(pd.read_parquet(sys.argv[1])))
   }
   check(atomic.includes('缺必须字段'), `坏流水该拦下：${atomic}`)
   check(readdirSync(join(jobs, '.tasks')).length === beforeTasks, '半批失败后目录没删')
+
+  // ⑩ 列名不同就是不同结构：即使只差一两个字，也不猜“意思相同”
+  const otherLedger = {
+    kind: 'ledger', signature: 'sig-other-ledger',
+    columns: ['凭证编号', '记账日期', '科目编码', '科目名称', '摘要',
+              '借方', '贷方', '制单'],
+    mapping: {
+      voucher_id: '凭证编号', date: '记账日期', subject_l1: '科目编码',
+      subject_l2: '科目名称', summary: '摘要', debit: '借方', credit: '贷方',
+      maker: '制单',
+    },
+    sheets: [{
+      file: build, name: '1月', header_row: 3, header_rows: 1,
+      include: true, hidden: false,
+      columns: ['凭证编号', '记账日期', '科目编码', '科目名称', '摘要',
+                '借方', '贷方', '制单'],
+    }],
+  }
+  let cross = ''
+  try {
+    await tasks.save(null, {
+      name: '跨表头',
+      groups: [
+        { kind: 'ledger', signature: ledgerGroup.signature,
+          columns: ledgerGroup.columns, mapping: ledgerMap.mapping, sheets: ledgerSheets },
+        otherLedger,
+      ],
+    })
+  } catch (error) {
+    cross = error.message
+  }
+  check(cross.includes('不同结构') && cross.includes('语义合并'),
+    `列名不同该拒绝且不做语义合并：${cross}`)
+  check(readdirSync(join(jobs, '.tasks')).length === beforeTasks,
+    '跨表头被拒后目录没删')
 }
 
 run().then(() => {

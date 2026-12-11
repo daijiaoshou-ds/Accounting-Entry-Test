@@ -366,7 +366,8 @@ function normalizeIncoming(payload) {
 
 /**
  * 同一批里的组：同 kind + 同签名的并成一组（12 个月一次传就是一组）；
- * 账只允许同表头 union，列名不同的两组是 P3，直接拒绝，不做半批。
+ * 账只允许同表头 union：完整列名一模一样才拼。列名不同就是不同结构——
+ * 不做“看起来意思相同”的语义合并（只差一两个字的列名，语义可能完全不同）。
  */
 function mergeGroups(groups, legacy) {
   if (legacy) {
@@ -398,7 +399,9 @@ function mergeGroups(groups, legacy) {
   }
   const ledgers = out.filter((group) => group.kind === 'ledger')
   if (ledgers.length > 1) {
-    throw new Error('账暂时只支持同表头的多张表；跨表头（列名不同）是 P3，还没做。')
+    throw new Error('账只支持同表头（完整列名一模一样）的多张表。'
+      + '列名不同就是不同结构，不做语义合并（只差一两个字也可能语义完全不同）。'
+      + '请先把账导出成同一套列名，或分开建工作区。')
   }
   return out
 }
@@ -974,7 +977,7 @@ function ledgerPlan(doc) {
   const mapping = groups[0].mapping || {}
   for (const group of groups.slice(1)) {
     if (JSON.stringify(group.mapping || {}) !== JSON.stringify(mapping)) {
-      throw new Error('账的多个组映射不一致：跨表头的账还没做（P3）')
+      throw new Error('账的多个组映射不一致：不同表头的账不能拼成一份（不做语义合并）')
     }
   }
   return { kind: 'ledger', sheets: rows, mapping }
