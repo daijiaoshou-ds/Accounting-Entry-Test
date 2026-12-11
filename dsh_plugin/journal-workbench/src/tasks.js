@@ -427,6 +427,20 @@ export function createTasks({ settings }) {
     // --gate：按序时账门槛（所有功能的必须字段并集）再校验一遍。页面拦过一次，
     // 这是服务端那一道，免得直连接口建出一份"所有功能都跑不动"的工作区。
     const args = ['prepare', file, '--out', out, '--gate']
+    // 加资料时确认过的读法：表头在第几行 / 读哪张表。给了就按那一行读——
+    // 让 prepare 再自己找一遍，可能找出另一个表头行，配出来的账和人对过的
+    // 不是同一份。
+    const options = (dataset.files[0] && dataset.files[0].options) || {}
+    if (options.sheet !== undefined && options.sheet !== null && options.sheet !== '') {
+      args.push('--sheet', String(options.sheet))
+    }
+    if (options.header_row !== undefined && options.header_row !== null
+        && options.header_row !== '') {
+      args.push('--header-row', String(Number(options.header_row)))
+    }
+    if (options.header_rows && Number(options.header_rows) > 1) {
+      args.push('--header-rows', String(Number(options.header_rows)))
+    }
     if (dataset.mapping && Object.keys(dataset.mapping).length) {
       const tmp = join(folder, dataset.kind, '.mapping.json')
       writeFileSync(tmp, JSON.stringify(dataset.mapping), 'utf8')

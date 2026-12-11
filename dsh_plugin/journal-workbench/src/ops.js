@@ -158,7 +158,8 @@ export function createOps(settings, runner, notifier, tasks) {
     return clamp(formatFeatures(value))
   }
 
-  async function inspect({ file, feature, kind, role, bank }, agent) {
+  async function inspect({ file, feature, kind, role, bank, sheet, header_row,
+                           header_rows }, agent) {
     // 银行流水核对要两份表：给 `bank` 就一次看两份，各自用自己那份字段空间
     // （账看借方/贷方，流水看收入/支出），不混在同一张映射表里。
     if (bank) {
@@ -168,7 +169,8 @@ export function createOps(settings, runner, notifier, tasks) {
       parts.push(await inspectRaw({ ...base, file: bank, kind: 'bank' }, agent))
       return clamp(formatInspect({ inputs: parts }))
     }
-    return clamp(formatInspect(await inspectRaw({ file, feature, kind, role }, agent)))
+    return clamp(formatInspect(await inspectRaw(
+      { file, feature, kind, role, sheet, header_row, header_rows }, agent)))
   }
 
   /** 和 `inspect` 同一个动作，只是把原始 JSON 交出去（页面要用它画映射表）。 */

@@ -500,6 +500,33 @@ check(singleForm.includes('上传序时账'), '选了账类型却没有上传入
 check(!singleForm.includes('上传银行流水'), '选了账类型却多出一个流水槽')
 check(singleForm.includes('先选一类资料'), '没提示"要先选一类资料"')
 
+// 读法不是流水专有：账 / 采购明细也要能改表头行（真实导出常在标题行之后）
+const ledgerPending = {
+  kind: 'ledger',
+  entries: [{
+    key: 'f0', uploaded: { name: '账.xlsx', path: '/tmp/账.xlsx' },
+    inspect: {
+      required: [{ key: 'voucher_id', label: '凭证号', required: true }],
+      optional: [], header_row: 3, header_rows: 1, header_confident: false,
+      columns: ['凭证号'], rows: 2, preview: [], missing: [],
+      suggested_mapping: { voucher_id: '凭证号' },
+    },
+    sheets: {},
+    mapping: { voucher_id: '凭证号' },
+  }],
+}
+const ledgerForm = render(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features: [singleFeature], task: emptyTask, initialKind: 'ledger',
+  preset: { pending: ledgerPending },
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(ledgerForm.includes('表头行'), '单表资料（账）没有表头行输入')
+check(/<input[^>]*type="number"[^>]*value="3"/.test(ledgerForm),
+  '表头行输入没带上探测到的行号')
+check(ledgerForm.includes('表头待确认'), '表头没把握时没有提示人确认')
+check((ledgerForm.match(/<button[^>]*>\s*加入工作区\s*<\/button>/g) || []).length === 1,
+  '单表资料也要一个「加入工作区」按钮')
+
 // ── ⑨ 这一页的反馈：进度线、上传中、缺什么 ──
 check(createForm.includes('选资料类型') && createForm.includes('上传文件')
   && createForm.includes('确认字段') && createForm.includes('加入工作区'),

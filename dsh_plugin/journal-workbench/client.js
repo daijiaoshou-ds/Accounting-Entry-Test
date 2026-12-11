@@ -141,6 +141,7 @@ window.__ModuleLoader__.load({
         removeFile: '移除',
         sheetName: '（默认表）',
         headerRow: '表头行',
+        headerHint: '表头不在第一行时改这里，列会按新行重认',
         sheetsTotal: '{n} 张表',
         sheetBad: '缺 {labels}',
         sheetCheck: '表头待确认',
@@ -407,6 +408,7 @@ window.__ModuleLoader__.load({
         removeFile: 'Remove',
         sheetName: '(default sheet)',
         headerRow: 'Header row',
+        headerHint: 'If the header is not on the first row, change it here',
         sheetsTotal: '{n} sheets',
         sheetBad: 'Missing {labels}',
         sheetCheck: 'Check header',
@@ -2924,6 +2926,8 @@ window.__ModuleLoader__.load({
           out[item.sheet || ""] = {
             include: !!item.include,
             header_row: item.header_row === undefined ? 0 : item.header_row,
+            // 列是从哪一行读出来的：改表头行时对比它，值没变就不重读一遍大文件
+            read_row: item.header_row === undefined ? 0 : item.header_row,
             header_rows: item.header_rows || 1,
             mapping: { ...(item.mapping || {}) },
             confident: item.confident !== false,
@@ -2956,6 +2960,8 @@ window.__ModuleLoader__.load({
               uploaded: up,
               inspect,
               sheets: sheetsFrom(inspect),
+              // 账 / 采购：当前列是按哪一行读出来的。改表头行时据此判断要不要重读
+              read_row: inspect.header_row === undefined ? 0 : inspect.header_row,
               mapping: { ...(inspect.suggested_mapping || {}) },
             })
           }
@@ -3034,18 +3040,34 @@ window.__ModuleLoader__.load({
         patchEntry(key, { mapping })
       }
 
-      // 改表头行之后要按新行号重读这张表：列变了，旧映射可能对不上
+      // 改表头行之后要按新行号重读这张表：列变了，旧映射可能对不上。
+      // 流水是一张表一行（sheet 给了才走那半）；账 / 采购明细只有一张表。
       const reprobe = useCallback(async (key, sheet, headerRow) => {
         const entry = pending?.entries.find((item) => item.key === key)
         if (!entry) return
-        const cfg = entry.sheets[sheet] || {}
-        const row = headerRow === undefined ? cfg.header_row : Number(headerRow)
+        const bankLike = kindOf(pending.kind)?.reader === "bank"
+        const cfg = bankLike ? (entry.sheets[sheet] || {}) : {}
+        const fallback = bankLike ? cfg.header_row : entry.inspect?.header_row
+        const row = headerRow === undefined || headerRow === ""
+          ? fallback : Number(headerRow)
         setWorking(pending.kind)
         onError("")
         try {
-          const data = await api.post("/inspect", {
-            file: entry.uploaded.path, kind: pending.kind, sheet, header_row: row,
-          })
+          const payload = {
+            file: entry.uploaded.path, kind: pending.kind, header_row: row,
+          }
+          if (bankLike) payload.sheet = sheet
+          const data = await api.post("/inspect", payload)
+          if (!bankLike) {
+            // 单表：列整组变了，旧映射留着只会指向不存在的列
+            patchEntry(key, {
+              inspect: data.inspect,
+              read_row: data.inspect.header_row === undefined
+                ? 0 : data.inspect.header_row,
+              mapping: { ...(data.inspect.suggested_mapping || {}) },
+            })
+            return
+          }
           const fresh = sheetsFrom(data.inspect)
           // 重探只换这一张的列；别的表上人勾的「参与」要留着
           for (const [sheetName, old] of Object.entries(entry.sheets)) {
@@ -3053,11 +3075,20 @@ window.__ModuleLoader__.load({
           }
           patchEntry(key, { inspect: data.inspect, sheets: fresh })
         } catch (error) {
+          // 重读失败：表头行退回"上一次真读出来的行"，别让页面拿着一个没读成功的
+          // 行号去提交——那会变成"列是旧的、行号是新的"。
+          if (bankLike) {
+            patchSheet(key, sheet, { header_row: cfg.read_row ?? 0 })
+          } else {
+            patchEntry(key, {
+              inspect: { ...entry.inspect, header_row: entry.read_row ?? 0 },
+            })
+          }
           onError(`${t("loadFailed")}: ${error.message}`)
         } finally {
           setWorking("")
         }
-      }, [api, onError, pending, t])
+      }, [api, kindOf, onError, pending, t])
 
       /** 这份资料还缺哪些必须字段（门槛来自声明，不在这写）。 */
       const gapsOf = (state) => {
@@ -3127,7 +3158,14 @@ window.__ModuleLoader__.load({
           rows,
           files: pending.entries.map((entry) => ({
             file: entry.uploaded.path,
-            options: perSheet ? { sheets: entry.sheets } : undefined,
+            // 读法随资料存下来：跑的时候（含配账）按这一份读，不再重新找表头。
+            // 流水是逐张表一套；单表的资料只要表头行。
+            options: perSheet
+              ? { sheets: entry.sheets }
+              : {
+                header_row: entry.inspect?.header_row ?? 0,
+                header_rows: entry.inspect?.header_rows || 1,
+              },
           })),
         }
       })()
@@ -3336,11 +3374,37 @@ window.__ModuleLoader__.load({
           h("span", { className: "jw-muted jw-small" },
             samplesOf(mapping[item.key]) || (item.samples || []).slice(0, 2).join(" / ")))
 
+        const headerRow = entry.inspect?.header_row ?? 0
+        const unsure = entry.inspect?.header_confident === false
+
         return h("div", { key: entry.key, style: { marginTop: 8 } },
           h("div", { className: "jw-row", style: { marginBottom: 8 } },
             h("strong", null, entry.uploaded.name),
             h("span", { className: "jw-muted jw-small" },
-              `${fmtNumber(entry.inspect?.rows || 0)} ${t("rows")} · ${columns.length} 列`)),
+              `${fmtNumber(entry.inspect?.rows || 0)} ${t("rows")} · ${columns.length} 列`),
+            h("span", { className: "jw-spacer" }),
+            // 表头行是所有资料共用的一件事（标题行 / 期间行 / 空行之后才是列名），
+            // 不是流水专有。改了就按新行重读，列和映射跟着换。
+            h("span", { className: "jw-muted jw-small", title: t("headerHint") },
+              `${t("headerRow")} `),
+            h("input", {
+              className: "jw-input", type: "number", min: 0,
+              value: headerRow, style: { width: 70 },
+              onChange: (event) => patchEntry(entry.key, {
+                inspect: {
+                  ...entry.inspect,
+                  header_row: Number(event.target.value),
+                  header_confident: true,
+                },
+              }),
+              onBlur: (event) => {
+                // 值没变就别重读：点进来再点出去不该把大文件重读一遍
+                if (Number(event.target.value) !== (entry.read_row ?? 0)) {
+                  reprobe(entry.key, "", event.target.value)
+                }
+              },
+            }),
+            unsure && h("span", { className: "jw-chip warn" }, t("sheetCheck"))),
           h("div", { className: "jw-maphead" },
             h("span", { className: `jw-chip${miss.length ? " warn" : " on"}` },
               miss.length
@@ -3391,7 +3455,11 @@ window.__ModuleLoader__.load({
               onChange: (event) => patchSheet(entry.key, sheet, {
                 header_row: Number(event.target.value),
               }),
-              onBlur: (event) => reprobe(entry.key, sheet, event.target.value),
+              onBlur: (event) => {
+                if (Number(event.target.value) !== cfg.read_row) {
+                  reprobe(entry.key, sheet, event.target.value)
+                }
+              },
             }),
             !cfg.include
               ? h("span", { className: "jw-muted jw-small" },

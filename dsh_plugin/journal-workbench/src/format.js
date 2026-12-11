@@ -87,8 +87,19 @@ export function formatInspect(payload) {
   }
   const fields = payload?.fields || []
   const gate = payload.gate || {}
+  const headerRow = Number(payload.header_row || 0)
+  const headerRows = Number(payload.header_rows || 1)
+  // 表头不在第一行是要说出来的：行号错了列名全错，人得知道该改哪里
+  const where = [
+    payload.sheet ? `表 ${payload.sheet}` : '',
+    (headerRow > 0 || payload.header_confident === false)
+      ? `表头第 ${headerRow + 1} 行${headerRows > 1 ? `（占 ${headerRows} 行）` : ''}`
+        + `${payload.header_confident === false ? '（没把握）' : ''}`
+      : '',
+  ].filter(Boolean).join(' · ')
   const lines = [
-    `${payload.filename} · ${num(payload.rows)} 行 · ${(payload.columns || []).length} 列 · 引擎 ${payload.engine || '?'}`,
+    `${payload.filename} · ${num(payload.rows)} 行 · ${(payload.columns || []).length} 列 · 引擎 ${payload.engine || '?'}`
+      + (where ? ` · ${where}` : ''),
     '',
     `字段映射（${payload.kind_label || payload.kind || '表'}）`
       + `${(gate.required || []).length ? ` · 必须 ${gate.required.length} 个` : ''}`,

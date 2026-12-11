@@ -43,6 +43,18 @@ export function createTools(ops) {
             description: '功能 id：只给 feature 时，按它的主资料类型看表（省得自己记 kind）',
           },
           role: { type: 'string', description: 'kind 的老名字（同一个东西），留作兼容' },
+          sheet: {
+            type: 'string',
+            description: '读哪张表（多 sheet 工作簿）；不给自己找表头、读第一张',
+          },
+          header_row: {
+            type: 'integer',
+            description: '表头在第几行（0 基）；不给自己探。改完再读一遍就把这里的值传回来',
+          },
+          header_rows: {
+            type: 'integer',
+            description: '表头占几行（双层表头给 2，默认 1）',
+          },
         },
         required: ['file'],
         additionalProperties: false,
