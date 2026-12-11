@@ -428,7 +428,8 @@ const emptyPanel = render(React.createElement(I.DatasetPanel, {
   t, task: emptyTask, kinds, busy: false, onAdd() {}, onRecalc() {},
 }))
 check(emptyPanel.includes('还没有资料'), '空工作区没有提示"还没有资料"')
-check(emptyPanel.includes('加资料'), '空工作区没有加资料的入口')
+check(emptyPanel.includes('加第一份资料'), '空工作区没有加资料的入口')
+check(!emptyPanel.includes('>加资料<'), '空工作区里摆了两个加资料入口（页头一个、空态一个）')
 const fullPanel = render(React.createElement(I.DatasetPanel, {
   t, task: tasks[0], kinds, busy: false, onAdd() {}, onRecalc() {},
 }))

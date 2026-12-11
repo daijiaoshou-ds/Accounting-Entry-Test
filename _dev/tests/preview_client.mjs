@@ -86,12 +86,12 @@ const env = {
   ready: { basic: true, model: true }, pythonVersion: '3.13.5',
   venv: { exists: true }, packages: { torch: { version: '2.13.0+cu126' } }, torchCuda: '12.6',
 }
-const stateOf = (feature) => I.featureState(t, feature, { env, task: tasks[0], features, kinds })
+const stateOf = (feature, task = tasks[0]) => I.featureState(t, feature, { env, task, features, kinds })
 const api = { get: async () => ({}), post: async () => ({}) }
 
-const gridOf = (items) => renderToStaticMarkup(React.createElement('div', { className: 'jw-grid' },
+const gridOf = (items, task) => renderToStaticMarkup(React.createElement('div', { className: 'jw-grid' },
   items.map((feature) => React.createElement(I.FeatureTile, {
-    key: feature.id, feature, state: stateOf(feature), active: false, onOpen() {},
+    key: feature.id, feature, state: stateOf(feature, task), active: false, onOpen() {},
   }))))
 
 // 功能卡按声明顺序排成一格；缺资料/缺依赖由卡片自己说
@@ -163,10 +163,23 @@ ${css}
   </div>
 </div></body></html>`
 
-const home = shell(`${envc}${gridOf(features)}`)
+// 首页 = 环境 + 资料 + 功能（真实组件，顺序和 Workbench 里 push 的一致）
+const panel = renderToStaticMarkup(React.createElement(I.DatasetPanel, {
+  t, task: tasks[0], kinds, busy: false, onAdd() {}, onRecalc() {},
+}))
+const home = shell(`${envc}${panel}${gridOf(features)}`)
 const out = join(process.env.TEMP || '/tmp', `jw_preview${SUFFIX}.html`)
 writeFileSync(out, home, 'utf8')
 console.log(out)
+
+// ── 空工作区的首页：新建完就落在这里，资料卡必须给一个明确的下一步 ──
+const emptyTask = { id: 'task_new', name: '12 月账', datasets: [], kinds: [], runs: {} }
+const panelEmpty = renderToStaticMarkup(React.createElement(I.DatasetPanel, {
+  t, task: emptyTask, kinds, busy: false, onAdd() {}, onRecalc() {},
+}))
+const outEmpty = join(process.env.TEMP || '/tmp', `jw_preview_empty${SUFFIX}.html`)
+writeFileSync(outEmpty, shell(`${envc}${panelEmpty}${gridOf(features, emptyTask)}`), 'utf8')
+console.log(outEmpty)
 
 const STAGES = [
   { id: 'read', title: '读表与字段识别', status: 'done', elapsed: 0.7 },
@@ -227,9 +240,6 @@ const create = renderToStaticMarkup(React.createElement(I.WorkspaceCreate, {
 const addForm = renderToStaticMarkup(React.createElement(I.DatasetAdd, {
   api, t, kinds, features, task: tasks[0], initialKind: '',
   onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
-}))
-const panel = renderToStaticMarkup(React.createElement(I.DatasetPanel, {
-  t, task: tasks[0], kinds, busy: false, onAdd() {}, onRecalc() {},
 }))
 const page = `<div class="jw-stack">${create}${panel}${addForm}</div>`
 const out3 = join(process.env.TEMP || '/tmp', `jw_preview_create${SUFFIX}.html`)
