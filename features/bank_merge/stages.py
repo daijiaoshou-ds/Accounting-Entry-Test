@@ -146,6 +146,8 @@ def run_read(ctx: Ctx) -> StageResult:
     ctx.log("  " + f"{facts['files']} 份流水 / {facts['sheets']} 张表 → "
             f"{facts['rows']:,} 行 / {facts['account_count']} 个账号"
             + (f"（重复 {duplicated.get('extra')} 行未删）" if duplicated.get("extra") else ""))
+    ctx.log("  读法来自工作区确认（没有再探表头）" if source == "workspace"
+            else "  读法是自动探测的（命令行 / 没有确认过的读法）")
     return StageResult(facts=facts)
 
 
