@@ -81,6 +81,13 @@ window.__ModuleLoader__.load({
         fieldsAuto: '字段读表时自动识别',
         // ── 新建工作区：资料类型 → 文件 → 字段 ──
         pickKind: '这批是什么资料？',
+        flowKind: '选资料类型',
+        flowUpload: '上传文件',
+        flowFields: '确认字段',
+        flowCreate: '建工作区',
+        flowReady: '已备好 {n} 份',
+        flowGaps: '还缺 {n} 个',
+        kindNeeds: '要认这些列：{fields}',
         pickKindHint: '同一类资料一个工作区只放一份；功能自己声明要哪些资料、哪些字段',
         uploadTo: '上传{name}',
         uploadHint: '把文件拖到这里，或点击选择；一个工作区只放一份（多月分表请先合成一份）',
@@ -96,6 +103,7 @@ window.__ModuleLoader__.load({
         addDataset: '给「{name}」加资料',
         addDatasetHint: '工作区里每类资料最多一份；已经有的类型不会再出现',
         needOneDataset: '至少要先加一份资料，工作区才能建起来',
+        needOneDatasetAdd: '先选一类资料、确认字段，才能加进这个工作区',
         needFields: '还缺：{labels}',
         shareMapping: '这 {n} 份文件共用同一套映射（表头一致时才这样；不一致请分开建）',
         changeKind: '换类型',
@@ -206,6 +214,7 @@ window.__ModuleLoader__.load({
           + '点确认就写进全局别名表——以后别的账里同样的写法也按它归一。不确认也能往下跑，'
           + '只是这些行少了科目信号。',
         alignVouchers: '{n} 张凭证',
+        alignProgress: '已选 {picked}/{total}',
         alignPick: '—— 选标准科目 ——',
         alignApply: '写入别名表并重新识别',
         alignSkip: '先不管，直接开始',
@@ -326,6 +335,13 @@ window.__ModuleLoader__.load({
         collapse: 'Collapse task list',
         fieldsAuto: 'columns auto-detected on read',
         pickKind: 'What kind of data is this?',
+        flowKind: 'Pick a kind',
+        flowUpload: 'Upload files',
+        flowFields: 'Confirm columns',
+        flowCreate: 'Create workspace',
+        flowReady: '{n} ready',
+        flowGaps: '{n} missing',
+        kindNeeds: 'Columns to match: {fields}',
         pickKindHint: 'One dataset per kind per workspace; each feature declares what it needs',
         uploadTo: 'Upload {name}',
         uploadHint: 'Drop files here or click to choose; one dataset per workspace',
@@ -341,6 +357,7 @@ window.__ModuleLoader__.load({
         addDataset: 'Add data to “{name}”',
         addDatasetHint: 'One dataset per kind; kinds already present are not offered again',
         needOneDataset: 'Add at least one dataset before creating the workspace',
+        needOneDatasetAdd: 'Pick a kind and confirm its columns before adding it here',
         needFields: 'Missing: {labels}',
         shareMapping: 'These {n} files share one mapping (same header); otherwise create separate workspaces',
         changeKind: 'Change kind',
@@ -450,6 +467,7 @@ window.__ModuleLoader__.load({
           + 'mapping goes into the global alias table, so other ledgers with the same wording fold '
           + 'the same way. You can also skip it and run as is; those rows just lose the subject signal.',
         alignVouchers: '{n} vouchers',
+        alignProgress: '{picked}/{total} picked',
         alignPick: '— pick a standard subject —',
         alignApply: 'Save mapping and re-read',
         alignSkip: 'Skip, start anyway',
@@ -989,6 +1007,23 @@ window.__ModuleLoader__.load({
   margin:2px 0 8px;letter-spacing:.01em}
 .jw-dropzone{margin-top:10px}
 .jw-dropzone .jw-drop{margin-top:0}
+/* 四步进度：跟着 .jw-stepper 走，这里只补间距 */
+.jw-flow{margin:0 0 14px}
+.jw-flow .jw-stepnode{font-variant-numeric:tabular-nums}
+.jw-kindhint{display:flex;align-items:flex-start;gap:6px;margin:0 0 8px;
+  font-size:12.5px;line-height:1.6;color:var(--jw-dim)}
+.jw-kindhint>.jw-icon{margin-top:3px;color:var(--jw-brand)}
+/* 科目对齐：一条一行，行与行之间靠线分开；选中几条直接写在标题右边 */
+.jw-alignhint{margin:0 0 12px;max-width:78ch}
+.jw-alignlist{border:1px solid var(--jw-line);border-radius:12px;overflow:hidden}
+.jw-alignrow{display:grid;grid-template-columns:minmax(0,1.3fr) auto minmax(200px,300px);
+  gap:12px;align-items:center;padding:10px 12px}
+.jw-alignrow+.jw-alignrow{border-top:1px solid var(--jw-line)}
+.jw-alignrow-name{display:flex;flex-direction:column;gap:1px;min-width:0}
+.jw-alignrow-n{white-space:nowrap}
+/* 流水某张表展开后的映射：往里缩一格并挂一条竖线，看得出属于哪张表 */
+.jw-banksheet>.jw-map{margin:8px 0 12px 26px;padding-left:14px;
+  border-left:2px solid var(--jw-line)}
 
 /* 新建工作区第一步：选这批文件是什么资料 */
 .jw-kindcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
@@ -1000,6 +1035,9 @@ window.__ModuleLoader__.load({
   box-shadow:var(--jw-shadow)}
 .jw-kindcard.off{opacity:.55;cursor:default}
 .jw-kindcard.dead{background:var(--jw-sunken)}
+.jw-kindcard.sel{border-color:var(--jw-brand);background:var(--jw-brand-soft);
+  box-shadow:0 0 0 1px var(--jw-brand) inset}
+.jw-kindcard.sel .jw-kindcard-name{color:var(--jw-brand)}
 .jw-kindcard-head{display:flex;align-items:center;gap:6px;min-width:0}
 .jw-kindcard-head>.jw-icon{color:var(--jw-brand);flex:none}
 .jw-kindcard-name{font-size:12.5px;font-weight:640;white-space:nowrap;
@@ -2779,7 +2817,7 @@ window.__ModuleLoader__.load({
       // 已经确认、等着建工作区的资料：[{kind, files, mapping, rows}]
       const [ready, setReady] = useState(preset?.ready || [])
       const [name, setName] = useState("")
-      const [working, setWorking] = useState("")     // 正在上传/读表的 kind
+      const [working, setWorking] = useState(preset?.working || "")     // 正在上传/读表的 kind
       const [drag, setDrag] = useState(false)
       const [adjust, setAdjust] = useState(false)
       // 配账时归一化之后仍不是标准一级科目的写法：先让人对一遍，再往下跑
@@ -2948,21 +2986,22 @@ window.__ModuleLoader__.load({
         for (const entry of state.entries) {
           const required = entry.inspect?.required || []
           if (target?.reader === "bank") {
+            // 一张表一条：同一张表缺 4 个字段时，底部提示会把这张表名重复 4 遍
             for (const [sheet, cfg] of Object.entries(entry.sheets)) {
               if (!cfg.include) continue
-              for (const field of required) {
-                if (!cfg.mapping[field.key]) {
-                  out.push({
-                    key: `${entry.key}:${sheet}:${field.key}`,
-                    label: `${sheet || t("sheetName")}：${field.label}`,
-                  })
-                }
+              const miss = required.filter((field) => !cfg.mapping[field.key])
+              if (miss.length) {
+                out.push({
+                  key: `${entry.key}:${sheet}`,
+                  label: `${sheet || t("sheetName")}：${miss.map((field) => field.label).join("、")}`,
+                  n: miss.length,
+                })
               }
             }
           } else {
             for (const field of required) {
               if (!(entry.mapping || {})[field.key]) {
-                out.push({ key: `${entry.key}:${field.key}`, label: field.label })
+                out.push({ key: `${entry.key}:${field.key}`, label: field.label, n: 1 })
               }
             }
           }
@@ -2971,6 +3010,7 @@ window.__ModuleLoader__.load({
       }
 
       const gaps = gapsOf(pending)
+      const gapCount = gaps.reduce((total, item) => total + (item.n || 1), 0)
       const includedSheets = pending
         ? pending.entries.reduce((total, entry) => total
           + Object.values(entry.sheets).filter((cfg) => cfg.include).length, 0)
@@ -3014,6 +3054,34 @@ window.__ModuleLoader__.load({
       }
 
       const canCreate = ready.length > 0 && !pending && !staged
+
+      // 这一页有四步：选类型 → 传文件 → 认列 → 建工作区。摆出来是为了让人知道
+      // "现在在哪一步、还差几步"，而不是对着一堆条件渲染猜。
+      const flowAt = working === "upload" ? 1
+        : (working && working !== "upload") ? 2
+        : pending ? 2
+        : staged ? 0
+        : wanted ? 1
+        : (ready.length ? 3 : 0)
+      const flowSteps = [
+        { key: "flowKind", meta: spec?.label || "" },
+        { key: "flowUpload", meta: staged ? fill(t("stagedFiles"), { n: staged.files.length }) : "" },
+        { key: "flowFields", meta: pending
+          ? (gapCount ? fill(t("flowGaps"), { n: gapCount }) : t("reqDone")) : "" },
+        { key: "flowCreate", label: adding ? t("addToWorkspace") : t("flowCreate"),
+          meta: ready.length ? fill(t("flowReady"), { n: ready.length }) : "" },
+      ]
+      const flow = () => h("ol", { className: "jw-stepper jw-flow" },
+        flowSteps.map((step, index) => h("li", {
+          key: step.key,
+          className: `jw-stepitem${index < flowAt ? " done" : index === flowAt ? " running" : ""}`,
+        },
+        h("span", { className: "jw-stepnode" },
+          index < flowAt ? h(Icon, { name: "check", size: 12 }) : String(index + 1)),
+        h("span", { className: "jw-stepbody" },
+          h("span", { className: "jw-steplabel" }, step.label || t(step.key)),
+          h("span", { className: "jw-stepmeta" }, step.meta)),
+        index < flowSteps.length - 1 && h("span", { className: "jw-stepconn" }))))
 
       const create = useCallback(async () => {
         if (!canCreate) return
@@ -3094,27 +3162,29 @@ window.__ModuleLoader__.load({
             h("h3", null, t("alignTitle")),
             h("span", { className: "jw-muted jw-small" }, align.task.name),
             h("span", { className: "jw-spacer" }),
-            h("span", { className: "jw-chip warn" }, String(rows.length))),
-          h("p", { className: "jw-muted jw-small", style: { marginTop: 0 } }, t("alignHint")),
-          rows.map((item) => h("div", {
-            key: item.name, className: "jw-row", style: { marginBottom: 8 },
-          },
-          h("span", {
-            style: { minWidth: 140 },
-            title: (item.raw_names || []).join(" / "),
-          }, item.name),
-          h("span", { className: "jw-muted jw-small", style: { minWidth: 90 } },
-            fill(t("alignVouchers"), { n: item.vouchers })),
-          h("select", {
-            className: "jw-select",
-            value: align.picks[item.name] || "",
-            onChange: (event) => setAlign((current) => ({
-              ...current,
-              picks: { ...current.picks, [item.name]: event.target.value },
+            h("span", { className: `jw-chip${picked ? " on" : " warn"}` },
+              fill(t("alignProgress"), { picked, total: rows.length }))),
+          h("p", { className: "jw-muted jw-small jw-alignhint" }, t("alignHint")),
+          h("div", { className: "jw-alignlist" },
+            rows.map((item) => {
+              const raw = (item.raw_names || []).filter((name) => name !== item.name)
+              return h("div", { key: item.name, className: "jw-alignrow" },
+                h("div", { className: "jw-alignrow-name" },
+                  h("span", null, item.name),
+                  raw.length > 0 && h("span", { className: "jw-muted jw-small" }, raw.join(" / "))),
+                h("span", { className: "jw-muted jw-small jw-alignrow-n" },
+                  fill(t("alignVouchers"), { n: item.vouchers })),
+                h("select", {
+                  className: "jw-select",
+                  value: align.picks[item.name] || "",
+                  onChange: (event) => setAlign((current) => ({
+                    ...current,
+                    picks: { ...current.picks, [item.name]: event.target.value },
+                  })),
+                },
+                h("option", { value: "" }, t("alignPick")),
+                (align.standard || []).map((name) => h("option", { key: name, value: name }, name))))
             })),
-          },
-          h("option", { value: "" }, t("alignPick")),
-          (align.standard || []).map((name) => h("option", { key: name, value: name }, name))))),
           h("div", { className: "jw-actions" },
             h("button", {
               className: "jw-btn jw-btn-primary",
@@ -3203,8 +3273,10 @@ window.__ModuleLoader__.load({
             h("span", { className: "jw-spacer" }),
             h("button", {
               className: "jw-btn jw-btn-ghost jw-btn-tiny",
+              "aria-expanded": adjust ? "true" : "false",
               onClick: () => setAdjust((value) => !value),
-            }, adjust ? t("fold") : t("expand"))),
+            }, h(Icon, { name: adjust ? "chevron-down" : "chevron-right", size: 13 }),
+              adjust ? t("fold") : t("expand"))),
           (adjust || miss.length > 0) && h("div", { className: "jw-map" },
             required.concat(adjust ? optional : []).map(fieldRow)),
           unused.length > 0 && h("div", { className: "jw-unused" },
@@ -3256,10 +3328,12 @@ window.__ModuleLoader__.load({
             h("span", { className: "jw-spacer" }),
             h("button", {
               className: "jw-btn jw-btn-ghost jw-btn-tiny",
+              "aria-expanded": open ? "true" : "false",
               onClick: () => patchEntry(entry.key, {
                 expanded: entry.expanded === sheet ? "" : sheet,
               }),
-            }, open ? t("fold") : t("expand"))),
+            }, h(Icon, { name: open ? "chevron-down" : "chevron-right", size: 13 }),
+              open ? t("fold") : t("expand"))),
           open && h("div", { className: "jw-map" },
             required.concat(optional).map((field) => h(React.Fragment, { key: field.key },
               h("span", { className: "jw-muted jw-small" }, field.label,
@@ -3288,7 +3362,9 @@ window.__ModuleLoader__.load({
             (feature) => (feature.needs || []).includes(item.id) && feature.available !== false)
           return h("button", {
             key: item.id,
-            className: `jw-kindcard${taken ? " off" : ""}${live ? "" : " dead"}`,
+            className: `jw-kindcard${taken ? " off" : ""}${live ? "" : " dead"}`
+              + `${wanted === item.id ? " sel" : ""}`,
+            "aria-pressed": wanted === item.id ? "true" : "false",
             disabled: taken,
             title: [item.hint, fill(t("kindMust"), { n: (item.required || []).length }),
                     fill(t("kindOptional"), { n: (item.optional || []).length })].filter(Boolean).join("\n"),
@@ -3365,7 +3441,9 @@ window.__ModuleLoader__.load({
           h("span", { className: "jw-spacer" }),
           onCancel && h("button", {
             className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onCancel,
-          }, t("back"))),
+          }, h(Icon, { name: "arrow-left", size: 14 }), t("back"))),
+
+        flow(),
 
         // 工作区里已经有的资料（加资料时才显示）：一眼看到还缺什么
         adding && (task.datasets || []).length > 0 && h("div", { className: "jw-datalist" },
@@ -3415,14 +3493,13 @@ window.__ModuleLoader__.load({
           kindPicker()),
 
         !pending && h("div", null,
-          !!wanted && h("div", { className: "jw-row", style: { marginBottom: 6 } },
-            h("span", { className: "jw-chip" }, spec?.label || wanted),
-            h("span", { className: "jw-muted jw-small" }, t("thenDrop")),
-            h("span", { className: "jw-spacer" }),
-            h("button", {
-              className: "jw-btn jw-btn-ghost jw-btn-tiny",
-              onClick: () => setWanted(""),
-            }, t("changeKind"))),
+          // 选中的类型由卡片自己标出来（换类型就是点另一张），这里不再重复一行
+          // 「类型 + 换类型」；字段清单原来只压在悬停里，选完就得看得见
+          !!wanted && h("div", { className: "jw-kindhint" },
+            h(Icon, { name: "info", size: 13 }),
+            h("span", null, spec?.hint
+              ? `${fill(t("kindNeeds"), { fields: spec.hint })} · ${t("thenDrop")}`
+              : t("thenDrop"))),
           dropZone()),
 
         pending && h("div", null,
@@ -3475,8 +3552,8 @@ window.__ModuleLoader__.load({
 
         // 正在配一份资料时把这条收起来：同一屏只留一个主按钮
         !pending && h("div", { className: "jw-actions" },
-          ready.length === 0 && !adding && h("span", { className: "jw-muted jw-small" },
-            t("needOneDataset")),
+          ready.length === 0 && h("span", { className: "jw-muted jw-small" },
+            adding ? t("needOneDatasetAdd") : t("needOneDataset")),
           h("button", {
             className: "jw-btn jw-btn-primary",
             disabled: !canCreate || !!working || !!busy,
