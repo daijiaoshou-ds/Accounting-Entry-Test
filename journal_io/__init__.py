@@ -51,6 +51,7 @@ from .bank import (  # noqa: F401
 )
 from .probe import (  # noqa: F401
     SheetProbe,
+    plan_from_options,
     plan_groups,
     plan_of,
     plan_warnings,
@@ -74,6 +75,7 @@ from .fields import (  # noqa: F401
 from .journal import Journal, parse_dates, read  # noqa: F401
 from .readers import Source, read_frame, suffix_of  # noqa: F401
 from .schema import (  # noqa: F401
+    HEADER_WORDS,
     JournalSchema,
     build_schema,
     detect,
@@ -108,13 +110,15 @@ __all__ = [
     "FIELDS", "FIELD_BY_KEY", "ALL_KEYS", "FieldSpec",
     "labels", "detect", "build_schema", "validate", "preview",
     "to_legacy_mapping", "from_legacy_mapping", "legacy_key",
+    "HEADER_WORDS",
     # 银行流水（第二份数据契约）
     "read_bank", "Bank", "BankSchema", "BANK_FIELDS", "BANK_FIELD_BY_KEY",
     "BANK_REQUIRED", "BANK_OPTIONAL", "bank_labels", "bank_label_of",
     "detect_bank", "build_bank_schema", "describe_bank_missing",
     "clean_account", "account_problems", "account_summary",
     "ACCOUNT_MIN_DIGITS", "ACCOUNT_SAFE_DIGITS",
-    "probe_bank", "plan_of", "plan_warnings", "plan_groups", "SheetProbe",
+    "probe_bank", "plan_of", "plan_from_options", "plan_warnings", "plan_groups",
+    "SheetProbe",
     "load_bank_plan",
     "HeaderLibrary", "AccountBook", "learn_bank_plan", "bank_library_root",
     "DERIVED_INCOME", "DERIVED_EXPENSE",

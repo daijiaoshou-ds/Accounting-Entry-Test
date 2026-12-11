@@ -20,6 +20,7 @@ from typing import Dict, Iterable, List, Optional, Sequence, Tuple
 import pandas as pd
 
 from .fields import FIELD_BY_KEY, FIELDS, FieldSpec, labels
+from .header import JOURNAL_WORDS
 
 # canonical → 上游历史键名（summary_cleaner / service / web 仍在用旧名）
 LEGACY_KEYS: Dict[str, str] = {
@@ -55,6 +56,10 @@ class JournalSchema:
     source: str = ""
     unmapped: Tuple[str, ...] = ()          # 没被任何字段认领的列
     derived: Tuple[str, ...] = ()           # 由程序折算出来的列（写回时丢掉）
+    sheet: str = ""                         # 读的是哪张 sheet（空 = 第一张）
+    header_row: int = 0                     # 表头在第几行（0 基）
+    header_rows: int = 1                    # 表头占几行（双层表头给 2）
+    header_confident: bool = True           # 自动探测有没有把握
 
     # ── 查询 ──
     def get(self, key: str) -> str:
@@ -80,6 +85,14 @@ class JournalSchema:
             "columns": list(self.columns),
             "unmapped": list(self.unmapped),
         }
+
+
+# 表头行探测用的词表：字段别名（账 / 采购里各种叫法都在这里）+ 几个账务专有词。
+# 算法与银行流水那份共用（`journal_io.header.detect_header_row`），只是词表不同；
+# 手写两份词表迟早漏词（采购的「数量 / 单价」就漏过），所以从字段表并出来。
+HEADER_WORDS: Tuple[str, ...] = tuple(JOURNAL_WORDS) + tuple(
+    alias for field in FIELDS for alias in field.aliases)
+
 
 
 # ============================================================================
@@ -165,7 +178,9 @@ def validate(mapping: Dict[str, str], requires: Iterable[str]) -> Tuple[bool, Li
     return (not miss), labels(miss)
 
 
-def build_schema(df: pd.DataFrame, engine: str = "", source: str = "") -> JournalSchema:
+def build_schema(df: pd.DataFrame, engine: str = "", source: str = "",
+                 *, sheet: str = "", header_row: int = 0, header_rows: int = 1,
+                 header_confident: bool = True) -> JournalSchema:
     mapping = detect(list(df.columns))
     used = set(mapping.values())
     return JournalSchema(
@@ -174,6 +189,10 @@ def build_schema(df: pd.DataFrame, engine: str = "", source: str = "") -> Journa
         engine=engine,
         source=source,
         unmapped=tuple(str(c) for c in df.columns if c not in used),
+        sheet=sheet,
+        header_row=header_row,
+        header_rows=header_rows,
+        header_confident=header_confident,
     )
 
 

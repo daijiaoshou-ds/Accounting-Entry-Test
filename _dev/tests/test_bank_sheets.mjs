@@ -116,7 +116,19 @@ const run = async () => {
               },
             },
           },
-          { file: cmb },
+          {
+            file: cmb,
+            options: {
+              sheets: {
+                '明细': {
+                  header_row: 0,
+                  mapping: { tx_date: '交易日', account: '账号', counterparty: '交易方名称',
+                             income: '收入金额', expense: '支出金额', summary: '摘要',
+                             serial_no: '流水号' },
+                },
+              },
+            },
+          },
         ],
         mapping: {},
       },
@@ -153,6 +165,9 @@ const run = async () => {
 
   const finalState = JSON.parse(readFileSync(statePath, 'utf8'))
   check(finalState.status === 'done', `合并该跑完：${finalState.status} ${finalState.error || ''}`)
+  // 逐张都确认过 → 跑的时候照确认读，不再探一遍表头
+  check(finalState.stages?.read?.facts?.plan?.source === 'workspace',
+    `该按工作区确认的读法读：${JSON.stringify(finalState.stages?.read?.facts?.plan)}`)
   const out = finalState.stages?.export?.artifacts?.result
   check(out && existsSync(out), `没导出结果：${out}`)
   if (!out || !existsSync(out)) return

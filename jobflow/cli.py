@@ -327,7 +327,14 @@ def cmd_inspect(args) -> Dict[str, Any]:
         label_of = journal_io.bank_label_of
         label_list = journal_io.bank_labels
     else:
-        j = journal_io.read(path, requires=())
+        # 账 / 采购明细：和流水共用同一套表头探测（只是词表换成字段别名）。
+        # 页面改过表头行就按那个行号读；没改过就自动找——真实导出常在标题、
+        # 期间、空行之后才是列名，按第 1 行读会把整份表认成没有列名。
+        j = journal_io.read(
+            path, requires=(),
+            sheet=(str(getattr(args, "sheet", "") or "").strip() or None),
+            header_row=getattr(args, "header_row", None),
+            header_rows=max(int(getattr(args, "header_rows", 1) or 1), 1))
         label_of = lambda key: (journal_io.FIELD_BY_KEY[key].label   # noqa: E731
                                 if key in journal_io.FIELD_BY_KEY else key)
         label_list = journal_io.labels
@@ -379,6 +386,8 @@ def cmd_inspect(args) -> Dict[str, Any]:
         "engine": j.schema.engine,
         "sheet": getattr(j.schema, "sheet", ""),
         "header_row": int(getattr(j.schema, "header_row", 0) or 0),
+        "header_rows": int(getattr(j.schema, "header_rows", 1) or 1),
+        "header_confident": bool(getattr(j.schema, "header_confident", True)),
         # 工作簿里每张表的探测结果（银行流水才有）：配置页据此让人勾选/改表头行
         "sheets": sheet_info,
         "suggested_mapping": mapping,
@@ -446,7 +455,11 @@ def cmd_prepare(args) -> Dict[str, Any]:
     if not path.is_file():
         raise SystemExit(f"文件不存在：{path}")
 
-    j = journal_io.read(path, requires=())
+    j = journal_io.read(
+        path, requires=(),
+        sheet=(str(getattr(args, "sheet", "") or "").strip() or None),
+        header_row=getattr(args, "header_row", None),
+        header_rows=max(int(getattr(args, "header_rows", 1) or 1), 1))
     for key, col in (_read_mapping(args.mapping) if getattr(args, "mapping", "") else {}).items():
         if col not in j.df.columns:
             raise ValueError(f"mapping 里 {key}={col!r}：表里没有这一列")
@@ -776,6 +789,12 @@ def build_parser() -> argparse.ArgumentParser:
     pr.add_argument("file", help="序时账文件")
     pr.add_argument("--out", required=True, help="输出目录（combo.parquet + combo.json）")
     pr.add_argument("--mapping", default="", help="字段映射：JSON 串 / @文件")
+    pr.add_argument("--sheet", default="",
+                    help="账不在第一张表里时指定 sheet")
+    pr.add_argument("--header-row", type=int, default=None,
+                    help="表头在第几行（0 基）；不给就自动找（与 inspect 同一条路）")
+    pr.add_argument("--header-rows", type=int, default=1,
+                    help="表头占几行（双层表头给 2）")
     pr.add_argument("--gate", action="store_true",
                     help="按序时账门槛校验必须字段（建工作区时用）")
 
@@ -814,7 +833,7 @@ def build_parser() -> argparse.ArgumentParser:
     i.add_argument("--domain", default="",
                    help="老参数：域 id，只在一个资料类型同名时仍可用（ledger / bank）")
     i.add_argument("--sheet", default="",
-                   help="银行流水：只看这张表（多 sheet 工作簿里指定）")
+                   help="读哪张表（多 sheet 工作簿里指定；银行流水尤其常用）")
     i.add_argument("--header-row", type=int, default=None,
                    help="这张表的表头在第几行（0 基）；不给就自动探")
     i.add_argument("--header-rows", type=int, default=1,

@@ -650,6 +650,120 @@ def check_bank_preamble():
         check(item["confident"], "这张表表头该是有把握的")
 
 
+def check_journal_header():
+    """账的表头不在第一行：读表层自己找，列名照常认出来。
+
+    真实导出常是「公司名 / 期间 / 空行 / 列名」，按第 0 行读会认不出任何列，
+    页面就变成"必需字段一个都没认到"，而且不报错。这里钉住"默认会找"和
+    "给了行号就不找"两件事。
+    """
+    print("\n=== 序时账表头不在第一行 ===")
+    from openpyxl import Workbook
+
+    with tempfile.TemporaryDirectory() as tmp:
+        book = Path(tmp) / "带抬头序时账.xlsx"
+        wb = Workbook()
+        ws = wb.active
+        ws.append(["某某公司序时账"])
+        ws.append(["期间：2025-01"])
+        ws.append([])
+        ws.append(["凭证号", "制单日期", "一级科目", "明细科目", "摘要",
+                   "借方金额", "贷方金额", "制单人"])
+        ws.append(["记-1", "2025-01-05", "银行存款", "银行存款-建行", "收款",
+                   100, 0, "张三"])
+        ws.append(["记-1", "2025-01-05", "管理费用", "管理费用-办公费", "付款",
+                   0, 100, "张三"])
+        wb.save(book)
+
+        j = J.read(book)
+        check(j.schema.header_row == 3,
+              f"表头该在第 4 行（0 基 3），实际 {j.schema.header_row}")
+        check(j.schema.header_confident, "这张表表头该是有把握的")
+        check(j.schema.mapping.get("voucher_id") == "凭证号"
+              and j.schema.mapping.get("debit") == "借方金额"
+              and j.schema.mapping.get("maker") == "制单人",
+              f"抬头被当成列名了：{j.schema.mapping}")
+        check(len(j) == 2, f"数据行应为 2，实得 {len(j)}")
+
+        # 给了行号就不再猜：0 是标题行，认不出任何列
+        forced = J.read(book, header_row=0)
+        check(forced.schema.header_row == 0 and not forced.schema.mapping,
+              f"给了 header_row 还去探测了：{forced.schema.header_row} "
+              f"{forced.schema.mapping}")
+
+        # 采购明细共用同一套算法：词表从字段表并出来，「数量 / 单价」也认得出
+        buy = Path(tmp) / "采购明细.xlsx"
+        wb2 = Workbook()
+        ws2 = wb2.active
+        ws2.append(["采购明细表"])
+        ws2.append([])
+        ws2.append(["物料名称", "数量", "单价"])
+        ws2.append(["钢材", 10, 100])
+        wb2.save(buy)
+        pj = J.read(buy)
+        check(pj.schema.header_row == 2, f"采购表头行不对：{pj.schema.header_row}")
+        check(pj.schema.mapping.get("item") == "物料名称"
+              and pj.schema.mapping.get("qty") == "数量"
+              and pj.schema.mapping.get("price") == "单价",
+              f"采购列没认出来：{pj.schema.mapping}")
+
+
+def check_bank_plan_from_options():
+    """工作区确认过读法：直接出 plan，一个文件都不打开。"""
+    print("\n=== 按确认过的读法出 plan ===")
+    from openpyxl import Workbook
+
+    work = Path(tempfile.mkdtemp())
+    book = work / "建行.xlsx"
+    wb = Workbook()
+    cover = wb.active
+    cover.title = "封面"
+    cover.append(["对账单"])
+    detail = wb.create_sheet("1月")
+    detail.append(["中国建设银行账户交易明细"] + [None] * 6)
+    detail.append(["账号：442501000056"] + [None] * 6)
+    detail.append([])
+    detail.append(["交易日期", "交易方名称", "借方金额", "贷方金额", "摘要", "流水号", "账号"])
+    detail.append(["2025-01-05", "甲", 0, 1019.55, "货款", "SN1", "442501000056"])
+    detail.append(["2025-01-06", "乙", 5000, 0, "收款", "SN2", "442501000056"])
+    wb.save(book)
+
+    mapping = {"tx_date": "交易日期", "counterparty": "交易方名称",
+               "income": "借方金额", "expense": "贷方金额",
+               "summary": "摘要", "serial_no": "流水号", "account": "账号"}
+    options = {
+        "建行.xlsx!1月": {"header_row": 3, "mapping": mapping},
+        "建行.xlsx!封面": {"header_row": 0, "include": False},
+    }
+    plan = J.plan_from_options([{"path": str(book), "name": "建行.xlsx"}], options)
+    check(plan and plan.get("source") == "workspace",
+          f"该认出这是确认过的读法：{plan}")
+    if plan:
+        sheets = {item["sheet"]: item for item in plan["sheets"]}
+        check(sheets["1月"]["include"] and not sheets["封面"]["include"],
+              f"参与 / 不参与没照确认：{plan['sheets']}")
+        check(sheets["1月"]["header_row"] == 3, "表头行没照确认")
+        check(sheets["1月"]["mapping"] == mapping, "映射没照确认")
+
+        table, report = J.load_bank_plan(plan)
+        check(len(table) == 2, f"该读 2 行，实得 {len(table)}")
+        check(set(table["_source"]) == {"建行.xlsx!1月"},
+              f"来源该细到 sheet：{set(table['_source'])}")
+        check(report["sheets"][0]["header_row"] == 3, "报告里的表头行不对")
+
+    # 确认不完整（有文件没有逐张的读法）→ 返回 None，让调用方去探
+    partial = {"建行.xlsx!1月": {"header_row": 3}}
+    check(J.plan_from_options(
+        [{"path": str(book), "name": "建行.xlsx"},
+         {"path": str(book), "name": "招行.xlsx"}], partial) is None,
+        "没逐张确认的该退回探测")
+    # 没有表头行 = 没确认，不能拿 0 硬读
+    check(J.plan_from_options(
+        [{"path": str(book), "name": "建行.xlsx"}],
+        {"建行.xlsx!1月": {"mapping": mapping}}) is None,
+        "缺 header_row 的确认不该被当成确认")
+
+
 def main() -> int:
     check_detect()
     check_views()
@@ -661,6 +775,8 @@ def main() -> int:
     check_bank_layout()
     check_bank_probe()
     check_bank_preamble()
+    check_journal_header()
+    check_bank_plan_from_options()
     check_real_file()
     print("\n" + "=" * 70)
     if fails:

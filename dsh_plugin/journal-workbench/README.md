@@ -182,8 +182,8 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 | 工具 | 什么时候用 |
 |---|---|
 | `journal_features` | 先看有哪些功能、每个功能的阶段链与必需字段 |
-| `journal_inspect` | 读一份账：列名/建议映射/缺哪些必需字段；两个输入的功能把流水放 `bank` 一次看两份 |
-| `journal_start` | 建任务并后台跑，立刻返 `job_id`；同一任务的现金流自动接最近一次清洗，`bank_match` 自动接最近一次合并，也可显式 `upstream=<job_id>`；银行流水用 `bank`（可重复）/ `bank_options` 传，每张的 sheet/表头行/映射按 `文件!sheet`（或 `文件名`、`sheet名`）给；配不上的账号用 `pairing`（账号 → 科目）指一次 |
+| `journal_inspect` | 读一份表：列名/建议映射/缺哪些必需字段；`kind` 决定按哪套字段看。表头不在第一行会自动探，`sheet`/`header_row` 可指定（与页面同一条路）；两个输入的功能把流水放 `bank` 一次看两份 |
+| `journal_start` | 建任务并后台跑，立刻返 `job_id`；同一任务的现金流自动接最近一次清洗，`bank_match` 自动接最近一次合并，也可显式 `upstream=<job_id>`；银行流水用 `bank`（可重复）/ `bank_options` 传，每张的 sheet/表头行/映射按 `文件!sheet`（或 `文件名`、`sheet名`）给——逐张都给全了，合并就照它读，不再探表头；配不上的账号用 `pairing`（账号 → 科目）指一次 |
 | `journal_next` | 给 `job_id` → 阶段链 + **待办全貌**（组数/张数、桶与置信度分布）+ 本次 `limit` 条（带整张凭证的分录）；不给 → 列在等的任务 |
 | `journal_todos` | **只读**翻页（offset/limit）：把 100 多条待办一次读完，不改变任务状态，也不用先交前一批 |
 | `journal_submit` | 交一批结论（或 `waive` 不改），然后后台继续 |
@@ -305,6 +305,8 @@ agent.followup(message)   → 投进 inbox 的 next-turn 并唤醒 driver
 读成一张规范表，`bank_match` **只从这张表取数**，没合并会直接报"先跑合并"。
 建任务时按域声明的两个角色各给一个上传槽，流水那份可以加多份；起跑时动作层拼
 `--input bank=<流水>`（可重复），逐份的 sheet / 表头行 / 映射走 `--bank-options`；
+页面加资料时确认过的读法已经存在这份 `--bank-options` 里，合并照它读、不再探表头
+（只有命令行直接给文件、或逐张没给全时才回退到探针）；
 表头映射与账号台账记在全局库 `_storage_bank/`，`journal bank-lib` 可查看/删除。
 加一个功能
 不用改插件：功能清单、阶段链、必需字段、复核取值全部从 `journal features` 与

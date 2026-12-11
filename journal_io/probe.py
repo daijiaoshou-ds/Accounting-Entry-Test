@@ -389,6 +389,77 @@ def plan_of(probes: Sequence[SheetProbe]) -> Dict[str, Any]:
     return {"files": files, "sheets": [probe.as_dict() for probe in probes]}
 
 
+def plan_from_options(specs: Sequence[Dict[str, Any]],
+                      options: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """按**人工确认过的读法**出 plan；没有逐张确认就返回 None（让调用方去探）。
+
+    加资料时已经把「哪几张表参与 / 表头在第几行 / 每列叫什么」确认过一遍，跑
+    的时候再探一遍有两个坏处：慢（12 张表的簿要重新打开）和可能探出另一个
+    表头行——跑出来的结果和人对过的不是同一件事，而且不报错。
+
+    所以工作区跑功能只认这份确认：不打开文件、不猜表头，**参与的表缺一个
+    `header_row` 就算没确认**（退回探测器，别拿 0 硬读）。`options` 的形状就是
+    `{"文件!sheet": {"header_row": 3, "include": false, "mapping": {...}}}`，
+    与 `bank_options` 一致。
+
+    返回的 plan 与 `plan_of` 同构（`load_bank_plan` / 报告都直接吃），另外带
+    `source="workspace"` 让调用方知道这不是探出来的。
+    """
+    options = options or {}
+    sheets: List[Dict[str, Any]] = []
+    files: List[Dict[str, Any]] = []
+    for spec in specs:
+        path = str(spec["path"])
+        file = str(spec.get("name") or Path(path).name)
+        prefix = f"{file}!"
+        entries = [(str(key)[len(prefix):], value)
+                   for key, value in options.items()
+                   if str(key).startswith(prefix) and isinstance(value, dict)]
+        if not entries:
+            return None
+        included = 0
+        for sheet, option in entries:
+            include = bool(option.get("include", True))
+            raw_row = option.get("header_row")
+            if include and raw_row in (None, ""):
+                return None
+            try:
+                index = int(raw_row) if raw_row not in (None, "") else 0
+            except (TypeError, ValueError):
+                return None
+            if include:
+                included += 1
+            sheets.append({
+                "file": file,
+                "path": path,
+                "sheet": str(sheet),
+                "hidden": False,
+                "header_row": index,
+                "header_rows": max(int(option.get("header_rows") or 1), 1),
+                "confident": True,
+                "columns": [],
+                "mapping": dict(option.get("mapping") or {}),
+                "auto_mapping": {},
+                "from_library": [],
+                "missing": [],
+                "include": include,
+                "forced": True,
+                "reason": "" if include else "工作区里没勾选参与合并",
+                "signature": "",
+                "group": -1,
+                "score": 0,
+                "negative": [],
+                "rows_head": 0,
+                "samples": [],
+                "error": "",
+            })
+        files.append({"file": file, "path": path,
+                      "sheets": len(entries), "included": included})
+    if not sheets:
+        return None
+    return {"source": "workspace", "files": files, "sheets": sheets}
+
+
 def plan_warnings(plan: Dict[str, Any], limit: int = 4) -> List[str]:
     """plan 里需要人知道的事：跳过了哪些表、哪些表头没把握、哪些读不开。"""
     sheets = plan.get("sheets") or []

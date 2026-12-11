@@ -26,7 +26,7 @@ import pandas as pd
 
 from . import schema as schema_mod
 from .fields import FIELD_BY_KEY, labels
-from .readers import Source, read_frame
+from .readers import Source, read_frame_meta
 
 # 折算列的名字：当源表只有「金额 + 借贷方向」时由这里生成
 DERIVED_DEBIT = "借方金额(折算)"
@@ -217,22 +217,43 @@ class Journal:
 # ============================================================================
 
 def read(source: Source, *, filename: str = "", requires: Iterable[str] = (),
-         derive: bool = True, **kwargs: Any) -> Journal:
+         derive: bool = True, sheet: Optional[str] = None,
+         header_row: Optional[int] = None, header_rows: int = 1,
+         auto_header: bool = True, words: Optional[Iterable[str]] = None,
+         **kwargs: Any) -> Journal:
     """读序时账 → Journal。
+
+    **表头不一定在第一行**（导出时常有标题行、期间行、空行）：默认按
+    `journal_io.header` 的算法在前 30 行里找表头，与银行流水共用同一套算法，
+    只是词表换成字段别名（`schema.HEADER_WORDS`）。没把握就退回第 0 行，
+    `schema.header_confident=False` 交给上层提示人工确认——猜错一行整本账列
+    全错位，比认不出来更糟。
 
     Args:
         source: 路径 / bytes / 文件对象
         filename: source 没有 .name 时用来判断后缀
         requires: 必需字段（canonical），缺了直接抛错
         derive: 源表只有「金额 + 借贷方向」时，是否自动折算成借/贷两列
-        **kwargs: 透传 pd.read_excel（sheet_name 等）
+        sheet: 读哪张 sheet（不给就第一张）
+        header_row: 表头所在行（0 基）。给了就不探测（页面确认过的行）
+        header_rows: 表头占几行（双层表头给 2）
+        auto_header: 没给 `header_row` 时是否自动找表头
+        words: 表头词表，默认字段别名；测试可以给一份小的
+        **kwargs: 透传 `read_frame_meta`（sheet_name 等）
 
     Returns:
         Journal；`j.schema.mapping` 是 canonical → 列名
     """
-    df, engine = read_frame(source, filename=filename, **kwargs)
+    df, engine, meta = read_frame_meta(
+        source, filename, sheet=sheet, header_row=header_row,
+        header_rows=header_rows, auto_header=auto_header,
+        words=list(words) if words is not None else schema_mod.HEADER_WORDS,
+        **kwargs)
     src = str(source) if isinstance(source, (str, Path)) else (filename or "")
-    schema = schema_mod.build_schema(df, engine=engine, source=src)
+    schema = schema_mod.build_schema(
+        df, engine=engine, source=src, sheet=meta.sheet,
+        header_row=meta.header_row, header_rows=meta.header_rows,
+        header_confident=meta.confident)
 
     if derive:
         df, schema = _derive_debit_credit(df, schema)

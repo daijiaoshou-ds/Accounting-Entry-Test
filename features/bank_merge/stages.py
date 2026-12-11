@@ -33,12 +33,16 @@ EXPORT_COLUMNS = [
 
 
 def _plan(ctx: Ctx) -> Dict[str, Any]:
-    """先探针、再出计划：哪些 sheet 读、表头在哪、字段怎么对。
+    """出读表计划：工作区确认过的读法优先，没有才探。
 
-    探针只读表头区，不读全表。计划落盘（`out/read/plan.json`），后面按计划读，
-    读法与确认过的计划是同一件事；每份文件/每张 sheet 的人工覆盖从
-    `bank_options` 取（键可以是 `文件!sheet`、`sheet 名` 或 `文件`）。
-    `bank_mapping` 是老的全文件共用一份映射，仍然认。
+    加资料时页面已经把「哪张表参与 / 表头在第几行 / 每列叫什么」确认过，并
+    随资料存进 `bank_options`。那时再探一遍没有必要，而且可能探出另一个表头
+    行——跑出来的结果就和人对过的不是同一件事，还不报错。所以这里先试
+    `plan_from_options`：逐张都确认过就直接照它读，一个文件都不打开。
+
+    探针只在这两种情况下跑：命令行直接给文件（没有工作区），或确认不完整
+    （老任务 / agent 只给了 `--bank-mapping`）。探针只读表头区，不读全表；
+    结果落盘（`out/read/plan.json`），后面按计划读。
     """
     paths = ctx.job.input_paths("bank")
     if not paths:
@@ -46,9 +50,13 @@ def _plan(ctx: Ctx) -> Dict[str, Any]:
             "缺少银行流水：银行流水合并要至少一份流水文件。"
             "用 `--input bank=<文件>`（可重复）传。")
     specs = [{"path": str(path), "name": path.name} for path in paths]
+    options = ctx.options.get("bank_options") or {}
+    confirmed = journal_io.plan_from_options(specs, options)
+    if confirmed is not None:
+        return confirmed
     probes = journal_io.probe_bank(
         specs,
-        options=ctx.options.get("bank_options") or {},
+        options=options,
         default_mapping=ctx.options.get("bank_mapping") or None)
     return journal_io.plan_of(probes)
 
@@ -80,13 +88,16 @@ def _account_warnings(report: Dict[str, Any]) -> List[str]:
 
 def run_read(ctx: Ctx) -> StageResult:
     plan = _plan(ctx)
+    # 工作区确认过的读法：表头 / 参与的表都是人点过的，不用再提示"没把握"
+    source = str(plan.get("source") or "probe")
     table, report = journal_io.load_bank_plan(plan)
     if table.empty:
         raise ValueError("银行流水读出来是空表（一行数据都没有），检查文件与表头行")
 
     bad_dates = int(pd.to_datetime(table["date"], errors="coerce").isna().sum())
     warnings: List[str] = []
-    warnings.extend(journal_io.plan_warnings(plan))
+    if source != "workspace":
+        warnings.extend(journal_io.plan_warnings(plan))
     warnings.extend(_account_warnings(report))
     duplicated = report.get("duplicates") or {}
     if duplicated.get("extra"):
@@ -103,12 +114,13 @@ def run_read(ctx: Ctx) -> StageResult:
     ctx.save_json("plan.json", plan)
 
     # 把这次"怎么读对的"记进全局库：下个月同表头直接复用，改过的列名还能
-    # 帮别的银行认列。库写失败只是少一次学习，不能挡住合并。
+    # 帮别的银行认列。工作区确认过的读法不用学——那就是人给的，不是探出来的。
     learned = {"headers": 0, "words": 0}
-    try:
-        learned = journal_io.learn_bank_plan(plan)
-    except Exception as exc:  # noqa: BLE001 - 库坏了也得把流水交出去
-        warnings.append(f"映射库没写进去（不影响合并结果）：{type(exc).__name__}: {exc}")
+    if source != "workspace":
+        try:
+            learned = journal_io.learn_bank_plan(plan)
+        except Exception as exc:  # noqa: BLE001 - 库坏了也得把流水交出去
+            warnings.append(f"映射库没写进去（不影响合并结果）：{type(exc).__name__}: {exc}")
 
     accounts = report.get("accounts") or []
     groups = journal_io.plan_groups(plan)
@@ -126,6 +138,7 @@ def run_read(ctx: Ctx) -> StageResult:
         "per_sheet": report.get("sheets") or [],
         "library": learned,
         "plan": {"groups": groups,
+                 "source": source,
                  "included": sum(1 for item in plan.get("sheets") or []
                                  if item.get("include")),
                  "sheets": len(plan.get("sheets") or [])},

@@ -104,8 +104,16 @@ def _load_prepared(ctx: Ctx, folder: Path, requires: Any) -> StageResult:
 
 def _read_source(ctx: Ctx, requires: Any) -> StageResult:
     """老路：当场读原件（命令行/没配账时用）。"""
-    override = (ctx.options.get("mapping") or {}) if ctx.options else {}
-    j = journal_io.read(ctx.source, requires=())     # 先读，再合并手工映射
+    options = ctx.options or {}
+    override = options.get("mapping") or {}
+    # 表头行可以由调用方给（页面确认过的行），不给就让读表层自己找——命令行
+    # 直接跑一份"标题在头几行"的账时，按第 0 行读会一列都认不出来。
+    raw_row = options.get("header_row")
+    header_row = int(raw_row) if raw_row not in (None, "") else None
+    j = journal_io.read(
+        ctx.source, requires=(),
+        header_row=header_row,
+        header_rows=max(int(options.get("header_rows") or 1), 1))
 
     if override:
         for key, col in override.items():

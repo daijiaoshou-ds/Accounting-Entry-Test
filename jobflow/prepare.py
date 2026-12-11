@@ -100,6 +100,11 @@ def write_journal(journal, out_dir: str | Path) -> Dict[str, str]:
         "source": journal.schema.source,
         "unmapped": list(journal.schema.unmapped),
         "derived": list(journal.schema.derived),
+        # 表头怎么读的：工作区按确认过的表头行解析，下游载入时不用再猜
+        "sheet": journal.schema.sheet,
+        "header_row": int(journal.schema.header_row),
+        "header_rows": int(journal.schema.header_rows),
+        "header_confident": bool(journal.schema.header_confident),
     }
     meta = out_dir / "schema.json"
     meta.write_text(json.dumps(schema, ensure_ascii=False, indent=2), encoding="utf-8")
