@@ -495,6 +495,98 @@ def plan_from_options(specs: Sequence[Dict[str, Any]],
     return {"source": "workspace", "files": files, "sheets": sheets}
 
 
+def plan_from_groups(specs: Sequence[Dict[str, Any]],
+                     groups: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
+    """按工作区派生的**字段组**出 plan（不打开文件、不再探表头）。
+
+    `groups` 形状（页面从 Dataset 的 groups 派生）::
+
+        [{"mapping": {"tx_date": "交易日期", …},
+          "sheets": [{"file": "招行.xlsx", "sheet": "1月",
+                      "header_row": 0, "header_rows": 1, "include": true}, …]}]
+
+    文件按 **basename** 对到这次 job 的输入：jobflow 建任务时已经把原件复制
+    进任务目录，工作区里的绝对路径不能拿来读。组里缺表头行、缺必须字段、
+    文件不在这次输入里，都直接报错——跑出来的结果和人对过的必须是一件事。
+    """
+    specs = list(specs or [])
+    if not specs:
+        raise ValueError("没有输入文件")
+    paths: Dict[str, str] = {}
+    for spec in specs:
+        path = str(spec.get("path") or "")
+        name = str(spec.get("name") or Path(path).name)
+        paths[name] = path
+        paths.setdefault(Path(path).name, path)
+
+    sheets: List[Dict[str, Any]] = []
+    group_index = 0
+    for group in groups or []:
+        mapping = {str(key): str(column)
+                   for key, column in (group.get("mapping") or {}).items()
+                   if column is not None and str(column).strip()}
+        entries = group.get("sheets") or []
+        if not entries:
+            continue
+        for entry in entries:
+            file = str(entry.get("file") or "")
+            name = Path(file).name
+            path = paths.get(name)
+            if not path:
+                raise ValueError(
+                    f"读表组里的文件 {name!r} 不在这次输入里"
+                    f"（可用：{'、'.join(paths)}）")
+            include = entry.get("include", True) is not False
+            raw_row = entry.get("header_row")
+            if include and raw_row in (None, ""):
+                raise ValueError(f"{name}!{entry.get('sheet') or ''} 没确认表头行")
+            missing = [key for key in BANK_REQUIRED if not mapping.get(key)]
+            if include and missing:
+                raise ValueError(
+                    f"{name}!{entry.get('sheet') or ''} 缺必需字段："
+                    + "、".join(label_of(key) for key in missing))
+            index = int(raw_row) if raw_row not in (None, "") else 0
+            sheets.append({
+                "file": name,
+                "path": path,
+                "sheet": str(entry.get("sheet") or ""),
+                "hidden": False,
+                "header_row": index,
+                "header_rows": max(int(entry.get("header_rows") or 1), 1),
+                "confident": True,
+                "columns": list(entry.get("columns") or []),
+                "mapping": dict(mapping),
+                "auto_mapping": {},
+                "from_library": [],
+                "missing": missing,
+                "include": include,
+                "forced": True,
+                "reason": "" if include else "组里没勾选参与",
+                "signature": "",
+                "group": group_index,
+                "score": 0,
+                "negative": [],
+                "rows_head": 0,
+                "samples": [],
+                "error": "",
+            })
+        group_index += 1
+
+    if not sheets:
+        raise ValueError("读表组里一张表都没有")
+    files: List[Dict[str, Any]] = []
+    for spec in specs:
+        path = str(spec.get("path") or "")
+        name = str(spec.get("name") or Path(path).name)
+        mine = [item for item in sheets if item["file"] == name]
+        files.append({
+            "file": name, "path": path,
+            "sheets": len(mine),
+            "included": sum(1 for item in mine if item["include"]),
+        })
+    return {"source": "groups", "files": files, "sheets": sheets}
+
+
 def plan_warnings(plan: Dict[str, Any], limit: int = 4) -> List[str]:
     """plan 里需要人知道的事：跳过了哪些表、哪些表头没把握、哪些读不开。"""
     sheets = plan.get("sheets") or []

@@ -6,9 +6,10 @@
 
     _idx _file _source _row account date party income expense summary serial balance
 
-**读法来自加资料时的确认**：页面已经把每张表参与 / 表头行 / 映射存进资料的
-`options`，这里照它读（`plan_from_options`），不再探一遍表头。没有确认过的
-读法（命令行直接给文件、老任务）才回退到探针。
+**读法来自工作区的字段组**：加资料时每组已经确认了「哪些 sheet 参与 / 表头行 /
+映射」，跑的时候照 `bank_groups` 出 plan（`plan_from_groups`），不再探表头。
+老工作区 / 老 agent 的 `bank_options` 仍能读（`plan_from_options`）；两者都没有
+（命令行直接给文件）才回退到探针。
 
 下游功能（银行流水核对，以及以后的分析类功能）**只从这份合并结果取数**，不再
 各自读 xlsx：每个都读一遍，表头、列名、日期口径迟早各认各的。

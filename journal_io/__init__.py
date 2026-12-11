@@ -51,6 +51,7 @@ from .bank import (  # noqa: F401
 )
 from .probe import (  # noqa: F401
     SheetProbe,
+    plan_from_groups,
     plan_from_options,
     plan_groups,
     plan_of,
@@ -119,7 +120,8 @@ __all__ = [
     "detect_bank", "build_bank_schema", "describe_bank_missing",
     "clean_account", "account_problems", "account_summary",
     "ACCOUNT_MIN_DIGITS", "ACCOUNT_SAFE_DIGITS",
-    "probe_bank", "plan_of", "plan_from_options", "plan_warnings", "plan_groups",
+    "probe_bank", "plan_of", "plan_from_options", "plan_from_groups",
+    "plan_warnings", "plan_groups",
     "SheetProbe", "sheet_heads",
     # 资料接入 v8 · P0：扫描全部 Sheet / 按完整列名分组 / 列名 → 字段映射
     "scan", "mapping_for",

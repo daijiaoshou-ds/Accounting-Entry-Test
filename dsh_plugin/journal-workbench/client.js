@@ -2910,7 +2910,7 @@ window.__ModuleLoader__.load({
      * 同类型只能有一份（用户拍板）：已经有这类资料，卡片上直接写「已添加」；
      * 要换数据就新建工作区，不做替换 / 追加两套分支。
      */
-    function DatasetAdd({ api, t, kinds, features, task, initialKind,
+    function DatasetAdd({ api, t, kinds, features, task,
                           onCreated, onCancel, onError, setBusy, busy, preset }) {
       // 加资料：**先上传，再扫全部 Sheet**，按完整列名分组；每组单独选类型、配映射。
       // 类型贴在组上，不贴文件：一份文件里可以同时有序时账、流水、说明页。
@@ -3889,8 +3889,6 @@ window.__ModuleLoader__.load({
       const [features, setFeatures] = useState([])
       // 资料类型：纯数据（不拉 torch），决定上传什么、配哪些字段、门槛是什么
       const [kinds, setKinds] = useState([])
-      // 新建工作区时预选的资料类型（从"缺资料"的卡片点进来）
-      const [createKind, setCreateKind] = useState('')
       // 给已有工作区加资料：记下是哪个工作区
       const [addTo, setAddTo] = useState('')
       const [jobs, setJobs] = useState([])
@@ -4261,7 +4259,6 @@ window.__ModuleLoader__.load({
 
       /** 新建工作区：先起个名字，建好之后再往里加资料。 */
       const openCreate = () => {
-        setCreateKind('')
         setAddTo('')
         setView('new')
         setJobId('')
@@ -4269,10 +4266,9 @@ window.__ModuleLoader__.load({
         setReview(null)
       }
 
-      /** 给某个工作区加一份资料（可预选类型）。 */
-      const openAdd = (owner = '', kind = '') => {
+      /** 给某个工作区加资料（上传后再按组选类型）。 */
+      const openAdd = (owner = '') => {
         setAddTo(String(owner || ''))
-        setCreateKind(String(kind || ''))
         setView('add')
         setJobId('')
         setJob(null)
@@ -4386,8 +4382,7 @@ window.__ModuleLoader__.load({
           body.push(h(DatasetAdd, {
             api, t, busy, setBusy,
             kinds, features, task: owner,
-            initialKind: createKind,
-            onCancel: () => { setView('home'); setCreateKind(''); setAddTo('') },
+            onCancel: () => { setView('home'); setAddTo('') },
             onError: setError,
             onCreated: async (created) => {
               if (created?.id) {
@@ -4396,7 +4391,6 @@ window.__ModuleLoader__.load({
               }
               await loadTasks(created?.id)
               setView('home')
-              setCreateKind('')
               setAddTo('')
             },
           }))
@@ -4413,6 +4407,8 @@ window.__ModuleLoader__.load({
           // （12 个月的流水）。后端只管拼 `--input 角色=路径`。
           const inputs = []
           const mappings = {}
+          const bankGroups = []
+          let bankGroupsReady = true
           for (const dataset of task.datasets || []) {
             for (const file of dataset.files || []) {
               inputs.push({ role: dataset.kind, file: file.file, options: file.options })
@@ -4420,12 +4416,23 @@ window.__ModuleLoader__.load({
             if (dataset.mapping && Object.keys(dataset.mapping).length) {
               mappings[dataset.kind] = dataset.mapping
             }
+            if (dataset.kind === 'bank') {
+              // 新路径：整组读法（组映射 + 每张表）。老工作区的组没有组映射，
+              // 就别硬塞，退回 options → bank-options 的兼容路。
+              for (const group of dataset.groups || []) {
+                if (!group.mapping || !Object.keys(group.mapping).length) {
+                  bankGroupsReady = false
+                }
+                bankGroups.push(group)
+              }
+            }
           }
           const data = await api.post('/start', {
             feature: featureId,
             inputs,
             mapping: mappings.ledger || {},
             bank_mapping: mappings.bank || {},
+            bank_groups: bankGroupsReady ? bankGroups : [],
             task: task.id,
           })
           setJobId(data.job_id)
@@ -4493,7 +4500,7 @@ window.__ModuleLoader__.load({
           (state.missingKinds || []).length > 0 && h('button', {
             // 缺资料时「开始处理」是死的，这个按钮是这一页唯一能做的事
             className: 'jw-btn jw-btn-primary',
-            onClick: () => { openAdd(task.id, state.missingKinds[0]) },
+            onClick: () => { openAdd(task.id) },
           }, fill(t('createForKind'), {
             name: (kinds.find((item) => item.id === state.missingKinds[0]) || {}).label
               || state.missingKinds[0],

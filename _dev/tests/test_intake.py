@@ -50,6 +50,10 @@ BANK_ROWS = [
     ["2025-01-05", "甲", 100, 0, "货款", "S1", "442501000056"],
     ["2025-01-06", "乙", 0, 5000, "收款", "S2", "442501000056"],
 ]
+BANK_MAP = {
+    "tx_date": "交易日期", "counterparty": "交易方名称",
+    "expense": "借方金额", "income": "贷方金额", "account": "账号",
+}
 
 
 def _bank_sheet(month: str = "2025-01") -> list:
@@ -367,6 +371,58 @@ def check_mapping_for():
 # ⑨ 与银行探针一致：表头行 / 列名 / 分组
 # ============================================================================
 
+def check_groups_plan():
+    print("\n=== 字段组 → 读表 plan（不再探表头） ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        book = Path(tmp) / "流水.xlsx"
+        _write(book, {"明细": [BANK_HEADER, *BANK_ROWS]})
+        specs = [{"path": str(book), "name": book.name}]
+        groups = [{
+            "mapping": BANK_MAP,
+            "sheets": [{"file": book.name, "sheet": "明细",
+                        "header_row": 0, "header_rows": 1, "include": True}],
+        }]
+
+        plan = J.plan_from_groups(specs, groups)
+        check(plan["source"] == "groups", f"plan 来源不对：{plan['source']}")
+        check(len(plan["sheets"]) == 1, f"plan 该有一张表：{plan['sheets']}")
+        item = plan["sheets"][0]
+        check(item["path"] == str(book), f"文件路径没对上：{item['path']}")
+        check(item["mapping"].get("account") == "账号",
+              f"组映射没带过去：{item['mapping']}")
+        check(item["include"] and item["header_row"] == 0, "参与 / 表头行不对")
+        table, _report = J.load_bank_plan(plan)
+        check(len(table) == 2, f"按组读该有 2 行：{len(table)}")
+
+        # 组里缺表头行 / 缺字段 / 文件不在输入里：直接报错，不猜
+        bad = [{"mapping": BANK_MAP, "sheets": [
+            {"file": book.name, "sheet": "明细"}]}]
+        try:
+            J.plan_from_groups(specs, bad)
+        except ValueError as exc:
+            check("没确认表头行" in str(exc), f"缺表头行的报错不对：{exc}")
+        else:
+            check(False, "缺表头行的组该报错")
+
+        bad = [{"mapping": {"tx_date": "交易日期"}, "sheets": [
+            {"file": book.name, "sheet": "明细", "header_row": 0}]}]
+        try:
+            J.plan_from_groups(specs, bad)
+        except ValueError as exc:
+            check("缺必需字段" in str(exc), f"缺字段的报错不对：{exc}")
+        else:
+            check(False, "缺字段的组该报错")
+
+        bad = [{"mapping": BANK_MAP, "sheets": [
+            {"file": "别的文件.xlsx", "sheet": "明细", "header_row": 0}]}]
+        try:
+            J.plan_from_groups(specs, bad)
+        except ValueError as exc:
+            check("不在这次输入里" in str(exc), f"文件对不上的报错不对：{exc}")
+        else:
+            check(False, "文件不在输入里该报错")
+
+
 def check_probe_parity():
     print("\n=== 与银行探针一致 ===")
     with tempfile.TemporaryDirectory() as tmp:
@@ -450,6 +506,7 @@ def main() -> int:
     check_hidden_sheet()
     check_override_regroup()
     check_mapping_for()
+    check_groups_plan()
     check_probe_parity()
     check_bad_files()
     check_nfkc_grouping()

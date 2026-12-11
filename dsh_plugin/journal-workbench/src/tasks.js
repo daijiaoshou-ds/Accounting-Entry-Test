@@ -214,6 +214,22 @@ function datasetsOf(doc) {
       fileList.push(item)
     }
     const saved = (doc.prepared || {})[entry.kind] || {}
+    // 起跑要的组级读法：组映射 + 每张表（文件用显示名，Python 按 basename 对 job 输入）
+    const groupDetails = entry.groups.map((group) => ({
+      mapping: { ...(group.mapping || {}) },
+      sheets: (group.sheets || []).map((sid) => {
+        const sheet = sheets.get(sid)
+        const file = sheet && files.get(sheet.file)
+        if (!sheet || !file) return null
+        return {
+          file: file.filename,
+          sheet: sheet.name || '',
+          header_row: sheet.header_row,
+          header_rows: Math.max(1, Number(sheet.header_rows || 1) || 1),
+          include: sheet.include !== false,
+        }
+      }).filter(Boolean),
+    })).filter((group) => group.sheets.length)
     return {
       kind: entry.kind,
       files: fileList,
@@ -222,7 +238,8 @@ function datasetsOf(doc) {
       unknown: saved.unknown || [],
       combo: saved.combo || null,
       standard: saved.standard || [],
-      groups: entry.groups.length,
+      groups: groupDetails,
+      group_count: groupDetails.length,
     }
   })
 }

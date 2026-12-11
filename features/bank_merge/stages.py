@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Dict, List
 
 import pandas as pd
@@ -36,13 +37,8 @@ def _plan(ctx: Ctx) -> Dict[str, Any]:
     """出读表计划：工作区确认过的读法优先，没有才探。
 
     加资料时页面已经把「哪张表参与 / 表头在第几行 / 每列叫什么」确认过，并
-    随资料存进 `bank_options`。那时再探一遍没有必要，而且可能探出另一个表头
-    行——跑出来的结果就和人对过的不是同一件事，还不报错。所以这里先试
-    `plan_from_options`：逐张都确认过就直接照它读，一个文件都不打开。
-
-    探针只在这两种情况下跑：命令行直接给文件（没有工作区），或确认不完整
-    （老任务 / agent 只给了 `--bank-mapping`）。探针只读表头区，不读全表；
-    结果落盘（`out/read/plan.json`），后面按计划读。
+    随资料存成**字段组**。跑的时候直接按组出 plan，一个文件都不打开；老调用方
+    仍可用 `bank_options`（P1 的确认读法），只在两者都没有时才探。
     """
     paths = ctx.job.input_paths("bank")
     if not paths:
@@ -50,6 +46,19 @@ def _plan(ctx: Ctx) -> Dict[str, Any]:
             "缺少银行流水：银行流水合并要至少一份流水文件。"
             "用 `--input bank=<文件>`（可重复）传。")
     specs = [{"path": str(path), "name": path.name} for path in paths]
+
+    # 新路径：工作区派生的字段组（文件 / sheet / 表头行 / 组映射都在里面）
+    raw_groups = ctx.options.get("bank_groups")
+    if raw_groups:
+        if isinstance(raw_groups, str):
+            try:
+                raw_groups = json.loads(raw_groups)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f"bank_groups 不是合法 JSON：{exc}") from None
+        if raw_groups:
+            return journal_io.plan_from_groups(specs, raw_groups)
+
+    # 老路径：`文件!sheet` 的确认读法（老工作区 / 老 agent）
     options = ctx.options.get("bank_options") or {}
     confirmed = journal_io.plan_from_options(specs, options)
     if confirmed is not None:
@@ -90,13 +99,14 @@ def run_read(ctx: Ctx) -> StageResult:
     plan = _plan(ctx)
     # 工作区确认过的读法：表头 / 参与的表都是人点过的，不用再提示"没把握"
     source = str(plan.get("source") or "probe")
+    confirmed = source in ("groups", "workspace")
     table, report = journal_io.load_bank_plan(plan)
     if table.empty:
         raise ValueError("银行流水读出来是空表（一行数据都没有），检查文件与表头行")
 
     bad_dates = int(pd.to_datetime(table["date"], errors="coerce").isna().sum())
     warnings: List[str] = []
-    if source != "workspace":
+    if not confirmed:
         warnings.extend(journal_io.plan_warnings(plan))
     warnings.extend(_account_warnings(report))
     duplicated = report.get("duplicates") or {}
@@ -116,7 +126,7 @@ def run_read(ctx: Ctx) -> StageResult:
     # 把这次"怎么读对的"记进全局库：下个月同表头直接复用，改过的列名还能
     # 帮别的银行认列。工作区确认过的读法不用学——那就是人给的，不是探出来的。
     learned = {"headers": 0, "words": 0}
-    if source != "workspace":
+    if not confirmed:
         try:
             learned = journal_io.learn_bank_plan(plan)
         except Exception as exc:  # noqa: BLE001 - 库坏了也得把流水交出去
@@ -146,8 +156,12 @@ def run_read(ctx: Ctx) -> StageResult:
     ctx.log("  " + f"{facts['files']} 份流水 / {facts['sheets']} 张表 → "
             f"{facts['rows']:,} 行 / {facts['account_count']} 个账号"
             + (f"（重复 {duplicated.get('extra')} 行未删）" if duplicated.get("extra") else ""))
-    ctx.log("  读法来自工作区确认（没有再探表头）" if source == "workspace"
-            else "  读法是自动探测的（命令行 / 没有确认过的读法）")
+    if source == "groups":
+        ctx.log("  读法来自工作区字段组（没有再探表头）")
+    elif source == "workspace":
+        ctx.log("  读法来自工作区确认（没有再探表头）")
+    else:
+        ctx.log("  读法是自动探测的（命令行 / 没有确认过的读法）")
     return StageResult(facts=facts)
 
 

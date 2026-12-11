@@ -5,8 +5,8 @@
  * 钉的是这条链：
  *   - 一份文件里同时有账（两个月）、流水、说明页：scan 分出三组，只把前两组存下来；
  *   - 存储是 files / sheets / groups，不再落 datasets；datasets 是派生视图；
- *   - 账用 prepare.json 把两个月拼成一份；银行流水的逐张读法从派生的
- *     `options.sheets` 摊成 bank-options；
+ *   - 账用 prepare.json 把两个月拼成一份；银行流水按派生的字段组
+ *     （组映射 + 每张表）成 plan，不再摊 `bank_options`；
  *   - 已有类型再加 → 整批拒绝，task.json 一个字节都不动；门槛缺字段 → 新工作区不落地。
  *
  *     node _dev/tests/test_workspace_v8.mjs
@@ -208,15 +208,24 @@ print(len(pd.read_parquet(sys.argv[1])))
 `, join(prepared, 'raw.parquet')], { cwd: REPO, encoding: 'utf8' })
   check(rawRows.stdout.trim() === '4', `prepared 该有 4 行：${rawRows.stdout}${rawRows.stderr}`)
 
-  // ⑥ 起跑：派生的 options 摊成 bank-options，只读流水那张
+  // ⑥ 起跑：派生的字段组直接交给 bank_merge，只读流水那张
   const inputs = (task.datasets || []).flatMap((item) => (item.files || []).map((file) => ({
     role: item.kind, file: file.file, options: file.options,
   })))
-  const merged = await ops.startRaw({ feature: 'bank_merge', task: task.id, inputs }, null)
+  check(Array.isArray(bank?.groups) && bank.groups.length === 1,
+    `派生资料没带字段组：${JSON.stringify(bank?.groups)}`)
+  check(bank?.groups?.[0]?.mapping?.account === '账号',
+    `字段组没带映射：${JSON.stringify(bank?.groups?.[0]?.mapping)}`)
+  const merged = await ops.startRaw({
+    feature: 'bank_merge', task: task.id, inputs,
+    bank_groups: bank.groups,
+  }, null)
   const statePath = join(jobs, merged.job_id, 'state.json')
   const state = JSON.parse(readFileSync(statePath, 'utf8'))
-  check(state.options?.bank_options?.['混排.xlsx!流水']?.mapping?.account === '账号',
-    `bank-options 没带过去：${JSON.stringify(state.options?.bank_options)}`)
+  check(String(state.options?.bank_groups || '').includes('tx_date'),
+    `bank_groups 没带过去：${JSON.stringify(state.options?.bank_groups)}`)
+  check(!state.options?.bank_options,
+    `新路径不该再传 bank_options：${JSON.stringify(state.options?.bank_options)}`)
 
   const env = { ...process.env, JOURNAL_JOBS_DIR: jobs,
                 JOURNAL_BANK_LIB: join(work, 'bank_lib') }
@@ -225,8 +234,8 @@ print(len(pd.read_parquet(sys.argv[1])))
   check(proc.status === 0, `合并 resume 失败：${proc.stderr?.slice(-400)}`)
   const finalState = JSON.parse(readFileSync(statePath, 'utf8'))
   check(finalState.status === 'done', `合并该跑完：${finalState.status} ${finalState.error || ''}`)
-  check(finalState.stages?.read?.facts?.plan?.source === 'workspace',
-    `该按工作区确认的读法读：${JSON.stringify(finalState.stages?.read?.facts?.plan)}`)
+  check(finalState.stages?.read?.facts?.plan?.source === 'groups',
+    `该按字段组读：${JSON.stringify(finalState.stages?.read?.facts?.plan)}`)
 
   // ⑦ 已有银行流水再加一组：整批拒绝，文件/内容都不动
   const before = readFileSync(join(folder, 'task.json'), 'utf8')
