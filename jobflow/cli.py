@@ -411,6 +411,19 @@ def cmd_inspect(args) -> Dict[str, Any]:
     }
 
 
+def cmd_scan(args) -> Dict[str, Any]:
+    """扫描一批文件的所有 Sheet：表头行、列名、按完整列名分出的组。
+
+    不选类型、不出映射、不建任务——加资料时用户还没说"这是什么"，能确定的
+    只有结构。坏文件、空表逐条带 error/reason，不中断整批。
+    """
+    import journal_io
+
+    files = [{"path": str(Path(path)), "name": Path(path).name}
+             for path in (args.files or [])]
+    return journal_io.scan(files)
+
+
 def _subject_report(j, out_dir: Path) -> Dict[str, Any]:
     """配账时该人看一眼的科目：归一化之后仍不是标准一级科目的写法。
 
@@ -840,6 +853,11 @@ def build_parser() -> argparse.ArgumentParser:
                    help="表头占几行（双层表头给 2）")
     i.add_argument("--pretty", action="store_true")
 
+    sc = sub.add_parser(
+        "scan", help="扫描文件的所有 Sheet：表头行 + 按完整列名分组（不选类型）")
+    sc.add_argument("files", nargs="+", help="一个或多个文件")
+    sc.add_argument("--pretty", action="store_true")
+
     c = sub.add_parser("create", help="只建任务，不跑（后台起任务时先拿 job_id）")
     c.add_argument("file", nargs="?",
                    help="序时账文件；用 --option upstream=<job_id> 接着跑时可省略")
@@ -945,7 +963,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     handler = {
         "features": cmd_features, "env": cmd_env,
-        "inspect": cmd_inspect, "prepare": cmd_prepare, "alias": cmd_alias,
+        "inspect": cmd_inspect, "scan": cmd_scan,
+        "prepare": cmd_prepare, "alias": cmd_alias,
         "create": cmd_create,
         "run": cmd_run, "next": cmd_next,
         "inbox": cmd_inbox, "request": cmd_request, "report": cmd_report,

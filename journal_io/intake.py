@@ -1,0 +1,366 @@
+# -*- coding: utf-8 -*-
+"""资料接入 v8 · P0：扫描文件 → Sheet → 按完整列名分组。
+
+为什么单独一层：加资料时用户还**没有选类型**。一份工作簿里可能同时有序时账、
+银行流水、说明页、销售明细，类型要等结构摆出来之后才由人指定。这时能确定的
+只有结构：
+
+    表头在第几行 / 列叫什么 / 哪几张表的列名完全一样
+
+先把这三样扫清楚，人再给每组选类型；映射是「列名 + 类型」的纯函数
+（`mapping_for`），不需要重新打开文件。分组只按**完整原始列名**，不按字段
+重叠——序时账有凭证号、部门、制单人，流水不可能有，映射片段重叠不算同一结构。
+
+P0 只做只读扫描：不建任务、不落盘、不改 `task.json`、不碰执行路径。银行流水
+那套 include 策略（负词、字段覆盖分）是类型定了之后的事，这里不做。
+
+产物形状：
+
+    files   文件清单（各几张表、几个组、有没有读不开）
+    sheets  每张表的表头行 / 列名 / 样例行 / 是否隐藏 / 是否没把握 / 错误
+    groups  按完整列名归并的字段组（id = 短 hash，columns 保留第一张表的顺序）
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import unicodedata
+from pathlib import Path
+from typing import Any, Dict, List, Mapping, Sequence, Tuple, Union
+
+import pandas as pd
+
+from .bank import BANK_FIELDS, BANK_HEADER_WORDS
+from .fields import FIELDS, FieldSpec
+from .header import detect_header_row
+from .kinds import get as kind_of
+from .probe import option_for, sheet_heads
+from .readers import header_names
+from .schema import HEADER_WORDS, detect_with
+
+# 类型未定时的表头词表：账 + 流水去重并集。宁可多认一行让 `confident=False`
+# 提示人核对，也不要用半个词表把真正的表头漏过去（漏了会认成"没有列名"）。
+SCAN_WORDS: Tuple[str, ...] = tuple(dict.fromkeys(
+    tuple(HEADER_WORDS) + tuple(BANK_HEADER_WORDS)))
+
+FileSpec = Union[str, Path, Mapping[str, Any]]
+
+
+# ============================================================================
+# 小工具
+# ============================================================================
+
+def _blank(value: Any) -> bool:
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip() or value.strip().lower() in ("nan", "none", "nat")
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _text(value: Any) -> str:
+    if _blank(value):
+        return ""
+    return str(value).strip()
+
+
+def _label(item: Mapping[str, Any]) -> str:
+    sheet = str(item.get("sheet") or "")
+    return f"{item.get('file')}!{sheet}" if sheet else str(item.get("file") or "")
+
+
+def _norm(text: Any) -> str:
+    """列名归一化：全半角统一 + 去首尾空白。
+
+    只做这两步，不动内部空格、不动重名后缀——归一化过头会把两张本来不同的
+    表并成一组，映射按第一张表的列名落地，第二张就读不到列了。
+    """
+    return unicodedata.normalize("NFKC", str(text)).strip()
+
+
+def _signature(columns: Sequence[str]) -> str:
+    """组签名：完整列名排序后序列化（顺序不同、内容相同 → 同一结构）。"""
+    return json.dumps(sorted(_norm(column) for column in columns),
+                      ensure_ascii=False)
+
+
+def _unpack(item: FileSpec) -> Tuple[str, str]:
+    """文件清单的一项 → (显示名, 路径)。字符串 / Path / {path, name} 都收。"""
+    if isinstance(item, Mapping):
+        path = str(item.get("path") or item.get("file") or "")
+        name = str(item.get("name") or Path(path).name)
+    else:
+        path = str(item)
+        name = Path(path).name
+    if not path:
+        raise ValueError("scan 的文件清单里有空路径")
+    return name, path
+
+
+# ============================================================================
+# 单张 sheet
+# ============================================================================
+
+def _body(rows: Sequence[Sequence[Any]], index: int, header_rows: int,
+          width: int) -> List[List[Any]]:
+    """表头下方的数据行（只取表头区里能看到的几行，用于给出样例）。"""
+    out: List[List[Any]] = []
+    for row in rows[index + header_rows:]:
+        cells = list(row)[:width]
+        cells += [None] * (width - len(cells))
+        if all(_blank(value) for value in cells):
+            continue
+        out.append(cells)
+    return out
+
+
+def _scan_sheet(file: str, path: str, sheet: str, hidden: bool,
+                rows: Sequence[Sequence[Any]],
+                option: Mapping[str, Any]) -> Dict[str, Any]:
+    item: Dict[str, Any] = {
+        "file": file,
+        "path": path,
+        "sheet": sheet,
+        "hidden": bool(hidden),
+        "header_row": 0,
+        "header_rows": 1,
+        "confident": False,
+        "columns": [],
+        "rows_head": 0,
+        "samples": [],
+        "group": -1,
+        "group_id": "",
+        "signature": "",
+        "reason": "",
+        "error": "",
+    }
+    raw = [list(row) for row in rows or []]
+    if not any(not _blank(cell) for row in raw for cell in row):
+        item["reason"] = "空表"
+        return item
+
+    forced = option.get("header_row") not in (None, "")
+    if forced:
+        try:
+            index = int(option["header_row"])
+        except (TypeError, ValueError):
+            item["error"] = f"header_row 不是整数：{option['header_row']!r}"
+            item["reason"] = item["error"]
+            return item
+        try:
+            header_rows = max(int(option.get("header_rows") or 1), 1)
+        except (TypeError, ValueError):
+            header_rows = 1
+        confident = True
+    else:
+        # 表头一般只有一行；双层表头靠人工指定 header_rows，不自动猜。
+        index, confident = detect_header_row(raw, SCAN_WORDS)
+        header_rows = 1
+
+    if index < 0 or index >= len(raw):
+        item["error"] = f"表头行 {index} 超出表范围（共 {len(raw)} 行）"
+        item["reason"] = item["error"]
+        return item
+
+    columns = list(header_names(raw[index:index + header_rows]))
+    body = _body(raw, index, header_rows, len(columns))
+    item.update({
+        "header_row": int(index),
+        "header_rows": int(header_rows),
+        "confident": bool(confident),
+        "columns": columns,
+        "rows_head": len(body),
+        "samples": [
+            [_text(value)[:24] for value in row[:8]]
+            for row in body[:2]
+        ],
+    })
+    if not body:
+        item["reason"] = "表头下面没有数据行"
+    return item
+
+
+def _broken(file: str, path: str, exc: Exception) -> Dict[str, Any]:
+    message = f"读不开：{type(exc).__name__}: {exc}"
+    return {
+        "file": file,
+        "path": path,
+        "sheet": "",
+        "hidden": False,
+        "header_row": 0,
+        "header_rows": 1,
+        "confident": False,
+        "columns": [],
+        "rows_head": 0,
+        "samples": [],
+        "group": -1,
+        "group_id": "",
+        "signature": "",
+        "reason": message,
+        "error": message,
+    }
+
+
+# ============================================================================
+# 分组
+# ============================================================================
+
+def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """按完整列名硬分组：列名集合一模一样才是同一结构。
+
+    没有列名（空表 / 读不开 / 表头行越界）的表不进组，但仍留在 `sheets` 里，
+    由页面告诉人"这张为什么没进来"。
+    """
+    groups: List[Dict[str, Any]] = []
+    by_signature: Dict[str, Dict[str, Any]] = {}
+    for item in sheets:
+        columns = item.get("columns") or []
+        if not columns:
+            continue
+        signature = _signature(columns)
+        item["signature"] = signature
+        group = by_signature.get(signature)
+        if group is None:
+            group = {
+                # 短 hash 只用于前端 key / 跨次扫描对齐；分组本身按 signature，
+                # 不用 hash 做相等判断（万一撞了也不会把两张表并错）。
+                "id": hashlib.sha1(signature.encode("utf-8")).hexdigest()[:8],
+                "group": len(groups),
+                "signature": signature,
+                "columns": list(columns),
+                "sheets": [],
+                "files": [],
+                "count": 0,
+                "hidden": 0,
+                "confident": 0,
+            }
+            by_signature[signature] = group
+            groups.append(group)
+
+        item["group"] = int(group["group"])
+        item["group_id"] = str(group["id"])
+        label = _label(item)
+        if label not in group["sheets"]:
+            group["sheets"].append(label)
+        if item["file"] not in group["files"]:
+            group["files"].append(item["file"])
+        group["count"] += 1
+        if item["hidden"]:
+            group["hidden"] += 1
+        if item["confident"]:
+            group["confident"] += 1
+    return groups
+
+
+# ============================================================================
+# 对外入口
+# ============================================================================
+
+def scan(files: Union[FileSpec, Sequence[FileSpec]],
+         overrides: Union[Mapping[str, Any], None] = None) -> Dict[str, Any]:
+    """扫描一批文件的所有 Sheet：表头行、列名、分组。
+
+    Args:
+        files: 路径 / Path / `{path, name}`，一个或一批。
+        overrides: 逐张表的人工覆盖，形状与 `bank_options` 一致：
+            `{"文件!sheet": {"header_row": 3, "header_rows": 1}}`；
+            键按 `文件!sheet` → `sheet` → `文件` 的优先级取（`probe.option_for`）。
+            只认表头行，不认 include / mapping——那些要等类型定了再说。
+
+    Returns:
+        `{"files": [...], "sheets": [...], "groups": [...]}`。
+        坏文件、空表、读不开的表逐条带 `error` / `reason`，不中断整次扫描。
+    """
+    if isinstance(files, (str, Path, Mapping)):
+        files = [files]
+    options = dict(overrides or {})
+
+    out_files: List[Dict[str, Any]] = []
+    sheets: List[Dict[str, Any]] = []
+    ranges: List[Tuple[Dict[str, Any], int, int]] = []
+
+    for raw_spec in files:
+        file, path = _unpack(raw_spec)
+        entry: Dict[str, Any] = {
+            "file": file, "path": path,
+            "sheets": 0, "groups": 0, "errors": 0, "error": "",
+        }
+        out_files.append(entry)
+        start = len(sheets)
+        try:
+            heads = sheet_heads(Path(path))
+        except Exception as exc:          # 坏文件不拖垮别的文件
+            item = _broken(file, path, exc)
+            sheets.append(item)
+            entry["error"] = item["error"]
+            ranges.append((entry, start, len(sheets)))
+            continue
+
+        for sheet, hidden, rows in heads:
+            try:
+                item = _scan_sheet(
+                    file, path, sheet, hidden, rows,
+                    option_for(options, file, sheet))
+            except Exception as exc:      # 单张表读坏了，别的表照扫
+                item = _broken(file, path, exc)
+                item["sheet"] = str(sheet)
+                item["hidden"] = bool(hidden)
+            sheets.append(item)
+        entry["sheets"] = len(sheets) - start
+        ranges.append((entry, start, len(sheets)))
+
+    groups = _assign_groups(sheets)
+    for entry, start, end in ranges:
+        chunk = sheets[start:end]
+        entry["groups"] = len({item["group"] for item in chunk
+                               if item["group"] >= 0})
+        entry["errors"] = sum(1 for item in chunk if item["error"])
+    return {"files": out_files, "sheets": sheets, "groups": groups}
+
+
+def mapping_for(columns: Sequence[str], kind: str,
+                required: Sequence[str] = ()) -> Dict[str, Any]:
+    """列名 + 资料类型 → 字段映射 + 缺哪些必须字段（纯函数，不读文件）。
+
+    类型定了才调这里。`required` 由调用方从 `features.declarations.gate_of(kind)`
+    传来，journal_io 不 import features（配置页每问一次字段就把 torch 拉起来
+    不值）。值级的 `fix_date_mapping`（「交易时间」只有时分秒）留到真正读表时
+    再做，这一步只看列名。
+
+    Args:
+        columns: 表头列名（顺序不限，认列是纯名字匹配）。
+        kind: 资料类型 id（`journal_io.kinds`）。
+        required: 必须字段 key；缺了会出现在 `missing` 里。
+
+    Returns:
+        `{"kind", "mapping", "missing", "unmapped"}`。
+    """
+    if isinstance(columns, str):
+        columns = [columns]
+    if isinstance(required, str):
+        required = [required]
+
+    spec = kind_of(kind)
+    fields: Tuple[FieldSpec, ...] = tuple(
+        BANK_FIELDS if spec.reader == "bank" else FIELDS)
+    known = {field.key for field in fields}
+    needed = tuple(str(key) for key in required)
+    unknown = [key for key in needed if key not in known]
+    if unknown:
+        raise ValueError(
+            f"{spec.id} 没有这些字段：{'、'.join(unknown)}"
+            f"（可用：{'、'.join(field.key for field in fields)}）")
+
+    clean = [str(column).strip() for column in columns]
+    mapping = detect_with(clean, fields)
+    used = set(mapping.values())
+    return {
+        "kind": spec.id,
+        "mapping": dict(mapping),
+        "missing": [key for key in needed if not mapping.get(key)],
+        "unmapped": [column for column in clean if column not in used],
+    }

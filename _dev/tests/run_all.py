@@ -49,6 +49,7 @@ ORDER = [
     # 功能契约：每个功能都声明了要什么资料/字段/依赖，门槛是声明并出来的 —— 2 秒
     "test_feature_contract.py",
     "test_journal_io.py",
+    "test_intake.py",
     # 银行流水全局库：表头签名映射 / 词级别名 / 账号台账 —— 秒级
     "test_bank_library.py",
     "test_jobflow.py",

@@ -56,7 +56,9 @@ from .probe import (  # noqa: F401
     plan_of,
     plan_warnings,
     probe_bank,
+    sheet_heads,
 )
+from .intake import mapping_for, scan  # noqa: F401
 from .library import (  # noqa: F401
     AccountBook,
     HeaderLibrary,
@@ -118,7 +120,9 @@ __all__ = [
     "clean_account", "account_problems", "account_summary",
     "ACCOUNT_MIN_DIGITS", "ACCOUNT_SAFE_DIGITS",
     "probe_bank", "plan_of", "plan_from_options", "plan_warnings", "plan_groups",
-    "SheetProbe",
+    "SheetProbe", "sheet_heads",
+    # 资料接入 v8 · P0：扫描全部 Sheet / 按完整列名分组 / 列名 → 字段映射
+    "scan", "mapping_for",
     "load_bank_plan",
     "HeaderLibrary", "AccountBook", "learn_bank_plan", "bank_library_root",
     "DERIVED_INCOME", "DERIVED_EXPENSE",

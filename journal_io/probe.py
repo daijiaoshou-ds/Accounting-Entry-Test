@@ -19,6 +19,8 @@
 
 from __future__ import annotations
 
+import csv
+import itertools
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
@@ -102,24 +104,49 @@ def _pandas_heads(path: Path):
         yield str(name), False, frame.values.tolist()
 
 
+def _csv_delimiter(sample: str) -> str:
+    """猜 CSV 分隔符；猜不出按逗号。
+
+    不用 pandas 的 `sep=None`：它在"标题行只有 1 格、表头行有 8 格"时会直接
+    抛 `Expected 1 fields, saw 8`——真实导出（银行抬头 + 表头）恰好长这样。
+    `csv.reader` 不管每行几格，正是这里需要的容错。
+    """
+    try:
+        return csv.Sniffer().sniff(sample, delimiters=",\t;|").delimiter
+    except csv.Error:
+        pass
+    lines = [line for line in sample.splitlines() if line.strip()][:10]
+    counts = {delimiter: sum(line.count(delimiter) for line in lines)
+              for delimiter in (",", "\t", ";", "|")}
+    best = max(counts, key=lambda key: counts[key])
+    return best if counts[best] else ","
+
+
 def _csv_rows(path: Path) -> List[List[Any]]:
     last: Optional[Exception] = None
     for encoding in ("utf-8-sig", "utf-8", "gb18030"):
         try:
-            frame = pd.read_csv(path, header=None, dtype=str, sep=None,
-                                engine="python", encoding=encoding,
-                                nrows=SCAN_ROWS + HEAD_PAD)
-            return frame.values.tolist()
-        except Exception as exc:          # 编码/分隔符不对就换一种
+            with open(path, "r", encoding=encoding, newline="") as handle:
+                sample = "".join(itertools.islice(handle, 20))
+                handle.seek(0)
+                reader = csv.reader(handle, delimiter=_csv_delimiter(sample))
+                rows: List[List[Any]] = []
+                for row in itertools.islice(reader, SCAN_ROWS + HEAD_PAD + 1):
+                    rows.append([cell for cell in row])
+                return rows
+        except (UnicodeDecodeError, csv.Error) as exc:
             last = exc
     raise ValueError(f"CSV 读不了：{last}")
 
 
-def _sheet_heads(path: Path) -> List[Tuple[str, bool, List[List[Any]]]]:
+def sheet_heads(path: Path) -> List[Tuple[str, bool, List[List[Any]]]]:
     """一个工作簿的所有 sheet + 隐藏标记 + 表头区行。
 
     `.xlsx` 走 openpyxl（能拿到 `sheet_state`，隐藏表要标出来）；读不了就退回
     calamine。`.xls/.xlsb` 只有 calamine。
+
+    公开名从资料接入 v8 起是 `sheet_heads`：加资料时的扫描（`journal_io.intake`）
+    与银行探针共用这一份，不复制第二套读表头代码。
     """
     suffix = suffix_of(path)
     if suffix in (".csv", ".txt", ".tsv"):
@@ -130,6 +157,10 @@ def _sheet_heads(path: Path) -> List[Tuple[str, bool, List[List[Any]]]]:
         except Exception:
             pass
     return list(_pandas_heads(path))
+
+
+# 老名字：模块内/测试里早就这么用，留一个别名，不破坏现有调用
+_sheet_heads = sheet_heads
 
 
 # ============================================================================
@@ -190,7 +221,7 @@ class SheetProbe:
         }
 
 
-def _option_for(options: Dict[str, Any], file: str, sheet: str) -> Dict[str, Any]:
+def option_for(options: Dict[str, Any], file: str, sheet: str) -> Dict[str, Any]:
     """取这张 sheet 的人工覆盖项。
 
     键按优先级：`文件!sheet` → `sheet 名` → `文件`。最后一种就是老用法
@@ -207,6 +238,10 @@ def _option_for(options: Dict[str, Any], file: str, sheet: str) -> Dict[str, Any
         if isinstance(value, dict):
             return value
     return {}
+
+
+# 老名字，同上
+_option_for = option_for
 
 
 def _probe_sheet(file: str, path: str, sheet: str, hidden: bool,
@@ -353,7 +388,7 @@ def probe_bank(specs: Sequence[Dict[str, Any]], *,
         path = Path(str(spec["path"]))
         file = str(spec.get("name") or path.name)
         try:
-            heads = _sheet_heads(path)
+            heads = sheet_heads(path)
         except Exception as exc:
             broken = SheetProbe(file=file, path=str(path), sheet="")
             broken.error = f"读不开：{type(exc).__name__} {exc}"
@@ -363,7 +398,7 @@ def probe_bank(specs: Sequence[Dict[str, Any]], *,
         for sheet, hidden, rows in heads:
             probes.append(_probe_sheet(
                 file, str(path), sheet, hidden, rows, words=words,
-                option=_option_for(options, file, sheet),
+                option=option_for(options, file, sheet),
                 default_mapping=default_mapping, library=library))
     _assign_groups(probes)
     return probes
