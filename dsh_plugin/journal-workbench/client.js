@@ -1007,12 +1007,11 @@ window.__ModuleLoader__.load({
   margin:2px 0 8px;letter-spacing:.01em}
 .jw-dropzone{margin-top:10px}
 .jw-dropzone .jw-drop{margin-top:0}
-/* 四步进度：跟着 .jw-stepper 走，这里只补间距 */
-.jw-flow{margin:0 0 14px}
-.jw-flow .jw-stepnode{font-variant-numeric:tabular-nums}
-.jw-kindhint{display:flex;align-items:flex-start;gap:6px;margin:0 0 8px;
-  font-size:12.5px;line-height:1.6;color:var(--jw-dim)}
-.jw-kindhint>.jw-icon{margin-top:3px;color:var(--jw-brand)}
+/* 四步进度：给它一条自己的带子，别和标题、名称输入挤在同一片。
+   选择器带上 .jw-stepper：那条规则定义在后面，同优先级会把 margin/padding 吃掉。 */
+.jw-stepper.jw-flow{margin:4px 0 18px;padding:12px 16px;border-radius:12px;
+  background:var(--jw-sunken);border:1px solid var(--jw-line)}
+.jw-stepper.jw-flow .jw-stepnode{font-variant-numeric:tabular-nums}
 /* 科目对齐：一条一行，行与行之间靠线分开；选中几条直接写在标题右边 */
 .jw-alignhint{margin:0 0 12px;max-width:78ch}
 .jw-alignlist{border:1px solid var(--jw-line);border-radius:12px;overflow:hidden}
@@ -1025,25 +1024,36 @@ window.__ModuleLoader__.load({
 .jw-banksheet>.jw-map{margin:8px 0 12px 26px;padding-left:14px;
   border-left:2px solid var(--jw-line)}
 
-/* 新建工作区第一步：选这批文件是什么资料 */
-.jw-kindcards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px}
-.jw-kindcard{display:flex;flex-direction:column;gap:3px;text-align:left;
-  padding:9px 11px;border:1px solid var(--jw-line);border-radius:10px;
-  background:var(--jw-surface);color:var(--jw-ink);font:inherit;cursor:pointer;
-  min-width:0;transition:border-color .18s var(--jw-ease),box-shadow .18s var(--jw-ease)}
-.jw-kindcard:hover:enabled{border-color:color-mix(in srgb,var(--jw-brand) 45%,var(--jw-line));
+/* 新建工作区第一步：选这批文件是什么资料。
+   做成一行一条而不是卡片墙：类型会跟着功能一起变多（存货、发票…），卡片一多就铺成
+   一片；行式列表加多少条都还是一张表。 */
+.jw-kindlist{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));
+  gap:8px;align-items:start}
+.jw-kindrow{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;
+  padding:11px 13px;border:1px solid var(--jw-line);border-radius:12px;
+  background:var(--jw-surface);color:var(--jw-ink);font:inherit;text-align:left;
+  cursor:pointer;min-width:0;
+  transition:border-color .18s var(--jw-ease),background .18s var(--jw-ease),
+    box-shadow .18s var(--jw-ease)}
+.jw-kindrow:hover:enabled{border-color:color-mix(in srgb,var(--jw-brand) 45%,var(--jw-line));
   box-shadow:var(--jw-shadow)}
-.jw-kindcard.off{opacity:.55;cursor:default}
-.jw-kindcard.dead{background:var(--jw-sunken)}
-.jw-kindcard.sel{border-color:var(--jw-brand);background:var(--jw-brand-soft);
+.jw-kindrow-main{display:flex;align-items:center;gap:9px;min-width:0;flex:1}
+.jw-kindrow-main>.jw-icon{color:var(--jw-brand);flex:none}
+.jw-kindrow-name{font-size:13.5px;font-weight:640;white-space:nowrap;flex:none;
+  overflow:hidden;text-overflow:ellipsis}
+.jw-kindrow-meta{font-size:12px;color:var(--jw-dim);white-space:nowrap;
+  min-width:0;overflow:hidden;text-overflow:ellipsis}
+.jw-kindrow-side{display:flex;align-items:center;gap:6px;color:var(--jw-dim);flex:none}
+.jw-kindrow.sel{border-color:var(--jw-brand);background:var(--jw-brand-soft);
   box-shadow:0 0 0 1px var(--jw-brand) inset}
-.jw-kindcard.sel .jw-kindcard-name{color:var(--jw-brand)}
-.jw-kindcard-head{display:flex;align-items:center;gap:6px;min-width:0}
-.jw-kindcard-head>.jw-icon{color:var(--jw-brand);flex:none}
-.jw-kindcard-name{font-size:12.5px;font-weight:640;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis}
-.jw-kindcard-meta{font-size:11px;color:var(--jw-dim);white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis}
+.jw-kindrow.sel .jw-kindrow-name{color:var(--jw-brand)}
+.jw-kindrow.sel .jw-kindrow-side{color:var(--jw-brand)}
+.jw-kindrow.off{opacity:.55;cursor:default}
+.jw-kindrow.dead{background:var(--jw-sunken)}
+/* 只有选中的那一行展开写清要认哪些列：每行都写就成了另一堵墙 */
+.jw-kindrow-hint{flex-basis:100%;display:flex;align-items:flex-start;gap:6px;
+  font-size:12.5px;line-height:1.6;color:var(--jw-dim)}
+.jw-kindrow-hint>.jw-icon{margin-top:3px;color:var(--jw-brand);flex:none}
 
 /* ──  功能卡：横向紧凑一块，一行能放四个，加功能只多一行  ─────────
    高度约 70px：图标在左、名字与状态在右；颜色按序循环，靠左一条竖线认功能。
@@ -1217,17 +1227,22 @@ window.__ModuleLoader__.load({
 .jw-tab:hover{color:var(--jw-ink)}
 .jw-tab.on{color:var(--jw-brand);border-bottom-color:var(--jw-brand);font-weight:600}
 .jw-drop{display:block;border:1px dashed var(--jw-line-strong);border-radius:14px;
-  padding:18px 22px;text-align:center;cursor:pointer;background:var(--jw-sunken);
+  padding:14px 16px;cursor:pointer;background:var(--jw-sunken);
   font-size:13.5px;
   transition:border-color .22s var(--jw-ease),background .22s var(--jw-ease)}
 .jw-drop:hover{border-color:var(--jw-brand);background:var(--jw-brand-soft)}
 /* 正在上传/读表：整块不接点击也不接拖拽，免得连点两次传两遍 */
 .jw-drop.busy{pointer-events:none;opacity:.78}
-.jw-drop.busy .jw-drop-icon{color:var(--jw-brand)}
+.jw-drop.busy .jw-drop-mark{color:var(--jw-brand)}
 .jw-drop-alt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
 .jw-pickfolder{cursor:pointer}
 .jw-filecard{border:1px solid var(--jw-line);border-radius:12px;padding:10px 12px;
   margin-top:10px;background:var(--jw-sunken)}
+/* 页脚：工作区名 + 创建按钮，上面一条细线把它和流程分开 */
+.jw-footer{display:flex;align-items:center;gap:12px;flex-wrap:wrap;
+  margin-top:20px;padding-top:16px;border-top:1px solid var(--jw-line)}
+.jw-footer-name{display:flex;align-items:center;gap:8px;min-width:0}
+.jw-footer-name .jw-input{width:220px;max-width:100%}
 /* 一个输入角色一块：账务层只有一块，银行流水核对是两块（账 + 流水）。
    分隔线用虚线，读起来是"同一张表单里的两段"，不是两个独立卡片。 */
 .jw-inputblock{border-top:1px dashed var(--jw-line-strong);padding-top:12px;margin-top:12px}
@@ -1534,10 +1549,17 @@ window.__ModuleLoader__.load({
 .jw-report-foot{justify-content:flex-end}
 /* ──  新建工作区：资料卡片、拖拽上传、未使用列  ───────────────────── */
 .jw-domcard.off .jw-domcard-head>.jw-icon{color:var(--jw-dim)}
-.jw-drop{display:flex;flex-direction:column;align-items:center;gap:6px}
-.jw-drop-icon{color:var(--jw-dim);transition:color var(--jw-dur) var(--jw-ease)}
+/* 上传区压成一条：图标块 + 两行字。原来竖着摆三行，框里空得能跑马 */
+.jw-drop{display:flex;align-items:center;gap:14px;text-align:left}
+.jw-drop-mark{width:38px;height:38px;flex:none;border-radius:12px;display:flex;
+  align-items:center;justify-content:center;background:var(--jw-surface);
+  border:1px solid var(--jw-line);color:var(--jw-dim);
+  transition:color var(--jw-dur) var(--jw-ease),border-color var(--jw-dur) var(--jw-ease)}
+.jw-drop-text{display:flex;flex-direction:column;gap:2px;min-width:0}
+.jw-drop-title{font-size:13.5px;font-weight:600;color:var(--jw-ink)}
+.jw-drop:hover .jw-drop-mark,.jw-drop.drag .jw-drop-mark{color:var(--jw-brand);
+  border-color:color-mix(in srgb,var(--jw-brand) 40%,var(--jw-line))}
 .jw-drop.drag{border-color:var(--jw-brand);background:var(--jw-brand-soft)}
-.jw-drop.drag .jw-drop-icon{color:var(--jw-brand)}
 /* 样例值等宽 + 截断：长摘要不该把选择器挤走 */
 .jw-map>.jw-muted.jw-small{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);
   font-size:var(--jw-fs-12);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -2832,6 +2854,9 @@ window.__ModuleLoader__.load({
         ...(pending ? [pending.kind] : []),
       ])
       const spec = pending ? kindOf(pending.kind) : (wanted ? kindOf(wanted) : null)
+      // 预选的类型认不出来就当没选（后端还没返回 kinds，或者传进来的根本不是类型 id）：
+      // 否则进度线会以为第 1 步已经做完，上传之后也不会去认列
+      const wantedOk = !pending && spec ? wanted : ""
       const perSheet = spec?.reader === "bank"
       const stripExt = (filename) => String(filename || "").replace(/\\.(xlsx|xls|xlsm|csv)$/i, "")
 
@@ -2909,9 +2934,9 @@ window.__ModuleLoader__.load({
           const uploaded = []
           for (const file of list) uploaded.push(await api.upload(file))
           setName((current) => current || stripExt(uploaded[0].name))
-          if (wanted) {
+          if (wantedOk) {
             // 类型先选好了：传完直接认列，少一次点击
-            await inspectFiles(wanted, uploaded)
+            await inspectFiles(wantedOk, uploaded)
           } else {
             // 没说类型：先放着，等用户回答「这批是什么」
             setStaged({ files: uploaded })
@@ -2921,7 +2946,7 @@ window.__ModuleLoader__.load({
         } finally {
           setWorking("")
         }
-      }, [api, inspectFiles, onError, t, wanted])
+      }, [api, inspectFiles, onError, t, wantedOk])
 
       const patchEntry = (key, patch) => setPending((current) => ({
         ...current,
@@ -3061,7 +3086,7 @@ window.__ModuleLoader__.load({
         : (working && working !== "upload") ? 2
         : pending ? 2
         : staged ? 0
-        : wanted ? 1
+        : wantedOk ? 1
         : (ready.length ? 3 : 0)
       const flowSteps = [
         { key: "flowKind", meta: spec?.label || "" },
@@ -3350,37 +3375,44 @@ window.__ModuleLoader__.load({
                 cfg.mapping[field.key] || "")))))
       }
 
-      /** 问「这批是什么」：一类一张小卡；已经有的类型点不动。
+      /**
+       * 问「这批是什么」：一类一行；已经有的类型点不动。
        *
-       * 卡上只放"叫什么 / 必须几个字段 / 几个功能用得上"，详细口径压在悬停里——
-       * 资料类型以后还会加（采购明细之后还有存货、发票…），卡片一高就排不下了。
+       * 做成行而不是卡片墙：类型跟着功能一起变多（采购明细之后还有存货、发票…），
+       * 卡片一多就铺成一片、还看不出选了哪个。行式列表加多少条都还是一张表，
+       * 选中的那一行展开写清要认哪些列——每行都写就成了另一堵墙。
        */
-      const kindPicker = () => h("div", { className: "jw-kindcards" },
+      const kindPicker = () => h("div", { className: "jw-kindlist", role: "radiogroup" },
         (kinds || []).map((item) => {
           const taken = have.has(item.id)
           const live = (features || []).some(
             (feature) => (feature.needs || []).includes(item.id) && feature.available !== false)
+          const picked = wantedOk === item.id
           return h("button", {
             key: item.id,
-            className: `jw-kindcard${taken ? " off" : ""}${live ? "" : " dead"}`
-              + `${wanted === item.id ? " sel" : ""}`,
-            "aria-pressed": wanted === item.id ? "true" : "false",
+            className: `jw-kindrow${taken ? " off" : ""}${live ? "" : " dead"}`
+              + `${picked ? " sel" : ""}`,
+            role: "radio",
+            "aria-checked": picked ? "true" : "false",
             disabled: taken,
-            title: [item.hint, fill(t("kindMust"), { n: (item.required || []).length }),
-                    fill(t("kindOptional"), { n: (item.optional || []).length })].filter(Boolean).join("\n"),
             onClick: () => {
               if (staged) inspectFiles(item.id, staged.files)
               else setWanted(item.id)
             },
           },
-          h("span", { className: "jw-kindcard-head" },
-            h(Icon, { name: KIND_ICON[item.id] || "table", size: 14 }),
-            h("span", { className: "jw-kindcard-name" }, item.label),
-            taken && h("span", { className: "jw-chip" }, t("kindAdded"))),
-          h("span", { className: "jw-kindcard-meta" },
-            `${fill(t("kindMust"), { n: (item.required || []).length })}`
-            + ` · ${fill(t("domainCount"), { n: (item.features || []).length })}`),
-          !live && h("span", { className: "jw-kindcard-meta" }, t("soon")))
+          h("span", { className: "jw-kindrow-main" },
+            h(Icon, { name: KIND_ICON[item.id] || "table", size: 16 }),
+            h("span", { className: "jw-kindrow-name" }, item.label),
+            h("span", { className: "jw-kindrow-meta" },
+              `${fill(t("kindMust"), { n: (item.required || []).length })}`
+              + ` · ${fill(t("domainCount"), { n: (item.features || []).length })}`)),
+          h("span", { className: "jw-kindrow-side" },
+            taken ? h("span", { className: "jw-chip" }, t("kindAdded"))
+              : !live ? h("span", { className: "jw-chip" }, t("soon"))
+                : h(Icon, { name: "chevron-right", size: 14 })),
+          picked && item.hint && h("span", { className: "jw-kindrow-hint" },
+            h(Icon, { name: "info", size: 13 }),
+            h("span", null, item.hint)))
         }))
 
       const dropZone = () => h("div", { className: "jw-dropzone" },
@@ -3406,17 +3438,17 @@ window.__ModuleLoader__.load({
             event.target.value = ""
           },
         }),
-        h(Icon, {
-          name: working ? "loader" : "upload", size: 22,
-          className: `jw-drop-icon${working ? " spin" : ""}`,
-        }),
-        // 还没选类型时别写"上传序时账"：那会让人以为必须先传账
-        h("div", null, working
-          ? (working === "upload" ? t("uploading") : t("inspecting"))
-          : fill(t("uploadTo"), { name: (spec && spec.label) || t("anyFile") })),
-        h("div", { className: "jw-muted jw-small" },
-          !spec ? t("uploadHintAny")
-            : (spec.many ? t("uploadHintMany") : t("uploadHint")))),
+        h("span", { className: "jw-drop-mark" },
+          h(Icon, { name: working ? "loader" : "upload", size: 18,
+            className: working ? "spin" : "" })),
+        h("span", { className: "jw-drop-text" },
+          // 还没选类型时别写"上传序时账"：那会让人以为必须先传账
+          h("span", { className: "jw-drop-title" }, working
+            ? (working === "upload" ? t("uploading") : t("inspecting"))
+            : fill(t("uploadTo"), { name: (spec && spec.label) || t("anyFile") })),
+          h("span", { className: "jw-muted jw-small" },
+            !spec ? t("uploadHintAny")
+              : (spec.many ? t("uploadHintMany") : t("uploadHint"))))),
         h("div", { className: "jw-drop-alt" },
           h("span", { className: "jw-muted jw-small" }, t("orPick")),
           // 文件夹入口单独一个按钮（上面那块是"选文件"）
@@ -3454,15 +3486,6 @@ window.__ModuleLoader__.load({
             mapping: item.mapping || {},
           }))),
 
-        // 还没建的工作区：先起个名字（加资料不用，工作区已经有名了）
-        !adding && h("div", { className: "jw-row", style: { marginBottom: 10 } },
-          h("span", { className: "jw-muted jw-small" }, t("taskName")),
-          h("input", {
-            className: "jw-input", style: { flex: 1, minWidth: 180, maxWidth: 320 },
-            placeholder: t("taskNameHint"), value: name,
-            onChange: (event) => setName(event.target.value),
-          })),
-
         // 已经确认的资料（还没建工作区）：先列出来，随时能撤
         ready.length > 0 && h("div", { className: "jw-datalist" },
           ready.map((item) => datasetCard({
@@ -3492,15 +3515,8 @@ window.__ModuleLoader__.load({
           h("div", { className: "jw-section-label" }, t("pickKind")),
           kindPicker()),
 
-        !pending && h("div", null,
-          // 选中的类型由卡片自己标出来（换类型就是点另一张），这里不再重复一行
-          // 「类型 + 换类型」；字段清单原来只压在悬停里，选完就得看得见
-          !!wanted && h("div", { className: "jw-kindhint" },
-            h(Icon, { name: "info", size: 13 }),
-            h("span", null, spec?.hint
-              ? `${fill(t("kindNeeds"), { fields: spec.hint })} · ${t("thenDrop")}`
-              : t("thenDrop"))),
-          dropZone()),
+        // 选中的类型由那一行自己标出来（换类型就是点另一行），要认的列也写在那一行里
+        !pending && dropZone(),
 
         pending && h("div", null,
           h("div", { className: "jw-row", style: { marginBottom: 6 } },
@@ -3550,11 +3566,19 @@ window.__ModuleLoader__.load({
               onClick: confirmDataset,
             }, t("addToWorkspace")))),
 
-        // 正在配一份资料时把这条收起来：同一屏只留一个主按钮
-        !pending && h("div", { className: "jw-actions" },
-          ready.length === 0 && h("span", { className: "jw-muted jw-small" },
+        // 页脚：工作区名和「创建工作区」放一起——它们是工作区层面的事，不该夹在
+        // 「选类型 / 传文件」中间。正在配一份资料时只留名字、不留按钮：同一屏只留一个主按钮
+        h("div", { className: "jw-footer" },
+          !adding && h("label", { className: "jw-footer-name" },
+            h("span", { className: "jw-muted jw-small" }, t("taskName")),
+            h("input", {
+              className: "jw-input", placeholder: t("taskNameHint"), value: name,
+              onChange: (event) => setName(event.target.value),
+            })),
+          h("span", { className: "jw-spacer" }),
+          !pending && ready.length === 0 && h("span", { className: "jw-muted jw-small" },
             adding ? t("needOneDatasetAdd") : t("needOneDataset")),
-          h("button", {
+          !pending && h("button", {
             className: "jw-btn jw-btn-primary",
             disabled: !canCreate || !!working || !!busy,
             onClick: create,
@@ -4455,7 +4479,7 @@ window.__ModuleLoader__.load({
               },
               onUse: (id) => setTaskId(id),
               onOpenFeature: openFeatureFor,
-              onNew: openCreate,
+              onNew: () => openCreate(),
               onCollapse: () => setSideCollapsed(true),
               onError: setError,
             }))))
