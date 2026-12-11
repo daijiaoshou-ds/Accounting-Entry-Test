@@ -205,7 +205,9 @@ check(rail.includes('jw-taskrow on'), '当前任务没有高亮')
 check(rail.includes('jw-runchip done'), '跑完的功能没有对应语气')
 check(rail.includes('jw-runchip await'), '复核中/在跑的功能没有对应语气')
 check(rail.includes('jw-runchip failed'), '失败的功能没有对应语气')
-check(rail.includes('重算组合') && rail.includes('删除'), '任务块少了操作')
+check(rail.includes('删除'), '工作区块少了删除入口')
+// 工作区块上不再有「重算组合」：重跑一次结果一样，点错还白等
+check(!rail.includes('重算组合'), '工作区块还挂着「重算组合」')
 
 const emptyRail = render(React.createElement(I.TaskRail, {
   api, t, tasks: [], features, activeId: '',
@@ -546,7 +548,39 @@ const gapLine = (setupForm.match(/还缺：[^<]*/) || [''])[0]
 check(gapLine.includes('2月：交易日期、银行账号、交易方、收入'),
   '缺字段的提示没有按表合并')
 check((gapLine.match(/2月/g) || []).length === 1, '同一张表的表名在提示里出现了不止一次')
-check(!setupForm.includes('创建工作区'), '正在配资料时底部还挂着第二个主按钮')
+// 只留一个「加入工作区」：以前是先在配字段那块点一次"加入"、再在页脚点一次，
+// 两个按钮同名，真机上就是点两下才加进来
+// 只数 <button> 里的（进度线第 4 步也叫"加入工作区"，那是步骤名，不是按钮）
+const ADD_BTN = /<button[^>]*>\s*加入工作区\s*<\/button>/g
+const addBtns = (setupForm.match(ADD_BTN) || []).length
+const submitBtn = (html) => (html.match(/<button[^>]*class="[^"]*jw-btn-primary[^"]*"[^>]*>/g) || [])
+check(addBtns === 1, `「加入工作区」按钮出现了 ${addBtns} 次（应该只有一次）`)
+check(submitBtn(setupForm).some((tag) => tag.includes('disabled')),
+  '还缺字段时「加入工作区」不该能点')
+
+// 配好之后一次点完：再给一份"字段全齐"的 pending，按钮要能直接提交
+const bankReadyPending = {
+  kind: 'bank',
+  entries: [{
+    key: 'f2', uploaded: { name: '流水.xlsx', path: '/tmp/流水.xlsx' },
+    inspect: { required: [{ key: 'tx_date', label: '交易日期', required: true }], optional: [] },
+    sheets: {
+      '1月': {
+        include: true, header_row: 3, header_rows: 1, confident: true, reason: '',
+        rows_head: 10, columns: ['日期'], mapping: { tx_date: '日期' },
+      },
+    },
+    mapping: { tx_date: '日期' },
+  }],
+}
+const readyForm = render(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features: [bankMatchFeature, ...features], task: tasks[0], initialKind: 'bank',
+  preset: { pending: bankReadyPending },
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+check((readyForm.match(ADD_BTN) || []).length === 1, '配好之后仍然有第二个"加入"按钮')
+check(!submitBtn(readyForm).some((tag) => tag.includes('disabled')),
+  '配好之后「加入工作区」还是灰的')
 
 // 科目对齐：选了几条要写在标题旁边
 const alignForm = render(React.createElement(I.DatasetAdd, {

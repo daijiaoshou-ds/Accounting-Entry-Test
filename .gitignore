@@ -134,6 +134,7 @@ AGENTS.md
 
 # ---- 本地跑账产物（大账实测写回文件等，几十到几百 MB）----
 /_dev/out/
+_tmp/
 
 # jobflow 任务目录（source/out/reviews/decisions 都是本地产物）
 /_storage_jobs/

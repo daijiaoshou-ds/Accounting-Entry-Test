@@ -85,6 +85,7 @@ window.__ModuleLoader__.load({
         flowUpload: '上传文件',
         flowFields: '确认字段',
         flowCreate: '建工作区',
+        flowReadyOne: '可以加入',
         flowReady: '已备好 {n} 份',
         flowGaps: '还缺 {n} 个',
         kindNeeds: '要认这些列：{fields}',
@@ -325,7 +326,6 @@ window.__ModuleLoader__.load({
         save: '保存',
         combo: '科目组合',
         comboNone: '组合还没算',
-        comboRun: '重算组合',
         search: '搜索待办',
         more: '条未显示',
         why: '为什么要看',
@@ -351,6 +351,7 @@ window.__ModuleLoader__.load({
         flowUpload: 'Upload files',
         flowFields: 'Confirm columns',
         flowCreate: 'Create workspace',
+        flowReadyOne: 'ready to add',
         flowReady: '{n} ready',
         flowGaps: '{n} missing',
         kindNeeds: 'Columns to match: {fields}',
@@ -590,7 +591,6 @@ window.__ModuleLoader__.load({
         save: 'Save',
         combo: 'Subject combos',
         comboNone: 'combos not computed',
-        comboRun: 'Recompute combos',
         search: 'Search items',
         more: 'not shown',
         why: 'Why review',
@@ -2896,8 +2896,6 @@ window.__ModuleLoader__.load({
       const [staged, setStaged] = useState(preset?.staged || null)
       // 正在配的那份资料：{kind, entries: [{key, uploaded, inspect, sheets, mapping}]}
       const [pending, setPending] = useState(preset?.pending || null)
-      // 已经确认、等着建工作区的资料：[{kind, files, mapping, rows}]
-      const [ready, setReady] = useState(preset?.ready || [])
       const [working, setWorking] = useState(preset?.working || "")     // 正在上传/读表的 kind
       const [drag, setDrag] = useState(false)
       const [adjust, setAdjust] = useState(false)
@@ -2908,10 +2906,7 @@ window.__ModuleLoader__.load({
         (id) => (kinds || []).find((item) => item.id === id) || null, [kinds])
 
       // 工作区里已经有的类型：再加一份会被后端拒绝，页面上直接标「已添加」并禁用
-      const taken = new Set([
-        ...((task && task.kinds) || []),
-        ...ready.map((item) => item.kind),
-      ])
+      const taken = new Set((task && task.kinds) || [])
       const have = new Set([...taken, ...(pending ? [pending.kind] : [])])
       // 预选的类型认不出来、或者已经有了，就当没选（后端还没返回 kinds、传进来的
       // 不是类型 id、预选了一个已添加的类型）：否则进度线会以为第 1 步做完了，
@@ -3103,9 +3098,12 @@ window.__ModuleLoader__.load({
         : 0
       const canConfirm = !!pending && gaps.length === 0 && (!perSheet || includedSheets > 0)
 
-      /** 确认这一份资料：把「读法」固定下来，等着一并建工作区。 */
-      const confirmDataset = () => {
-        if (!canConfirm) return
+      /**
+       * 配好的这一份就是"要提交的那一份"。**不再先"确认"一次、再"加入"一次**——
+       * 两个按钮都叫「加入工作区」，真机上就是点两下才加进来。
+       */
+      const draft = (() => {
+        if (!pending || !canConfirm) return null
         let mapping = {}
         if (perSheet) {
           const first = pending.entries
@@ -3123,39 +3121,35 @@ window.__ModuleLoader__.load({
           }
           return total + Number(entry.inspect?.rows || 0)
         }, 0)
-        setReady((current) => [...current, {
+        return {
           kind: pending.kind,
           mapping,
           rows,
           files: pending.entries.map((entry) => ({
-            name: entry.uploaded.name,
             file: entry.uploaded.path,
             options: perSheet ? { sheets: entry.sheets } : undefined,
           })),
-        }])
-        setPending(null)
-        setStaged(null)
-        setWanted("")
-        setAdjust(false)
-      }
+        }
+      })()
 
-      const canCreate = ready.length > 0 && !pending && !staged
+      const canCreate = !!draft
 
       // 这一页有四步：选类型 → 传文件 → 认列 → 建工作区。摆出来是为了让人知道
       // "现在在哪一步、还差几步"，而不是对着一堆条件渲染猜。
       const flowAt = working === "upload" ? 1
         : (working && working !== "upload") ? 2
+        : draft ? 3
         : pending ? 2
         : staged ? 0
         : wantedOk ? 1
-        : (ready.length ? 3 : 0)
+        : 0
       const flowSteps = [
         { key: "flowKind", meta: spec?.label || "" },
         { key: "flowUpload", meta: staged ? fill(t("stagedFiles"), { n: staged.files.length }) : "" },
         { key: "flowFields", meta: pending
           ? (gapCount ? fill(t("flowGaps"), { n: gapCount }) : t("reqDone")) : "" },
         { key: "flowCreate", label: t("addToWorkspace"),
-          meta: ready.length ? fill(t("flowReady"), { n: ready.length }) : "" },
+          meta: draft ? t("flowReadyOne") : "" },
       ]
       const flow = () => h("ol", { className: "jw-stepper jw-flow" },
         flowSteps.map((step, index) => h("li", {
@@ -3170,20 +3164,23 @@ window.__ModuleLoader__.load({
         index < flowSteps.length - 1 && h("span", { className: "jw-stepconn" }))))
 
       const create = useCallback(async () => {
-        if (!canCreate) return
+        if (!canCreate || !draft) return
         setBusy(true)
         onError("")
         try {
-          const datasets = ready.map((item) => ({
-            kind: item.kind,
-            mapping: item.mapping || {},
-            files: item.files.map((file) => ({
+          const datasets = [{
+            kind: draft.kind,
+            mapping: draft.mapping || {},
+            files: draft.files.map((file) => ({
               file: file.file,
               ...(file.options ? { options: file.options } : {}),
             })),
-          }))
+          }]
           const data = await api.post("/tasks", { id: task.id, datasets })
-          setReady([])
+          setPending(null)
+          setStaged(null)
+          setWanted("")
+          setAdjust(false)
           const unknown = (data.task.datasets || [])
             .filter((item) => item.kind === "ledger")
             .flatMap((item) => item.unknown || [])
@@ -3199,7 +3196,7 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy(false)
         }
-      }, [api, canCreate, onCreated, onError, ready, setBusy, t, task])
+      }, [api, canCreate, draft, onCreated, onError, setBusy, t, task])
 
       // 把选好的对应关系写进别名表，然后重新解析这份账（还剩的继续对）
       const applySubjects = useCallback(async () => {
@@ -3296,7 +3293,7 @@ window.__ModuleLoader__.load({
       }
 
       /** 一份资料的卡：已经确认 / 已经在这个工作区里。 */
-      const datasetCard = ({ kindId, files, rows, mapping, onRemove }) => {
+      const datasetCard = ({ kindId, files, rows, mapping }) => {
         const target = kindOf(kindId)
         const fields = Object.keys(mapping || {}).length
         return h("div", { key: kindId, className: "jw-datarow" },
@@ -3308,10 +3305,7 @@ window.__ModuleLoader__.load({
           h("span", { className: "jw-muted jw-small" }, [
             rows ? `${fmtNumber(rows)} ${t("rows")}` : "",
             fields ? `${fields} ${t("fieldsDone")}` : t("fieldsAuto"),
-          ].filter(Boolean).join(" · ")),
-          onRemove && h("button", {
-            className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onRemove,
-          }, t("removeFile")))
+          ].filter(Boolean).join(" · ")))
       }
 
       /** 单层表头（账 / 采购明细）：一份文件一套映射。 */
@@ -3544,16 +3538,6 @@ window.__ModuleLoader__.load({
             mapping: item.mapping || {},
           }))),
 
-        // 已经确认的资料（还没建工作区）：先列出来，随时能撤
-        ready.length > 0 && h("div", { className: "jw-datalist" },
-          ready.map((item) => datasetCard({
-            kindId: item.kind,
-            files: item.files.map((file) => ({ name: file.name })),
-            rows: item.rows,
-            mapping: item.mapping,
-            onRemove: () => setReady((current) => current.filter((entry) => entry.kind !== item.kind)),
-          }))),
-
         // ① 拖进来还没说类型 / ② 选了类型还没传文件 / ③ 正在配
         !pending && staged && h("div", null,
           h("div", { className: "jw-row", style: { marginBottom: 8 } },
@@ -3613,23 +3597,17 @@ window.__ModuleLoader__.load({
           gaps.length > 0 && h("div", { className: "jw-chip warn", style: { marginTop: 8 } },
             fill(t("needFields"), { labels: gaps.map((item) => item.label).join("、") })),
 
+          // 这里只留「取消」：提交在页脚那一个按钮上，不再"确认一次、加入一次"
           h("div", { className: "jw-actions" },
             h("button", {
               className: "jw-btn jw-btn-ghost",
               onClick: () => { setPending(null); setWanted("") },
-            }, t("cancel")),
-            h("button", {
-              className: "jw-btn jw-btn-primary",
-              disabled: !canConfirm || !!working || !!busy,
-              onClick: confirmDataset,
-            }, t("addToWorkspace")))),
+            }, t("cancel")))),
 
-        // 页脚：正在配一份资料时整条收起来——按钮已经留在上面那组动作里，
-        // 这条只剩一条空的分隔带（原来给名字输入框留的位置，名字挪走后空了）
-        !pending && h("div", { className: "jw-footer" },
+        // 页脚：配好这一份就能点（一次点完），没配好时把差什么写清楚
+        h("div", { className: "jw-footer" },
           h("span", { className: "jw-spacer" }),
-          ready.length === 0 && h("span", { className: "jw-muted jw-small" },
-            t("needOneDatasetAdd")),
+          !draft && h("span", { className: "jw-muted jw-small" }, t("needOneDatasetAdd")),
           h("button", {
             className: "jw-btn jw-btn-primary",
             disabled: !canCreate || !!working || !!busy,
@@ -3696,7 +3674,7 @@ window.__ModuleLoader__.load({
      * 加资料在这里给入口——以前只有"功能缺某类资料"的功能页上才有一个按钮，
      * 建完工作区的人在首页找不到地方加流水。
      */
-    function DatasetPanel({ t, task, kinds, busy, onAdd, onRecalc }) {
+    function DatasetPanel({ t, task, kinds, busy, onAdd }) {
       const datasets = task?.datasets || []
       const labelOf = (id) => (kinds || []).find((item) => item.id === id)?.label || id
       return h("section", { className: "jw-card jw-datacard" },
@@ -3709,12 +3687,8 @@ window.__ModuleLoader__.load({
           task && datasets.length > 0 && h("button", {
             className: "jw-btn jw-btn-ghost jw-btn-tiny", disabled: !!busy,
             onClick: () => onAdd(),
-          }, h(Icon, { name: "plus", size: 13 }), t("addDatasetBtn")),
-          task && datasets.some((item) => item.kind === "ledger") && h("button", {
-            className: "jw-btn jw-btn-ghost jw-btn-tiny", disabled: !!busy,
-            title: t("comboRun"),
-            onClick: () => onRecalc(),
-          }, h(Icon, { name: "rotate-ccw", size: 13 }), t("combo"))),
+          }, h(Icon, { name: "plus", size: 13 }), t("addDatasetBtn"))),
+
 
         !task
           ? h("div", { className: "jw-datalist-empty" }, t("datasetNoTaskHint"))
@@ -3760,15 +3734,6 @@ window.__ModuleLoader__.load({
       const [trashSure, setTrashSure] = useState(false)
       const [purged, setPurged] = useState("")
       const doomed = tasks.find((item) => item.id === confirmId) || null
-
-      const prepare = useCallback(async (id) => {
-        try {
-          await api.post("/tasks/prepare", { id })
-          await onChanged(id)
-        } catch (error) {
-          onError(error.message)
-        }
-      }, [api, onChanged, onError])
 
       const remove = useCallback(async (id) => {
         try {
@@ -3854,13 +3819,6 @@ window.__ModuleLoader__.load({
               h("span", { className: "jw-taskrow-name" }, task.name),
               task.id === activeId && h("span", { className: "jw-chip current" }, t("inUse")),
               h("span", { className: "jw-spacer" }),
-              // 低频操作收成一个小符号，把横向空间让给工作区名；文案留在提示里
-              h("button", {
-                className: "jw-btn jw-btn-ghost jw-btn-tiny jw-btn-icon",
-                title: `${t("comboRun")} · ${t("combo")}`,
-                "aria-label": t("comboRun"),
-                onClick: stop(() => prepare(task.id)),
-              }, h(Icon, { name: "rotate-ccw", size: 14 })),
               confirmId === task.id
                 ? h(React.Fragment, null,
                   h("button", {
@@ -4108,20 +4066,6 @@ window.__ModuleLoader__.load({
           setError(caught.message)
         }
       }, [api])
-
-      /** 重算工作区的账（重新解析 + 科目组合）。资料卡上那个按钮用它。 */
-      const recalc = useCallback(async (id) => {
-        setBusy(true)
-        setError('')
-        try {
-          await api.post('/tasks/prepare', { id })
-          await loadTasks(id)
-        } catch (caught) {
-          setError(caught.message)
-        } finally {
-          setBusy(false)
-        }
-      }, [api, loadTasks])
 
       const loadEnv = useCallback(async (fresh) => {
         try {
@@ -4486,7 +4430,6 @@ window.__ModuleLoader__.load({
         body.push(h(DatasetPanel, {
           t, task, kinds, busy,
           onAdd: () => (task ? openAdd(task.id) : openCreate()),
-          onRecalc: () => { if (task) recalc(task.id) },
         }))
         body.push(h('div', { className: 'jw-section', style: { margin: '4px 0 0' } },
           t('sectionFeature')))
