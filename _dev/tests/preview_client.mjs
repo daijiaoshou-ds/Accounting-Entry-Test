@@ -115,9 +115,9 @@ const head = `<div class="jw-head">
   <div class="jw-switcher">${icon('file', 14)}
     <select class="jw-select jw-switcher-select"><option>11 月账</option><option>全年账</option></select>
     ${icon('chevron-down', 13, 'jw-switcher-caret')}</div>
-  <button class="jw-btn jw-btn-primary">${icon('plus')}新建任务</button>
+  <button class="jw-btn jw-btn-primary">${icon('plus')}新建工作区</button>
   <button class="jw-btn jw-btn-ghost jw-btn-icon" title="刷新" aria-label="刷新">${icon('refresh')}</button>
-  <button class="jw-btn jw-btn-ghost jw-side-toggle" aria-expanded="true">${icon('panel-right')}<span>任务</span><span class="jw-count">2</span></button>
+  <button class="jw-btn jw-btn-ghost jw-side-toggle" aria-expanded="true">${icon('panel-right')}<span>工作区</span><span class="jw-count">2</span></button>
 </div>`
 
 // 深色变体：node _dev/tests/preview_client.mjs --dark
@@ -152,6 +152,8 @@ ${TOKENS}
 body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:${BODY_BG}}
 .jw-root{height:100vh}
 ${css}
+/* 截图要稳定：入场动画从 opacity:0 起步，无头浏览器抢在动画前拍就一片空白 */
+.jw-root *,.jw-root *::before,.jw-root *::after{animation:none!important}
 </style></head><body>
 <div class="jw-root">${head}
   <div class="jw-split">
@@ -228,7 +230,141 @@ const addForm = renderToStaticMarkup(React.createElement(I.TaskCreate, {
   api, t, kinds, features, task: tasks[0],
   onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
 }))
-const page = `<div class="jw-stack">${create}${addForm}</div>`
+// 上传中的那一屏：整块要有反馈，不能点下去像没反应
+const uploading = renderToStaticMarkup(React.createElement(I.TaskCreate, {
+  api, t, kinds, features, initialKind: 'bank',
+  preset: { working: 'upload' },
+  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+}))
+const page = `<div class="jw-stack">${create}${uploading}${addForm}</div>`
 const out3 = join(process.env.TEMP || '/tmp', `jw_preview_create${SUFFIX}.html`)
 writeFileSync(out3, shell(page), 'utf8')
 console.log(out3)
+
+// ── 第四张：正在认列。这一页交互最密（缺字段自动展开、逐表确认），
+// 之前一直没被看到过。preset 是 TaskCreate 的预览入口：把某一屏的内部状态直接
+// 摆出来，真实流程不传。 ──
+const ledgerInspect = {
+  rows: 11604,
+  required: [
+    { key: 'voucher_id', label: '凭证号', required: true },
+    { key: 'date', label: '日期', required: true },
+    { key: 'subject_l1', label: '一级科目', required: true },
+    { key: 'subject_l2', label: '明细科目', required: true },
+    { key: 'summary', label: '摘要', required: true },
+    { key: 'debit', label: '借方', required: true },
+    { key: 'credit', label: '贷方', required: true },
+    { key: 'maker', label: '制单人', required: true },
+  ],
+  optional: [
+    { key: 'period', label: '会计期间' },
+    { key: 'subject_code', label: '科目编码' },
+    { key: 'currency', label: '币别' },
+  ],
+  unused: [{ column: '备注' }, { column: '附件数' }, { column: '审核人' }, { column: '打印次数' }],
+  columns: ['凭证号', '日期', '一级科目', '明细科目', '摘要', '借方', '贷方', '制单人',
+    '备注', '附件数', '审核人', '打印次数'],
+  preview: [
+    { '凭证号': '2025年1月-记-0001', '日期': '2025-01-03', '一级科目': '银行存款',
+      '明细科目': '银行存款-基本户', '摘要': '收货款', '借方': '12000.00', '贷方': '', '制单人': '张三' },
+    { '凭证号': '2025年1月-记-0002', '日期': '2025-01-04', '一级科目': '应收账款',
+      '明细科目': '应收账款-客户A', '摘要': '销售商品', '借方': '', '贷方': '12000.00', '制单人': '张三' },
+  ],
+  // 制单人没认出来：缺一个必须字段，映射区要自动展开
+  suggested_mapping: {
+    voucher_id: '凭证号', date: '日期', subject_l1: '一级科目', subject_l2: '明细科目',
+    summary: '摘要', debit: '借方', credit: '贷方',
+  },
+}
+
+const bankInspect = {
+  required: [
+    { key: 'tx_date', label: '交易日期', required: true },
+    { key: 'account', label: '银行账号', required: true },
+    { key: 'counterparty', label: '交易方', required: true },
+    { key: 'income', label: '收入', required: true },
+    { key: 'expense', label: '支出', required: true },
+  ],
+  optional: [{ key: 'summary', label: '摘要' }, { key: 'serial_no', label: '流水号' },
+    { key: 'balance', label: '余额' }],
+}
+
+const bankSheets = {
+  '1月': {
+    include: true, header_row: 2, header_rows: 1, confident: true, reason: '', rows_head: 1200,
+    columns: ['交易日期', '本方账号', '对方户名', '收入', '支出', '余额', '摘要'],
+    mapping: { tx_date: '交易日期', account: '本方账号', counterparty: '对方户名',
+      income: '收入', expense: '支出' },
+  },
+  '2月': {
+    include: true, header_row: 3, header_rows: 2, confident: false, reason: '', rows_head: 980,
+    columns: ['日期', '账号', '交易对手', '贷方金额', '借方金额', '余额'],
+    mapping: { tx_date: '日期' },
+  },
+  '封面': {
+    include: false, header_row: 0, header_rows: 1, confident: true, reason: '没找到表头',
+    rows_head: 0, columns: [], mapping: {},
+  },
+}
+
+const ledgerSetup = renderToStaticMarkup(React.createElement(I.TaskCreate, {
+  api, t, kinds, features, initialKind: 'ledger',
+  preset: {
+    pending: {
+      kind: 'ledger',
+      entries: [{
+        key: '/tmp/序时账1.xlsx',
+        uploaded: { name: '序时账1.xlsx', path: '/tmp/序时账1.xlsx' },
+        inspect: ledgerInspect,
+        sheets: {},
+        mapping: { ...ledgerInspect.suggested_mapping },
+      }],
+    },
+  },
+  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+}))
+const bankSetup = renderToStaticMarkup(React.createElement(I.TaskCreate, {
+  api, t, kinds, features, initialKind: 'bank',
+  preset: {
+    pending: {
+      kind: 'bank',
+      entries: [{
+        key: '/tmp/流水.xlsx',
+        uploaded: { name: '流水.xlsx', path: '/tmp/流水.xlsx' },
+        inspect: bankInspect,
+        sheets: bankSheets,
+        mapping: {},
+        expanded: '2月',
+      }],
+    },
+  },
+  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+}))
+const out4 = join(process.env.TEMP || '/tmp', `jw_preview_setup${SUFFIX}.html`)
+writeFileSync(out4, shell(`<div class="jw-stack">${ledgerSetup}${bankSetup}</div>`), 'utf8')
+console.log(out4)
+
+// ── 第五张：科目对不上，先对一遍 ──
+const standard = ['银行存款', '其他应收款', '管理费用', '销售费用', '应付账款']
+const alignView = renderToStaticMarkup(React.createElement(I.TaskCreate, {
+  api, t, kinds, features, initialKind: '',
+  preset: {
+    align: {
+      task: {
+        id: 'task_new', name: '11 月账',
+        unknown: [
+          { name: '中国工商银行基本户', raw_names: ['工行基本户', '工商银行基本户'], vouchers: 12 },
+          { name: '邓梦霞', raw_names: ['邓梦霞'], vouchers: 3 },
+          { name: '临时科目', raw_names: ['临时科目'], vouchers: 1 },
+        ],
+        standard,
+      },
+      standard,
+      picks: {},
+    },
+  },
+  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+}))
+const out5 = join(process.env.TEMP || '/tmp', `jw_preview_align${SUFFIX}.html`)
+writeFileSync(out5, shell(alignView), 'utf8')
+console.log(out5)

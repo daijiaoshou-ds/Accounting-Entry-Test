@@ -463,6 +463,73 @@ check(addForm.includes('给「11 月账」加资料'), '加资料页没说给哪
 check(addForm.includes('已添加'), '已有的资料类型没标"已添加"')
 check(addForm.includes('禁用') || addForm.includes('disabled'), '已有的资料卡片还能再点')
 
+// ── ⑧ 这一页的反馈：进度线、上传中、缺什么 ──
+check(createForm.includes('选资料类型') && createForm.includes('上传文件')
+  && createForm.includes('确认字段') && createForm.includes('建工作区'),
+  '新建页没把四步摆出来')
+check(/jw-stepitem[^"]*running/.test(createForm), '进度线没标出当前在哪一步')
+
+// 上传中：整块要有反馈，而且不能再点（连点两次会传两遍）
+const busyForm = render(React.createElement(I.TaskCreate, {
+  api, t, kinds, features: [bankMatchFeature, ...features], initialKind: 'bank',
+  preset: { working: 'upload' },
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(busyForm.includes('正在上传'), '上传中没有任何提示（会以为点了没反应）')
+check(/jw-drop[^"]*busy/.test(busyForm), '上传中上传区没有进入忙碌态')
+check(busyForm.includes('disabled'), '上传中还能再点一次')
+
+// 同一张表缺 4 个字段：提示里这张表名只出现一次
+const bankPending = {
+  kind: 'bank',
+  entries: [{
+    key: 'f1', uploaded: { name: '流水.xlsx', path: '/tmp/流水.xlsx' },
+    inspect: {
+      required: [
+        { key: 'tx_date', label: '交易日期', required: true },
+        { key: 'account', label: '银行账号', required: true },
+        { key: 'counterparty', label: '交易方', required: true },
+        { key: 'income', label: '收入', required: true },
+      ],
+      optional: [],
+    },
+    sheets: {
+      '2月': {
+        include: true, header_row: 3, header_rows: 1, confident: false, reason: '',
+        rows_head: 10, columns: ['日期', '账号', '对方', '收入'], mapping: {},
+      },
+    },
+    mapping: {},
+  }],
+}
+const setupForm = render(React.createElement(I.TaskCreate, {
+  api, t, kinds, features: [bankMatchFeature, ...features], initialKind: 'bank',
+  preset: { pending: bankPending },
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+const gapLine = (setupForm.match(/还缺：[^<]*/) || [''])[0]
+check(gapLine.includes('2月：交易日期、银行账号、交易方、收入'),
+  '缺字段的提示没有按表合并')
+check((gapLine.match(/2月/g) || []).length === 1, '同一张表的表名在提示里出现了不止一次')
+check(!setupForm.includes('创建工作区'), '正在配资料时底部还挂着第二个主按钮')
+
+// 科目对齐：选了几条要写在标题旁边
+const alignForm = render(React.createElement(I.TaskCreate, {
+  api, t, kinds, features: [bankMatchFeature, ...features], initialKind: '',
+  preset: {
+    align: {
+      task: {
+        id: 'x', name: '11 月账',
+        unknown: [{ name: '工行基本户', raw_names: ['工行基本户'], vouchers: 2 }],
+        standard: ['银行存款'],
+      },
+      standard: ['银行存款'],
+      picks: {},
+    },
+  },
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(alignForm.includes('已选 0/1'), '科目对齐页没写出选了几条')
 console.log(failures.length
   ? `\n${failures.map((item) => `FAIL ${item}`).join('\n')}`
   : '✅ 离线渲染全部通过')
