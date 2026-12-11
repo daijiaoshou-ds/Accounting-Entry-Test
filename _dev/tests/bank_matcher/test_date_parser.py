@@ -1,7 +1,7 @@
 """测试日期解析器"""
 import pytest
 from datetime import date
-from bank_statement_matcher.src.utils.date_parser import robust_parse_date
+from features.bank_match.matcher.utils.date_parser import robust_parse_date
 
 
 def test_standard_date():

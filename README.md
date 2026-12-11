@@ -391,6 +391,7 @@ journal report <job_id>          # 匹配数、AI 指认、两侧未匹配、产
 │   ├── entry_test/             #   会计分录测试（完整性 / 画像 / 检验 / AI 复核）
 │   ├── bank_merge/             #   银行流水合并（多份 → 规范表，银行流水的基座）
 │   ├── bank_match/             #   银行流水匹配（接合并结果 → 匹配 → 复核未达/候选 → 导出）
+│   │   └── matcher/            #     匹配算法（清洗 / 分块 / DP / 相似度）
 │   └── cost/                   #   成本计算（占位，未接入）
 │
 ├── core/                       # 运行时内核：各功能共用，只有一份
@@ -401,7 +402,6 @@ journal report <job_id>          # 匹配数、AI 指认、两侧未匹配、产
 ├── tools/train/                # 重训：微调循环 / 训练数据 / 分词可视化 / 评测
 ├── journal_io/                 # 数据层：字段字典 / Journal 多视图 / 读写引擎
 ├── accounting_domain/          # 业务常量：货币资金、损益类、期末结转、汇兑、借支
-├── bank_statement_matcher/     # 银行流水匹配的算法引擎（features/bank_match 调用它）
 ├── assets/fonts/               # 中文字体（PDF 索引/转换用）
 ├── case/ training_case/        # 样例账 / 训练样例
 │

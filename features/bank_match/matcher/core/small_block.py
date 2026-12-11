@@ -4,8 +4,8 @@ import time
 from typing import List, Tuple, Optional, Dict, Set
 from collections import defaultdict
 
-from bank_statement_matcher.src.core.similarity_filter import select_best_match
-from bank_statement_matcher.src.utils.performance_logger import perf_logger
+from features.bank_match.matcher.core.similarity_filter import select_best_match
+from features.bank_match.matcher.utils.performance_logger import perf_logger
 
 
 def solve_small_block(
@@ -313,7 +313,7 @@ def _match_subset_sum_dp(
     阶段2: GL 凑 Bank（为每个 Bank 找一组 GL）
     新增：找到组合后验证相似度，不够则继续找下一个组合
     """
-    from bank_statement_matcher.src.core.subset_sum import subset_sum_dp_with_fallback
+    from features.bank_match.matcher.core.subset_sum import subset_sum_dp_with_fallback
 
     # ========== 阶段1: Bank 凑 GL ==========
     used_bank = set()

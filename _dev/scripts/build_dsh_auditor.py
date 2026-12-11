@@ -31,18 +31,10 @@ VERSION = "0.1.11"
 
 # 运行时引擎：只拷这些（`dsh_plugin` 自己的 JS 不重复拷，`_dev`/`case`/`_archive`
 # 与业务无关，`training_case` 是客户真账，绝对不能进包）
-ENGINE_DIRS = ("core", "features", "journal_io", "accounting_domain", "jobflow",
-               # 银行流水匹配的引擎：不在 features/ 里（它是独立子项目），
-               # 但 features/bank_match 运行时要 import 它，必须随包。
-               "bank_statement_matcher")
+ENGINE_DIRS = ("core", "features", "journal_io", "accounting_domain", "jobflow")
 ENGINE_FILES = ("journal.py", "requirements.txt", "requirements-nn.txt", "AGENT_PLAYBOOK.md")
 SKIP_DIRS = {"__pycache__", ".pytest_cache"}
 SKIP_TOP = {"_storage", "models"}          # 模型与训练缓存：运行时按需下载
-
-# 银行流水引擎是独立子项目：界面（Streamlit）、自己的测试与运行日志都不进包。
-# 运行时只需要 `bank_statement_matcher/src/` 和它自己的 __init__.py。
-BANK_SKIP = {"log", "tests", "app.py", "main.py", "start.bat", ".gitignore",
-             "requirements.txt"}
 
 PACKAGE_JSON = {
     "name": "dsh-auditor",
@@ -231,14 +223,11 @@ def copy_engine() -> None:
 
     def ignore(directory, names):
         dropped = set()
-        top = Path(directory).name
         for name in names:
             if name in SKIP_DIRS:
                 dropped.add(name)
             # 模型/缓存目录只在顶层排除；其余目录里的同名文件夹不当特殊处理
             if Path(directory).name in ("nn",) and name in SKIP_TOP:
-                dropped.add(name)
-            if top == "bank_statement_matcher" and name in BANK_SKIP:
                 dropped.add(name)
         return dropped
 

@@ -2,7 +2,7 @@
 """银行流水 —— 第二份数据契约（序时账之外唯一的另一种表）。
 
 它和 `journal_io.fields` 是**同一套认列规则**（`FieldSpec` + 精确/子串两段识别），
-不做第二套列名识别：`bank_statement_matcher` 自带的 `FieldMapper` 和这里会给出
+不做第二套列名识别：`features/bank_match/matcher` 自带的 `FieldMapper` 和这里会给出
 不同答案，接了功能之后一律以这里为准，再把映射喂给引擎。
 
 和序时账的三处不同：

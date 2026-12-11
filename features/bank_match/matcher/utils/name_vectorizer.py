@@ -3,7 +3,7 @@ import math
 import time
 from typing import List, Dict, Set
 import numpy as np
-from bank_statement_matcher.src.utils.performance_logger import perf_logger
+from features.bank_match.matcher.utils.performance_logger import perf_logger
 
 
 # 无效词列表（用于清洗公司名称）

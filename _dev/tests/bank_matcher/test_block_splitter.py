@@ -1,8 +1,8 @@
 """测试最小平扫区域分块"""
 import pytest
-from bank_statement_matcher.src.core.block_splitter import split_into_blocks
-from bank_statement_matcher.src.models.journal import JournalEntry
-from bank_statement_matcher.src.models.bank_statement import BankEntry
+from features.bank_match.matcher.core.block_splitter import split_into_blocks
+from features.bank_match.matcher.models.journal import JournalEntry
+from features.bank_match.matcher.models.bank_statement import BankEntry
 from datetime import date
 
 

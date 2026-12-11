@@ -1,6 +1,6 @@
 """测试公司名称向量化器"""
 import pytest
-from bank_statement_matcher.src.utils.name_vectorizer import NameVectorizer
+from features.bank_match.matcher.utils.name_vectorizer import NameVectorizer
 
 
 class TestNameVectorizer:

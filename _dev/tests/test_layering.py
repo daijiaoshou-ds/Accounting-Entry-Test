@@ -28,10 +28,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # 直接挂在 features/ 下、被所有功能共用的模块（不是功能目录）
 SHARED = {"declarations"}
 
-RUNTIME = ("core", "features", "jobflow", "journal_io", "accounting_domain",
-           # 银行流水匹配的引擎：运行时被 features/bank_match import，
-           # 同样不许依赖 tools/
-           "bank_statement_matcher")
+RUNTIME = ("core", "features", "jobflow", "journal_io", "accounting_domain")
 
 
 def python_files(base: Path):

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """银行流水匹配 —— 把 journal_io 的两份表喂给既有引擎。
 
-引擎（`bank_statement_matcher/`）自己认列、自己清洗、自己分科目。接进 jobflow
+引擎（`features/bank_match/matcher/`）自己认列、自己清洗、自己分科目。接进 jobflow
 要做的是**边界上的三件事**，算法一行不改：
 
     ① 认列    把 journal_io / journal_io.bank 的映射翻成引擎的字段名，
@@ -26,7 +26,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import pandas as pd
 
 import journal_io
-from bank_statement_matcher.src.core.matcher import ReconciliationEngine
+from features.bank_match.matcher.core.matcher import ReconciliationEngine
 
 # 序时账：引擎要日期（月份分块）、凭证号（对方科目分析）、一级/明细科目、借贷。
 # 摘要与客商缺失不拦——前者只影响聚合层级，后者只影响相似度排序。

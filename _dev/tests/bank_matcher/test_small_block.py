@@ -1,8 +1,8 @@
 """测试小 Block 匹配"""
 import pytest
-from bank_statement_matcher.src.core.small_block import solve_small_block
-from bank_statement_matcher.src.models.journal import JournalEntry
-from bank_statement_matcher.src.models.bank_statement import BankEntry
+from features.bank_match.matcher.core.small_block import solve_small_block
+from features.bank_match.matcher.models.journal import JournalEntry
+from features.bank_match.matcher.models.bank_statement import BankEntry
 from datetime import date
 
 

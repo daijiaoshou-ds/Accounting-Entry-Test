@@ -2,9 +2,9 @@
 import pandas as pd
 from typing import List, Tuple
 
-from bank_statement_matcher.src.models.journal import JournalEntry
-from bank_statement_matcher.src.models.bank_statement import BankEntry
-from bank_statement_matcher.src.utils.date_parser import robust_parse_date
+from features.bank_match.matcher.models.journal import JournalEntry
+from features.bank_match.matcher.models.bank_statement import BankEntry
+from features.bank_match.matcher.utils.date_parser import robust_parse_date
 
 
 def clean_journal(
@@ -131,8 +131,8 @@ def split_by_month_and_direction(entries: list):
     }
     """
     from collections import defaultdict
-    from bank_statement_matcher.src.models.journal import JournalEntry
-    from bank_statement_matcher.src.models.bank_statement import BankEntry
+    from features.bank_match.matcher.models.journal import JournalEntry
+    from features.bank_match.matcher.models.bank_statement import BankEntry
 
     result = defaultdict(list)
     for e in entries:

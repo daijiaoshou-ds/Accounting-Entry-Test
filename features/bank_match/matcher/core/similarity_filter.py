@@ -1,8 +1,8 @@
 """匹配结果相似度筛选：用公司名称余弦相似度选出唯一解"""
 from typing import List, Tuple, Optional
 import numpy as np
-from bank_statement_matcher.src.utils.name_vectorizer import NameVectorizer
-from bank_statement_matcher.src.utils.performance_logger import perf_logger
+from features.bank_match.matcher.utils.name_vectorizer import NameVectorizer
+from features.bank_match.matcher.utils.performance_logger import perf_logger
 
 # 相似度阈值：低于此值不认定匹配
 SIMILARITY_THRESHOLD = 0.6

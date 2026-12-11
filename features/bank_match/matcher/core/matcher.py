@@ -3,10 +3,10 @@ import pandas as pd
 from typing import List, Tuple, Dict
 from collections import defaultdict
 
-from bank_statement_matcher.src.config.field_mapper import FieldMapper
-from bank_statement_matcher.src.core.cleaner import clean_journal, clean_bank, split_by_detail_account, split_by_month_and_direction
-from bank_statement_matcher.src.core.large_block import solve_large_block as solve_block
-from bank_statement_matcher.src.utils.performance_logger import perf_logger
+from features.bank_match.matcher.config.field_mapper import FieldMapper
+from features.bank_match.matcher.core.cleaner import clean_journal, clean_bank, split_by_detail_account, split_by_month_and_direction
+from features.bank_match.matcher.core.large_block import solve_large_block as solve_block
+from features.bank_match.matcher.utils.performance_logger import perf_logger
 
 
 class ReconciliationResult:
@@ -95,8 +95,8 @@ class ReconciliationEngine:
 
     def _run_internal(self, detail_account: str = None):
         """内部执行方法，返回 results 和 diagnostics"""
-        from bank_statement_matcher.src.core.journal_opponent_analysis import transform_journal_df
-        from bank_statement_matcher.src.utils.name_vectorizer import NameVectorizer
+        from features.bank_match.matcher.core.journal_opponent_analysis import transform_journal_df
+        from features.bank_match.matcher.utils.name_vectorizer import NameVectorizer
 
         # 初始化性能日志（只在显式给了目录时写；默认一个字节都不落）
         if self.log_dir:

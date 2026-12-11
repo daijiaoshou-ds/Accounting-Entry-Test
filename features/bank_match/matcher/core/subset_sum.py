@@ -1,6 +1,6 @@
 """子集和求解器：DP 优化版（替代暴力枚举）"""
 from typing import List, Optional, Tuple
-from bank_statement_matcher.src.utils.performance_logger import perf_logger
+from features.bank_match.matcher.utils.performance_logger import perf_logger
 
 
 def subset_sum_dp(

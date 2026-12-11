@@ -12,8 +12,8 @@ import time
 from typing import List, Tuple, Optional
 from collections import defaultdict
 
-from bank_statement_matcher.src.core.similarity_filter import select_best_match
-from bank_statement_matcher.src.utils.performance_logger import perf_logger
+from features.bank_match.matcher.core.similarity_filter import select_best_match
+from features.bank_match.matcher.utils.performance_logger import perf_logger
 
 
 def _has_party_info(gl_entry) -> bool:
@@ -532,7 +532,7 @@ def _dp_bidirectional(
 	Phase 5a: Bank->GL DP (find subset sum of Banks for each GL)
 	Phase 5b: GL->Bank DP (find subset sum of GLs for each Bank)
 	"""
-	from bank_statement_matcher.src.core.subset_sum import subset_sum_dp_with_fallback
+	from features.bank_match.matcher.core.subset_sum import subset_sum_dp_with_fallback
 
 	# ---- Phase 5a: Banks fit GL ----
 	used_bank = set()
@@ -595,7 +595,7 @@ def _dp_gl_to_bank(
 	vectorizer=None
 ):
 	"""Phase 4b: GL凑Bank DP"""
-	from bank_statement_matcher.src.core.subset_sum import subset_sum_dp_with_fallback
+	from features.bank_match.matcher.core.subset_sum import subset_sum_dp_with_fallback
 
 	used_gl = set()
 	to_remove_bank = []
