@@ -433,8 +433,19 @@ check((createForm.match(/type="file"/g) || []).length >= 2, '上传入口的 fil
 check(/class="jw-drop[^"]*"[^>]*><input[^>]*type="file"/.test(createForm)
   || /<label class="jw-drop[^"]*"><input[^>]*type="file"/.test(createForm),
   '点上传块不能弹选择框（file input 不在 label 里）')
-check(createForm.includes('jw-kindcards') && createForm.includes('jw-kindcard'),
-  '资料类型卡没有用紧凑样式（类型一多就排不下）')
+check(createForm.includes('jw-kindlist') && createForm.includes('jw-kindrow'),
+  '资料类型没有用行式列表（类型一多就铺成一片）')
+check(/jw-kindrow[^"]*sel/.test(createForm), '选中的资料类型没有标出来')
+check(createForm.includes('jw-footer'), '工作区名没有和创建按钮放在一起')
+
+// 预选的类型认不出来就当没选：不能因此以为第 1 步已经做完，上传区也不能写着具体类型
+const bogusForm = render(React.createElement(I.TaskCreate, {
+  api, t, kinds, features: [bankMatchFeature, ...features], initialKind: '[object Object]',
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(bogusForm.includes('上传文件') && !bogusForm.includes('上传序时账'),
+  '预选类型认不出来时上传区还写着具体类型')
+check(!/jw-stepitem[^"]*done/.test(bogusForm), '预选类型认不出来时进度线还把第 1 步标成已完成')
 
 // 后端是旧版本（没有 kinds）：不能画一片空白，要直接说清楚要重启插件
 const staleFeature = { id: 'cleaning', name: '序时账清洗', needs: ['ledger'], available: true, stages: [] }
