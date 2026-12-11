@@ -695,8 +695,35 @@ export function createOps(settings, runner, notifier, tasks) {
     return { path: hit.path, filename: hit.filename }
   }
 
+  /** 加资料第一步：扫全部 Sheet（表头行 / 列名 / 按完整列名分组），不选类型。 */
+  async function scanRaw({ files, overrides }, agent) {
+    const ctx = await ctxFor(agent)
+    const list = (Array.isArray(files) ? files : []).map((item) => {
+      if (item && typeof item === 'object') {
+        return { path: resolveInput(item.path || item.file, ctx.repo), name: item.name || '' }
+      }
+      return { path: resolveInput(item, ctx.repo), name: '' }
+    })
+    if (!list.length) throw new JournalError('没有要扫描的文件。')
+    const args = ['scan']
+    for (const item of list) args.push(item.path)
+    if (overrides && Object.keys(overrides).length) {
+      args.push('--override', JSON.stringify(overrides))
+    }
+    return call(ctx, args, 300_000)
+  }
+
+  /** 加资料第二步：列名 + 类型 → 映射（纯函数，不读文件）。 */
+  async function mapRaw({ kind, columns, required }, agent) {
+    const ctx = await ctxFor(agent)
+    const args = ['map', '--kind', String(kind || ''),
+                  '--columns', JSON.stringify(Array.isArray(columns) ? columns : [])]
+    if (required) args.push('--required', JSON.stringify(required))
+    return call(ctx, args, 60_000)
+  }
+
   return {
-    features, featuresRaw, inspect, inspectRaw, start, startRaw,
+    features, featuresRaw, inspect, inspectRaw, scanRaw, mapRaw, start, startRaw,
     next, todos, submit, submitRaw, report, lessons,
     overview, jobView, reviewView, resume, stop, wake, resolveDownload,
   }

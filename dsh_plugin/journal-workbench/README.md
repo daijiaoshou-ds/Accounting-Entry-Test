@@ -95,9 +95,10 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 - **右栏**：全部属于工作区。一个工作区装**资料**：序时账、银行流水（可多份文件）、
   采购明细，每类最多一份，功能都从这批资料起跑。每块下面的 chip 显示各功能跑到哪，
   点一下直接进那个功能。删除、重算科目组合也在这里。
-- **新建工作区不是"先选层再传账"**：先把文件拖进来，回答一句"这批是什么"，
-  再按那类资料的**门槛字段**（所有功能声明的必须字段并集）配列名。缺必须字段
-  建不出工作区——这是刻意的，缺摘要的账清洗会把整本判成「未分类」。
+- **新建工作区不是"先选层再传账"**：先建空工作区，再在「资料」里**先把文件传进来**。
+  `scan` 只读表头区、按完整列名分组（一份文件里的账、流水、说明页会分成不同组）；
+  每组单独选类型、配那类资料的**门槛字段**（所有功能声明的必须字段并集）。
+  缺必须字段建不出这份资料——这是刻意的，缺摘要的账清洗会把整本判成「未分类」。
 - **建工作区时先对一次科目**：上传后解析账，顺带把一级科目归一化（剥二级后缀 +
   查别名表），归一完仍不是标准一级科目的写法（客户名、银行账户名、临时科目…）
   会在新建卡片里列出来，一行一个下拉：挑好标准科目、点确认，写进全局别名表并
@@ -164,8 +165,11 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 | GET | `/plugin/journal/download?id=&key=` | 产物（只认 state 里登记过的路径） |
 | GET | `/plugin/journal/preview?id=&key=&sheet=&q=&offset=&limit=` | 产物预览：一页表格（默认 500 行，整表最多给前 300 行）+ 搜索 |
 | POST | `/plugin/journal/upload?name=` | 上传原件（写进 `_storage_jobs/.incoming/`，建任务后自动删） |
+| POST | `/plugin/journal/scan` | 扫描上传文件的所有 Sheet：表头行、列名、按完整列名分组（不选类型、不建任务） |
+| POST | `/plugin/journal/map` | 列名 + 资料类型 → 字段映射（纯函数，不读文件） |
+| POST | `/plugin/journal/rescan` | 改表头行后带覆盖重扫这一张（只读表头区） |
 | POST | `/plugin/journal/inspect` | 读表（不加载模型） |
-| POST | `/plugin/journal/tasks` | 建工作区 / 加资料：复制原件 + **解析一次账**（`ledger/prepared/`）+ 算科目组合 + 报出对不上的科目；同类资料第二份直接拒绝 |
+| POST | `/plugin/journal/tasks` | 建工作区 / 加资料：按 files / sheets / groups 落盘 + **解析一次账**（`ledger/prepared/`）+ 算科目组合 + 报出对不上的科目；同类资料第二份直接拒绝 |
 | POST | `/plugin/journal/tasks/subjects` | 把「账上写法 → 标准科目」写进别名表，再重新解析这份账 |
 | POST | `/plugin/journal/tasks/delete` | 删任务：目录 + 它名下的运行记录一起删（没有回收站） |
 | POST | `/plugin/journal/tasks/trash/purge` | 清空旧版本留下的 `.trash`（页面上点了才做） |

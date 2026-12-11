@@ -1,0 +1,293 @@
+// -*- coding: utf-8 -*-
+/**
+ * 资料接入 v8 · P1：scan → 分组选类型/映射 → 新存储形状 → 派生 datasets → 起跑。
+ *
+ * 钉的是这条链：
+ *   - 一份文件里同时有账（两个月）、流水、说明页：scan 分出三组，只把前两组存下来；
+ *   - 存储是 files / sheets / groups，不再落 datasets；datasets 是派生视图；
+ *   - 账用 prepare.json 把两个月拼成一份；银行流水的逐张读法从派生的
+ *     `options.sheets` 摊成 bank-options；
+ *   - 已有类型再加 → 整批拒绝，task.json 一个字节都不动；门槛缺字段 → 新工作区不落地。
+ *
+ *     node _dev/tests/test_workspace_v8.mjs
+ */
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { createOps } from '../../dsh_plugin/journal-workbench/src/ops.js'
+import { createTasks } from '../../dsh_plugin/journal-workbench/src/tasks.js'
+
+const REPO = process.cwd()
+const PYTHON = join(REPO, 'venv', 'Scripts', 'python.exe')
+const work = mkdtempSync(join(tmpdir(), 'workspace-v8-'))
+const jobs = join(work, 'jobs')
+
+const failures = []
+const check = (ok, message) => { if (!ok) failures.push(message) }
+
+const settings = {
+  repoFor: async () => REPO,
+  pythonFor: () => PYTHON,
+  jobsFor: () => jobs,
+  timeoutMs: 300_000,
+  reviewLimit: 20,
+}
+const runner = {
+  started: [],
+  start(task) { this.started.push(task) },
+  isRunning: () => false,
+  snapshot: () => null,
+}
+const tasks = createTasks({ settings })
+const ops = createOps(settings, runner, null, tasks)
+
+const LEDGER_HEADER = ['凭证号', '制单日期', '一级科目', '明细科目', '摘要',
+  '借方金额', '贷方金额', '制单人']
+const LEDGER_MAPPING = {
+  voucher_id: '凭证号', date: '制单日期', subject_l1: '一级科目',
+  subject_l2: '明细科目', summary: '摘要', debit: '借方金额',
+  credit: '贷方金额', maker: '制单人',
+}
+const BANK_HEADER = ['交易日期', '交易方名称', '借方金额', '贷方金额', '摘要',
+  '流水号', '账号']
+const BANK_MAPPING = {
+  tx_date: '交易日期', counterparty: '交易方名称', income: '贷方金额',
+  expense: '借方金额', summary: '摘要', serial_no: '流水号', account: '账号',
+}
+
+const build = join(work, '混排.xlsx')
+const built = spawnSync(PYTHON, ['-X', 'utf8', '-c', `
+import sys
+import pandas as pd
+book = sys.argv[1]
+ledger_head = ${JSON.stringify(LEDGER_HEADER)}
+bank_head = ${JSON.stringify(BANK_HEADER)}
+
+def ledger(rows, month):
+    return [["某某公司序时账"], [f"期间：2025-{month:02d}"], [None] * 8, ledger_head] + rows
+
+jan = [["记-1", "2025-01-05", "银行存款", "银行存款-建行", "收款", 100, 0, "张三"],
+       ["记-1", "2025-01-05", "管理费用", "管理费用-办公费", "付款", 0, 100, "张三"]]
+feb = [["记-2", "2025-02-05", "银行存款", "银行存款-建行", "收款", 200, 0, "李四"],
+       ["记-2", "2025-02-05", "原材料", "原材料-钢材", "付款", 0, 200, "李四"]]
+bank = [["中国建设银行账户交易明细"] + [None] * 6,
+        ["账号：442501000056", "户名：某公司", "期间：2025-01"] + [None] * 4,
+        [None] * 7,
+        bank_head,
+        ["2025-01-05", "甲", 100, 0, "货款", "S1", "442501000056"],
+        ["2025-01-06", "乙", 0, 200, "收款", "S2", "442501000056"]]
+
+with pd.ExcelWriter(book) as w:
+    pd.DataFrame(ledger(jan, 1)).to_excel(w, sheet_name="1月", index=False, header=False)
+    pd.DataFrame(ledger(feb, 2)).to_excel(w, sheet_name="2月", index=False, header=False)
+    pd.DataFrame(bank).to_excel(w, sheet_name="流水", index=False, header=False)
+    pd.DataFrame([["本文件说明"], ["含序时账和银行流水"]]).to_excel(
+        w, sheet_name="说明", index=False, header=False)
+`, build], { cwd: REPO, encoding: 'utf8' })
+check(built.status === 0, `造测试文件失败：${built.stderr?.slice(-400)}`)
+
+const scanOf = (scan) => Object.fromEntries((scan.sheets || []).map((item) => [item.sheet, item]))
+const groupOf = (scan, word) => (scan.groups || []).find((group) => group.columns.includes(word))
+const sheetsOfGroup = (scan, group) => (scan.sheets || []).filter((item) => item.group === group.group)
+
+const run = async () => {
+  // ① 扫全部 Sheet：账两个月一组、流水一组、说明一组
+  const scan = await ops.scanRaw({ files: [{ path: build, name: '混排.xlsx' }] }, null)
+  check(scan.groups?.length === 3, `该扫出 3 组：${JSON.stringify(scan.groups?.map((g) => g.columns))}`)
+  const ledgerGroup = groupOf(scan, '凭证号')
+  const bankGroup = groupOf(scan, '交易日期')
+  const noteGroup = groupOf(scan, '本文件说明')
+  check(ledgerGroup && ledgerGroup.count === 2, '账的两个月该并成一组')
+  check(bankGroup && bankGroup.count === 1, '流水该单独一组')
+  check(noteGroup && noteGroup.count === 1, '说明页该单独一组')
+  const bySheet = scanOf(scan)
+  check(bySheet['1月']?.header_row === 3 && bySheet['2月']?.header_row === 3,
+    `账的表头行不对：${bySheet['1月']?.header_row}/${bySheet['2月']?.header_row}`)
+  check(bySheet['流水']?.header_row === 3,
+    `流水的表头行不对：${bySheet['流水']?.header_row}`)
+
+  // 改表头行 = 带覆盖重扫：不重新选类型，也不读整张表
+  const rescanned = await ops.scanRaw({
+    files: [{ path: build, name: '混排.xlsx' }],
+    overrides: { '混排.xlsx!流水': { header_row: 0 } },
+  }, null)
+  check(rescanned.sheets.find((item) => item.sheet === '流水')?.header_row === 0,
+    `覆盖重扫没生效：${rescanned.sheets.find((item) => item.sheet === '流水')?.header_row}`)
+
+  // ② 类型定了才出映射：纯函数，不读文件
+  const ledgerMap = await ops.mapRaw({ kind: 'ledger', columns: ledgerGroup.columns }, null)
+  const bankMap = await ops.mapRaw({ kind: 'bank', columns: bankGroup.columns }, null)
+  check(ledgerMap.missing?.length === 0, `账映射缺字段：${ledgerMap.missing}`)
+  check(bankMap.missing?.length === 0, `流水映射缺字段：${bankMap.missing}`)
+
+  const ledgerSheets = sheetsOfGroup(scan, ledgerGroup).map((item) => ({
+    file: build, name: item.sheet, header_row: item.header_row,
+    header_rows: item.header_rows, include: true, columns: item.columns,
+  }))
+  const bankSheets = sheetsOfGroup(scan, bankGroup).map((item) => ({
+    file: build, name: item.sheet, header_row: item.header_row,
+    header_rows: item.header_rows, include: true, columns: item.columns,
+  }))
+
+  // ③ 保存：说明页（ignore）不提交；一份文件只存一份
+  const task = await tasks.save(null, {
+    name: '混排资料',
+    groups: [
+      { kind: 'ledger', signature: ledgerGroup.signature, columns: ledgerGroup.columns,
+        mapping: ledgerMap.mapping, sheets: ledgerSheets },
+      { kind: 'bank', signature: bankGroup.signature, columns: bankGroup.columns,
+        mapping: bankMap.mapping, sheets: bankSheets },
+    ],
+  })
+  check(JSON.stringify(task.kinds) === JSON.stringify(['ledger', 'bank']),
+    `派生资料不对：${task.kinds}`)
+
+  const folder = join(jobs, '.tasks', task.id)
+  const meta = JSON.parse(readFileSync(join(folder, 'task.json'), 'utf8'))
+  check(!Array.isArray(meta.datasets), '新形状不该再存 datasets')
+  check(meta.groups?.length === 2, `groups 该有 2 个：${meta.groups?.length}`)
+  check(meta.files?.length === 1, `一份文件只该存一份：${meta.files?.length}`)
+  check(meta.sheets?.length === 3, `只该存提交的三张表：${meta.sheets?.map((s) => s.name)}`)
+  check(existsSync(join(folder, 'files', '混排.xlsx')),
+    `原件没复制进 files/：${readdirSync(folder)}`)
+  check(!meta.sheets.some((sheet) => sheet.name === '说明'), '说明页不该进工作区')
+
+  // ④ 派生 datasets：账一张文件两张表、流水一张表；读法随资料走
+  const ledger = task.datasets.find((item) => item.kind === 'ledger')
+  const bank = task.datasets.find((item) => item.kind === 'bank')
+  check(ledger?.files?.[0]?.options?.sheets?.['1月']?.header_row === 3,
+    `账的读法没派生出来：${JSON.stringify(ledger?.files?.[0]?.options)}`)
+  check(ledger?.files?.[0]?.options?.sheets?.['2月']?.header_row === 3,
+    `账的第二个月没派生出来：${JSON.stringify(ledger?.files?.[0]?.options)}`)
+  check(bank?.files?.[0]?.options?.sheets?.['流水']?.mapping?.account === '账号',
+    `流水的映射没派生出来：${JSON.stringify(bank?.files?.[0]?.options)}`)
+  check(task.prepared?.rows === 4, `配账该拼 4 行：${JSON.stringify(task.prepared)}`)
+
+  // 列表页也从新形状派生，不能因为没存 datasets 就白屏
+  const listed = await tasks.list(null)
+  const found = (listed.tasks || []).find((item) => item.id === task.id)
+  check(found && JSON.stringify(found.kinds) === JSON.stringify(['ledger', 'bank']),
+    `列表页没从新形状派生资料：${JSON.stringify(found?.kinds)}`)
+  check(found?.datasets?.[0]?.files?.[0]?.options?.sheets,
+    '列表页的派生资料没有逐张读法')
+
+  // 老工作区（只有 datasets，没有 groups）读时适配：不迁磁盘，也能显示
+  const oldId = 'task_old'
+  mkdirSync(join(jobs, '.tasks', oldId), { recursive: true })
+  writeFileSync(join(jobs, '.tasks', oldId, 'task.json'), JSON.stringify({
+    id: oldId, name: '老工作区', created_at: '2025-01-01T00:00:00.000Z',
+    datasets: [{
+      kind: 'bank', mapping: {},
+      files: [{
+        filename: '旧流水.xlsx', file: build, bytes: 1,
+        options: { sheets: { 流水: { header_row: 3, include: true } } },
+      }],
+    }],
+  }), 'utf8')
+  const oldListed = await tasks.list(null)
+  const oldFound = (oldListed.tasks || []).find((item) => item.id === oldId)
+  check(oldFound && JSON.stringify(oldFound.kinds) === JSON.stringify(['bank']),
+    `老工作区没被适配出来：${JSON.stringify(oldFound?.kinds)}`)
+  check(oldFound?.datasets?.[0]?.files?.[0]?.options?.sheets?.['流水']?.header_row === 3,
+    '老工作区的逐张读法没被适配出来')
+
+  // ⑤ 配账计划：两张同表头的表拼成一份
+  const planPath = join(folder, 'ledger', 'prepare.json')
+  check(existsSync(planPath), '没写 prepare.json')
+  const plan = JSON.parse(readFileSync(planPath, 'utf8'))
+  check(plan.sheets?.length === 2, `计划里该有两张表：${plan.sheets?.length}`)
+  check(plan.mapping?.voucher_id === '凭证号', `计划映射不对：${plan.mapping}`)
+  const prepared = await tasks.ensure(null, task.id)
+  check(prepared && existsSync(join(prepared, 'raw.parquet')),
+    `ensure 没给 prepared：${prepared}`)
+  const rawRows = spawnSync(PYTHON, ['-X', 'utf8', '-c', `
+import sys, pandas as pd
+print(len(pd.read_parquet(sys.argv[1])))
+`, join(prepared, 'raw.parquet')], { cwd: REPO, encoding: 'utf8' })
+  check(rawRows.stdout.trim() === '4', `prepared 该有 4 行：${rawRows.stdout}${rawRows.stderr}`)
+
+  // ⑥ 起跑：派生的 options 摊成 bank-options，只读流水那张
+  const inputs = (task.datasets || []).flatMap((item) => (item.files || []).map((file) => ({
+    role: item.kind, file: file.file, options: file.options,
+  })))
+  const merged = await ops.startRaw({ feature: 'bank_merge', task: task.id, inputs }, null)
+  const statePath = join(jobs, merged.job_id, 'state.json')
+  const state = JSON.parse(readFileSync(statePath, 'utf8'))
+  check(state.options?.bank_options?.['混排.xlsx!流水']?.mapping?.account === '账号',
+    `bank-options 没带过去：${JSON.stringify(state.options?.bank_options)}`)
+
+  const env = { ...process.env, JOURNAL_JOBS_DIR: jobs,
+                JOURNAL_BANK_LIB: join(work, 'bank_lib') }
+  const proc = spawnSync(PYTHON, ['-X', 'utf8', 'journal.py', 'resume', merged.job_id],
+    { cwd: REPO, env, encoding: 'utf8' })
+  check(proc.status === 0, `合并 resume 失败：${proc.stderr?.slice(-400)}`)
+  const finalState = JSON.parse(readFileSync(statePath, 'utf8'))
+  check(finalState.status === 'done', `合并该跑完：${finalState.status} ${finalState.error || ''}`)
+  check(finalState.stages?.read?.facts?.plan?.source === 'workspace',
+    `该按工作区确认的读法读：${JSON.stringify(finalState.stages?.read?.facts?.plan)}`)
+
+  // ⑦ 已有银行流水再加一组：整批拒绝，文件/内容都不动
+  const before = readFileSync(join(folder, 'task.json'), 'utf8')
+  const beforeFiles = readdirSync(join(folder, 'files')).sort()
+  let rejected = ''
+  try {
+    await tasks.save(null, {
+      id: task.id,
+      groups: [{ kind: 'bank', signature: bankGroup.signature, columns: bankGroup.columns,
+                 mapping: bankMap.mapping, sheets: bankSheets }],
+    })
+  } catch (error) {
+    rejected = error.message
+  }
+  check(rejected.includes('已经有一份'), `同类型再加入该拒绝：${rejected}`)
+  check(readFileSync(join(folder, 'task.json'), 'utf8') === before, '拒绝后 task.json 被改了')
+  check(JSON.stringify(readdirSync(join(folder, 'files')).sort()) === JSON.stringify(beforeFiles),
+    '拒绝后文件目录被改了')
+
+  // ⑧ 门槛缺字段：新工作区不落地（连目录都不留）
+  const beforeTasks = readdirSync(join(jobs, '.tasks')).length
+  let gap = ''
+  try {
+    await tasks.save(null, {
+      name: '缺字段',
+      groups: [{ kind: 'ledger', signature: ledgerGroup.signature,
+                 columns: ledgerGroup.columns, mapping: {}, sheets: ledgerSheets }],
+    })
+  } catch (error) {
+    gap = error.message
+  }
+  check(gap.includes('缺必须字段'), `缺字段该拒绝：${gap}`)
+  check(readdirSync(join(jobs, '.tasks')).length === beforeTasks, '失败的新工作区目录没删')
+
+  // ⑨ 整批原子：好账 + 坏流水，两个都不留
+  let atomic = ''
+  try {
+    await tasks.save(null, {
+      name: '半批',
+      groups: [
+        { kind: 'ledger', signature: ledgerGroup.signature, columns: ledgerGroup.columns,
+          mapping: ledgerMap.mapping, sheets: ledgerSheets },
+        { kind: 'bank', signature: bankGroup.signature, columns: bankGroup.columns,
+          mapping: {}, sheets: bankSheets },
+      ],
+    })
+  } catch (error) {
+    atomic = error.message
+  }
+  check(atomic.includes('缺必须字段'), `坏流水该拦下：${atomic}`)
+  check(readdirSync(join(jobs, '.tasks')).length === beforeTasks, '半批失败后目录没删')
+}
+
+run().then(() => {
+  if (failures.length) {
+    console.error(`❌ ${failures.length} 项失败：`)
+    for (const item of failures) console.error(`   - ${item}`)
+    process.exit(1)
+  }
+  console.log('✅ 资料接入 v8：scan → 分组 → 新存储 → 派生 datasets → 起跑')
+}).catch((error) => {
+  console.error('❌ 测试异常：', error)
+  process.exit(1)
+})

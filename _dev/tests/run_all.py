@@ -57,6 +57,7 @@ ORDER = [
     "test_task_option.py",
     # 配账解析一次 + 功能只载入 / 空科目不崩 / 中止 / AI 阶段失败 —— 秒级
     "test_prepared.py",
+    "test_prepare_plan.py",
     # 复核粒度：一条待办 = 一组业务等价的凭证，交一条整组生效 —— 秒级
     "test_group_review.py",
     "test_cashflow_core.py",

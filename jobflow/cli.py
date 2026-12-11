@@ -421,7 +421,43 @@ def cmd_scan(args) -> Dict[str, Any]:
 
     files = [{"path": str(Path(path)), "name": Path(path).name}
              for path in (args.files or [])]
-    return journal_io.scan(files)
+    overrides = _read_json(args.override) if getattr(args, "override", "") else {}
+    if overrides and not isinstance(overrides, dict):
+        raise SystemExit("--override 要是对象（与 bank_options 同形）")
+    return journal_io.scan(files, overrides=overrides)
+
+
+def cmd_map(args) -> Dict[str, Any]:
+    """列名 + 资料类型 → 字段映射（纯函数，不读文件）。
+
+    加资料页给一组列名选完类型后调它；服务端保存前也用它验门槛——
+    谁都不要为了"认列"再打开一次表。
+    """
+    import journal_io
+    from features import declarations
+
+    kind = str(getattr(args, "kind", "") or "").strip()
+    if not kind:
+        raise SystemExit("--kind 必填（ledger / bank / purchase）")
+    columns = _read_json(args.columns)
+    if not isinstance(columns, list):
+        raise SystemExit("--columns 要是 JSON 数组（列名清单）")
+    gate = declarations.gate_of(kind)
+    required = gate["required"]
+    optional = gate["optional"]
+    if getattr(args, "required", ""):
+        raw = _read_json(args.required)
+        required = tuple(raw) if isinstance(raw, list) else (str(raw),)
+    value = journal_io.mapping_for(columns, kind, required)
+    label_of = (journal_io.bank_labels
+                if journal_io.kinds.reader_of(kind) == "bank"
+                else journal_io.labels)
+    return {"ok": True, **value,
+            "required": list(required),
+            "required_labels": label_of(required),
+            "optional": list(optional),
+            "optional_labels": label_of(optional),
+            "missing_labels": label_of(value.get("missing") or [])}
 
 
 def _subject_report(j, out_dir: Path) -> Dict[str, Any]:
@@ -462,17 +498,24 @@ def cmd_prepare(args) -> Dict[str, Any]:
     人对一次科目的时机——跑起来之后再改，得把已经判好的账整本重算。
     """
     import journal_io
-    from .prepare import prepare
+    from .prepare import prepare, read_plan
 
-    path = Path(args.file)
-    if not path.is_file():
-        raise SystemExit(f"文件不存在：{path}")
-
-    j = journal_io.read(
-        path, requires=(),
-        sheet=(str(getattr(args, "sheet", "") or "").strip() or None),
-        header_row=getattr(args, "header_row", None),
-        header_rows=max(int(getattr(args, "header_rows", 1) or 1), 1))
+    plan_path = str(getattr(args, "plan", "") or "").strip()
+    if plan_path:
+        if not Path(plan_path).is_file():
+            raise SystemExit(f"计划文件不存在：{plan_path}")
+        j = read_plan(plan_path)
+    else:
+        if not getattr(args, "file", ""):
+            raise SystemExit("要给序时账文件，或用 --plan 给工作区的 prepare.json")
+        path = Path(args.file)
+        if not path.is_file():
+            raise SystemExit(f"文件不存在：{path}")
+        j = journal_io.read(
+            path, requires=(),
+            sheet=(str(getattr(args, "sheet", "") or "").strip() or None),
+            header_row=getattr(args, "header_row", None),
+            header_rows=max(int(getattr(args, "header_rows", 1) or 1), 1))
     for key, col in (_read_mapping(args.mapping) if getattr(args, "mapping", "") else {}).items():
         if col not in j.df.columns:
             raise ValueError(f"mapping 里 {key}={col!r}：表里没有这一列")
@@ -799,7 +842,9 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     pr = sub.add_parser("prepare", help="算科目组合（一级 / 一级+明细），写到指定目录")
-    pr.add_argument("file", help="序时账文件")
+    pr.add_argument("file", nargs="?", help="序时账文件（用 --plan 时可省略）")
+    pr.add_argument("--plan", default="",
+                    help="工作区确认过的读法（prepare.json）：多张同表头的表拼成一份账")
     pr.add_argument("--out", required=True, help="输出目录（combo.parquet + combo.json）")
     pr.add_argument("--mapping", default="", help="字段映射：JSON 串 / @文件")
     pr.add_argument("--sheet", default="",
@@ -856,7 +901,17 @@ def build_parser() -> argparse.ArgumentParser:
     sc = sub.add_parser(
         "scan", help="扫描文件的所有 Sheet：表头行 + 按完整列名分组（不选类型）")
     sc.add_argument("files", nargs="+", help="一个或多个文件")
+    sc.add_argument("--override", default="",
+                    help='逐张表的覆盖：{"文件!sheet": {"header_row": 3}}')
     sc.add_argument("--pretty", action="store_true")
+
+    mp = sub.add_parser("map", help="列名 + 资料类型 → 字段映射（不读文件）")
+    mp.add_argument("--kind", required=True, help="资料类型（ledger / bank / purchase）")
+    mp.add_argument("--columns", required=True,
+                    help="列名清单，JSON 数组或 @文件")
+    mp.add_argument("--required", default="",
+                    help="必须字段清单（默认取该资料的门槛）")
+    mp.add_argument("--pretty", action="store_true")
 
     c = sub.add_parser("create", help="只建任务，不跑（后台起任务时先拿 job_id）")
     c.add_argument("file", nargs="?",
@@ -963,7 +1018,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = build_parser().parse_args(argv)
     handler = {
         "features": cmd_features, "env": cmd_env,
-        "inspect": cmd_inspect, "scan": cmd_scan,
+        "inspect": cmd_inspect, "scan": cmd_scan, "map": cmd_map,
         "prepare": cmd_prepare, "alias": cmd_alias,
         "create": cmd_create,
         "run": cmd_run, "next": cmd_next,

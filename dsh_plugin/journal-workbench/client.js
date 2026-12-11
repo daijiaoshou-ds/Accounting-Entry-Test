@@ -128,6 +128,17 @@ window.__ModuleLoader__.load({
         orPick: '也可以：',
         folderHint: '整个文件夹一起传（多份流水按目录放的场景）',
         pickKindBelow: '这批文件是什么？选一类，我按它的字段认列',
+        pickGroup: '按列名自动分组，逐组选类型',
+        pickGroupHint: '一份文件里可以同时有序时账、流水、说明页；一组只配一次映射',
+        ignoreGroup: '不加入（忽略）',
+        flowScan: '识别结构',
+        groupSheets: '{n} 张表',
+        groupNeedSheet: '至少要有一张表参与',
+        flowGroups: '{n} 组',
+        hiddenSheet: '隐藏表',
+        uploadFirst: '先传文件；类型等扫完再选',
+        scanning: '正在识别表头…',
+        needOneGroup: '至少给一组选类型、配齐字段，才能加进这个工作区',
         noUsableFiles: '这些文件里没有能读的表（只支持 xlsx / xls / xlsm / csv）',
         tooManyFiles: '一次最多 {n} 份；整本账请先合成一份，别把整个目录拖进来',
         kindsMissing: '后端还没返回资料类型。这次改的是 Host 侧代码：把插件关掉再打开一次，然后刷新这个页面（只刷新页面不够）。',
@@ -145,6 +156,7 @@ window.__ModuleLoader__.load({
         sheetsTotal: '{n} 张表',
         sheetBad: '缺 {labels}',
         sheetCheck: '表头待确认',
+        sheetOk: '表头已识别',
         sheetSkipped: '不参与合并',
         bankNeedSheet: '至少要有一张表参与合并',
         changeDomain: '换类型',
@@ -395,6 +407,17 @@ window.__ModuleLoader__.load({
         orPick: 'Or: ',
         folderHint: 'a whole folder at once (one month per file)',
         pickKindBelow: 'What are these files? Pick a kind and I will map its fields',
+        pickGroup: 'Grouped by column names — pick a kind for each group',
+        pickGroupHint: 'One file can hold a ledger, bank statements and notes; mapping is configured once per group',
+        ignoreGroup: 'Do not add (ignore)',
+        flowScan: 'Scan structure',
+        groupSheets: '{n} sheets',
+        groupNeedSheet: 'Pick at least one sheet',
+        flowGroups: '{n} group(s)',
+        hiddenSheet: 'hidden',
+        uploadFirst: 'Upload first; pick the kind after the scan',
+        scanning: 'Detecting headers…',
+        needOneGroup: 'Give at least one group a kind and a complete mapping to add it here',
         noUsableFiles: 'No readable tables in these files (only xlsx / xls / xlsm / csv)',
         tooManyFiles: 'At most {n} files at once; merge multi-month ledgers first',
         kindsMissing: 'The backend did not return dataset kinds. Host-side code changed — disable and re-enable the plugin, then reload this page.',
@@ -412,6 +435,7 @@ window.__ModuleLoader__.load({
         sheetsTotal: '{n} sheets',
         sheetBad: 'Missing {labels}',
         sheetCheck: 'Check header',
+        sheetOk: 'Header found',
         sheetSkipped: 'Not merged',
         bankNeedSheet: 'Pick at least one sheet',
         changeDomain: 'Change kind',
@@ -2888,100 +2912,117 @@ window.__ModuleLoader__.load({
      */
     function DatasetAdd({ api, t, kinds, features, task, initialKind,
                           onCreated, onCancel, onError, setBusy, busy, preset }) {
-      // 加资料：工作区已经建好了，这里只做「这批是什么 → 认列 → 加进去」。
-      // 建工作区和加资料是两件事：先建一个空工作区（`WorkspaceCreate`），资料
-      // 后面陆续加——先账、再流水，不要求在创建那一刻就传齐。
-      // preset：只给离线预览/断言用——把某一屏的内部状态直接摆出来（真实流程不传）
-      // 先说这批是什么：类型决定按哪套字段认列（账看借方/贷方，流水看收入/支出）
-      const [wanted, setWanted] = useState(String(initialKind || ""))
-      // 拖进来、还没确认的文件（一个类型一份资料，可以是多份文件）
+      // 加资料：**先上传，再扫全部 Sheet**，按完整列名分组；每组单独选类型、配映射。
+      // 类型贴在组上，不贴文件：一份文件里可以同时有序时账、流水、说明页。
+      // 建工作区和加资料是两件事：这里只往已有工作区里加，空工作区由 WorkspaceCreate 建。
       const [staged, setStaged] = useState(preset?.staged || null)
-      // 正在配的那份资料：{kind, entries: [{key, uploaded, inspect, sheets, mapping}]}
-      const [pending, setPending] = useState(preset?.pending || null)
-      const [working, setWorking] = useState(preset?.working || "")     // 正在上传/读表的 kind
+      const [scan, setScan] = useState(preset?.scan || null)
+      const [groups, setGroups] = useState(preset?.groups || [])
+      const [working, setWorking] = useState(preset?.working || "")
       const [drag, setDrag] = useState(false)
-      const [adjust, setAdjust] = useState(false)
-      // 配账时归一化之后仍不是标准一级科目的写法：先让人对一遍，再往下跑
       const [align, setAlign] = useState(preset?.align || null)
+      const boot = useRef(false)
 
       const kindOf = useCallback(
         (id) => (kinds || []).find((item) => item.id === id) || null, [kinds])
-
-      // 工作区里已经有的类型：再加一份会被后端拒绝，页面上直接标「已添加」并禁用
       const taken = new Set((task && task.kinds) || [])
-      const have = new Set([...taken, ...(pending ? [pending.kind] : [])])
-      // 预选的类型认不出来、或者已经有了，就当没选（后端还没返回 kinds、传进来的
-      // 不是类型 id、预选了一个已添加的类型）：否则进度线会以为第 1 步做完了，
-      // 上传之后也不会去认列
-      const wantedOk = !pending && kindOf(wanted) && !taken.has(wanted) ? wanted : ""
-      // pending 时是"正在配的那类"，否则是"已选好、还没传文件的那类"
-      const spec = pending ? kindOf(pending.kind) : (wantedOk ? kindOf(wantedOk) : null)
-      const perSheet = spec?.reader === "bank"
-      const stripExt = (filename) => String(filename || "").replace(/\\.(xlsx|xls|xlsm|csv)$/i, "")
+      const keyOf = (sheet) => `${sheet.file}\u0000${sheet.name || ""}`
+      const baseName = (path) => String(path || "").split(/[\\/]/).pop()
+      const fieldsOf = (keys, labels) => (keys || []).map((key, index) => ({
+        key, label: (labels || [])[index] || key,
+      }))
 
-      /** 探针给的是「工作簿里每张表长什么样」，摊成一行一张表。 */
-      const sheetsFrom = (inspect) => {
-        const out = {}
-        for (const item of (inspect?.sheets || [])) {
-          out[item.sheet || ""] = {
-            include: !!item.include,
-            header_row: item.header_row === undefined ? 0 : item.header_row,
-            // 列是从哪一行读出来的：改表头行时对比它，值没变就不重读一遍大文件
-            read_row: item.header_row === undefined ? 0 : item.header_row,
-            header_rows: item.header_rows || 1,
-            mapping: { ...(item.mapping || {}) },
-            confident: item.confident !== false,
-            reason: item.reason || "",
-            rows_head: item.rows_head || 0,
-            columns: item.columns || [],
+      /** Python scan 的 sheets + groups → 页面可编辑的组；重扫时按组 / 表延续已配的东西。 */
+      const groupsFromScan = useCallback((value, previous = []) => {
+        const oldById = new Map(previous.map((group) => [group.id, group]))
+        const oldBySheet = new Map()
+        for (const group of previous) {
+          for (const sheet of group.sheets || []) oldBySheet.set(keyOf(sheet), group)
+        }
+        return (value?.groups || []).map((group) => {
+          const sheets = (value.sheets || [])
+            .filter((item) => item.group === group.group)
+            .map((item) => ({
+              file: item.file,
+              path: item.path,
+              name: item.sheet || "",
+              header_row: item.header_row === undefined ? 0 : item.header_row,
+              header_rows: item.header_rows || 1,
+              include: (item.columns || []).length > 0,
+              hidden: !!item.hidden,
+              columns: item.columns || [],
+              samples: item.samples || [],
+              confident: item.confident !== false,
+              reason: item.reason || "",
+              read_row: item.header_row === undefined ? 0 : item.header_row,
+            }))
+          const carry = oldById.get(group.id)
+            || (sheets.length ? oldBySheet.get(keyOf(sheets[0])) : null)
+          const columns = new Set(group.columns || [])
+          const mapping = {}
+          for (const [key, column] of Object.entries(carry?.mapping || {})) {
+            if (columns.has(column)) mapping[key] = column
           }
-        }
-        return out
-      }
+          return {
+            id: group.id,
+            group: group.group,
+            signature: group.signature || "",
+            columns: group.columns || [],
+            sheets,
+            kind: carry?.kind || "",
+            mapping,
+            required: carry?.required || [],
+            required_labels: carry?.required_labels || [],
+            optional: carry?.optional || [],
+            optional_labels: carry?.optional_labels || [],
+            expanded: carry?.expanded !== false,
+            error: "",
+          }
+        })
+      }, [])
 
-      // 按选定的类型把每份文件读一遍（每份各认各的：多份流水表头常常不一样）
-      const inspectFiles = useCallback(async (kindId, files) => {
-        const target = kindOf(kindId)
-        if (!target || !files.length) return
-        let list = files
-        if (!target.many && list.length > 1) {
-          list = list.slice(0, 1)
-          onError(`「${target.label}」一个工作区只放一份，多余的已经忽略`)
+      useEffect(() => {
+        if (boot.current) return
+        boot.current = true
+        if (!groups.length && scan) setGroups(groupsFromScan(scan, []))
+      }, [groups.length, scan, groupsFromScan])
+
+      const patchGroup = (id, patch) => setGroups((current) => current.map((group) => (
+        group.id === id ? { ...group, ...patch } : group)))
+
+      const patchSheet = (id, key, patch) => setGroups((current) => current.map((group) => {
+        if (group.id !== id) return group
+        return {
+          ...group,
+          sheets: group.sheets.map((sheet) => (
+            keyOf(sheet) === key ? { ...sheet, ...patch } : sheet)),
         }
-        setWorking(kindId)
+      }))
+
+      const scanFiles = useCallback(async (uploaded, previous = null, overrides = {}) => {
+        setWorking("scan")
         onError("")
         try {
-          const entries = []
-          for (const up of list) {
-            const data = await api.post("/inspect", { file: up.path, kind: kindId })
-            const inspect = data.inspect
-            entries.push({
-              key: up.path,
-              uploaded: up,
-              inspect,
-              sheets: sheetsFrom(inspect),
-              // 账 / 采购：当前列是按哪一行读出来的。改表头行时据此判断要不要重读
-              read_row: inspect.header_row === undefined ? 0 : inspect.header_row,
-              mapping: { ...(inspect.suggested_mapping || {}) },
-            })
-          }
-          setPending({ kind: kindId, entries })
-          setStaged(null)
-          setAdjust(false)
-          // 缺字段就直接展开：还要再点一次才看见缺什么，等于没提示
-          if ((entries[0]?.inspect?.missing || []).length) setAdjust(true)
+          const data = await api.post("/scan", {
+            files: uploaded.map((file) => ({ path: file.path, name: file.name })),
+            overrides,
+          })
+          const value = data.scan
+          if (!value) throw new Error("后端没有返回扫描结果")
+          setScan(value)
+          setGroups((current) => groupsFromScan(value, previous || current))
+          return value
         } catch (error) {
           onError(`${t("loadFailed")}: ${error.message}`)
+          return null
         } finally {
           setWorking("")
         }
-      }, [api, kindOf, onError, t])
+      }, [api, groupsFromScan, onError, t])
 
       const stageFiles = useCallback(async (fileList) => {
         const all = Array.from(fileList || [])
-        // 文件夹里混着封面截图、`.DS_Store`、说明.txt：只传能读的，别让它们
-        // 变成"选完文件夹什么都没发生"
-        if (!all.length) return          // 用户点了取消：别顺手把上一条报错清掉
+        if (!all.length) return
         const list = all.filter((file) => ACCEPT_FILE.test(String(file?.name || "")))
         if (!list.length) {
           onError(t("noUsableFiles"))
@@ -2996,200 +3037,270 @@ window.__ModuleLoader__.load({
         try {
           const uploaded = []
           for (const file of list) uploaded.push(await api.upload(file))
-          if (wantedOk) {
-            // 类型先选好了：传完直接认列，少一次点击
-            await inspectFiles(wantedOk, uploaded)
-          } else {
-            // 没说类型：先放着，等用户回答「这批是什么」
-            setStaged({ files: uploaded })
-          }
+          setStaged({ files: uploaded })
+          await scanFiles(uploaded, groups)
         } catch (error) {
           onError(`${t("loadFailed")}: ${error.message}`)
         } finally {
           setWorking("")
         }
-      }, [api, inspectFiles, onError, t, wantedOk])
+      }, [api, groups, onError, scanFiles, t])
 
-      const patchEntry = (key, patch) => setPending((current) => ({
-        ...current,
-        entries: current.entries.map((item) => (item.key === key ? { ...item, ...patch } : item)),
-      }))
-
-      const patchSheet = (key, sheet, patch) => setPending((current) => ({
-        ...current,
-        entries: current.entries.map((entry) => {
-          if (entry.key !== key) return entry
-          const old = entry.sheets[sheet] || {}
-          return { ...entry, sheets: { ...entry.sheets, [sheet]: { ...old, ...patch } } }
-        }),
-      }))
-
-      const setSheetField = (key, sheet, field, column) => {
-        const entry = pending?.entries.find((item) => item.key === key)
-        const mapping = { ...((entry?.sheets?.[sheet] || {}).mapping || {}) }
-        if (column) mapping[field] = column
-        else delete mapping[field]
-        patchSheet(key, sheet, { mapping })
-      }
-
-      const setEntryField = (key, field, column) => {
-        const entry = pending?.entries.find((item) => item.key === key)
-        const mapping = { ...(entry?.mapping || {}) }
-        if (column) mapping[field] = column
-        else delete mapping[field]
-        patchEntry(key, { mapping })
-      }
-
-      // 改表头行之后要按新行号重读这张表：列变了，旧映射可能对不上。
-      // 流水是一张表一行（sheet 给了才走那半）；账 / 采购明细只有一张表。
-      const reprobe = useCallback(async (key, sheet, headerRow) => {
-        const entry = pending?.entries.find((item) => item.key === key)
-        if (!entry) return
-        const bankLike = kindOf(pending.kind)?.reader === "bank"
-        const cfg = bankLike ? (entry.sheets[sheet] || {}) : {}
-        const fallback = bankLike ? cfg.header_row : entry.inspect?.header_row
-        const row = headerRow === undefined || headerRow === ""
-          ? fallback : Number(headerRow)
-        setWorking(pending.kind)
+      /** 一组选类型：类型定了才出映射；纯函数，不再读文件。 */
+      const chooseKind = useCallback(async (id, kind) => {
+        if (!kind) {
+          patchGroup(id, {
+            kind: "", mapping: {}, required: [], required_labels: [],
+            optional: [], optional_labels: [], error: "",
+          })
+          return
+        }
+        const group = groups.find((item) => item.id === id)
+        if (!group) return
+        setWorking(id)
         onError("")
         try {
-          const payload = {
-            file: entry.uploaded.path, kind: pending.kind, header_row: row,
-          }
-          if (bankLike) payload.sheet = sheet
-          const data = await api.post("/inspect", payload)
-          if (!bankLike) {
-            // 单表：列整组变了，旧映射留着只会指向不存在的列
-            patchEntry(key, {
-              inspect: data.inspect,
-              read_row: data.inspect.header_row === undefined
-                ? 0 : data.inspect.header_row,
-              mapping: { ...(data.inspect.suggested_mapping || {}) },
-            })
-            return
-          }
-          const fresh = sheetsFrom(data.inspect)
-          // 重探只换这一张的列；别的表上人勾的「参与」要留着
-          for (const [sheetName, old] of Object.entries(entry.sheets)) {
-            if (fresh[sheetName]) fresh[sheetName] = { ...fresh[sheetName], include: old.include }
-          }
-          patchEntry(key, { inspect: data.inspect, sheets: fresh })
+          const data = await api.post("/map", { kind, columns: group.columns })
+          const value = data.map || {}
+          if (value.ok === false) throw new Error(value.error || "映射失败")
+          patchGroup(id, {
+            kind,
+            mapping: { ...(value.mapping || {}) },
+            required: value.required || [],
+            required_labels: value.required_labels || [],
+            optional: value.optional || [],
+            optional_labels: value.optional_labels || [],
+            expanded: true,
+            error: "",
+          })
         } catch (error) {
-          // 重读失败：表头行退回"上一次真读出来的行"，别让页面拿着一个没读成功的
-          // 行号去提交——那会变成"列是旧的、行号是新的"。
-          if (bankLike) {
-            patchSheet(key, sheet, { header_row: cfg.read_row ?? 0 })
-          } else {
-            patchEntry(key, {
-              inspect: { ...entry.inspect, header_row: entry.read_row ?? 0 },
-            })
-          }
+          patchGroup(id, {
+            kind, mapping: {}, required: [], required_labels: [],
+            optional: [], optional_labels: [], error: error.message,
+          })
           onError(`${t("loadFailed")}: ${error.message}`)
         } finally {
           setWorking("")
         }
-      }, [api, kindOf, onError, pending, t])
+      }, [api, groups, onError, t])
 
-      /** 这份资料还缺哪些必须字段（门槛来自声明，不在这写）。 */
-      const gapsOf = (state) => {
-        if (!state) return []
-        const target = kindOf(state.kind)
-        const out = []
-        for (const entry of state.entries) {
-          const required = entry.inspect?.required || []
-          if (target?.reader === "bank") {
-            // 一张表一条：同一张表缺 4 个字段时，底部提示会把这张表名重复 4 遍
-            for (const [sheet, cfg] of Object.entries(entry.sheets)) {
-              if (!cfg.include) continue
-              const miss = required.filter((field) => !cfg.mapping[field.key])
-              if (miss.length) {
-                out.push({
-                  key: `${entry.key}:${sheet}`,
-                  label: `${sheet || t("sheetName")}：${miss.map((field) => field.label).join("、")}`,
-                  n: miss.length,
-                })
-              }
-            }
-          } else {
-            for (const field of required) {
-              if (!(entry.mapping || {})[field.key]) {
-                out.push({ key: `${entry.key}:${field.key}`, label: field.label, n: 1 })
-              }
-            }
-          }
+      const setGroupField = (id, key, column) => setGroups((current) => current.map((group) => {
+        if (group.id !== id) return group
+        const mapping = { ...group.mapping }
+        if (column) mapping[key] = column
+        else delete mapping[key]
+        return { ...group, mapping }
+      }))
+
+      /** 改表头行 → 带覆盖重扫（只读表头区）；分组变了就按同组 / 同表延续已配的类型。 */
+      const rescanSheet = useCallback(async (id, sheet) => {
+        if (!staged?.files?.length) return
+        const overrides = {}
+        overrides[`${baseName(sheet.path || sheet.file)}!${sheet.name || ""}`] = {
+          header_row: Number(sheet.header_row),
+          ...(Number(sheet.header_rows) > 1
+            ? { header_rows: Number(sheet.header_rows) } : {}),
         }
-        return out
+        const value = await scanFiles(staged.files, groups, overrides)
+        if (!value) {
+          // 重读失败：表头行退回"上一次真读出来的行"，别拿着没读成功的行号去提交
+          patchSheet(id, keyOf(sheet), { header_row: sheet.read_row })
+        }
+      }, [groups, scanFiles, staged])
+
+      const dropZone = () => h("div", { className: "jw-dropzone" },
+        // 这块本身就是一个 <label>：点它等于点里面的 file input，拖进来也能接。
+        h("label", {
+          className: `jw-drop${drag ? " drag" : ""}${working ? " busy" : ""}`,
+          onDragOver: (event) => { event.preventDefault(); setDrag(true) },
+          onDragLeave: () => setDrag(false),
+          onDrop: async (event) => {
+            event.preventDefault()
+            setDrag(false)
+            const files = await filesFromDrop(event.dataTransfer)
+            stageFiles(files)
+          },
+        },
+        h("input", {
+          type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
+          disabled: !!working, style: { display: "none" },
+          onChange: (event) => {
+            stageFiles(event.target.files)
+            event.target.value = ""
+          },
+        }),
+        h("span", { className: "jw-drop-mark" },
+          h(Icon, { name: working ? "loader" : "upload", size: 18,
+            className: working ? "spin" : "" })),
+        h("span", { className: "jw-drop-text" },
+          h("span", { className: "jw-drop-title" }, working === "upload"
+            ? t("uploading")
+            : working ? t("scanning") : t("uploadFirst")),
+          h("span", { className: "jw-muted jw-small" }, t("uploadHintAny"))),
+        h("div", { className: "jw-drop-alt" },
+          h("span", { className: "jw-muted jw-small" }, t("orPick")),
+          h("label", { className: "jw-btn jw-btn-ghost jw-btn-tiny jw-pickfolder" },
+            h(Icon, { name: "folder", size: 14 }), t("chooseFolder"),
+            h("input", {
+              type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
+              disabled: !!working,
+              webkitdirectory: "", directory: "", style: { display: "none" },
+              onChange: (event) => {
+                stageFiles(event.target.files)
+                event.target.value = ""
+              },
+            })),
+          h("span", { className: "jw-muted jw-small" }, t("folderHint")))))
+
+      /** 组里的字段映射：一个组一套，改一次全组生效。 */
+      const fieldRow = (group, field) => h(React.Fragment, { key: field.key },
+        h("span", { className: "jw-muted jw-small" }, field.label),
+        h("select", {
+          className: "jw-select",
+          value: group.mapping[field.key] || "",
+          onChange: (event) => setGroupField(group.id, field.key, event.target.value),
+        },
+        h("option", { value: "" }, "—"),
+        (group.columns || []).map((column) => h("option", {
+          key: column, value: column,
+        }, column))),
+        h("span", { className: "jw-muted jw-small" },
+          group.mapping[field.key] || ""))
+
+      const mappingBlock = (group) => {
+        if (!group.kind) {
+          return h("div", { className: "jw-muted jw-small", style: { marginTop: 6 } },
+            t("pickGroupHint"))
+        }
+        const required = fieldsOf(group.required, group.required_labels)
+        const optional = fieldsOf(group.optional, group.optional_labels)
+        const miss = required.filter((field) => !group.mapping[field.key])
+        const used = new Set(Object.values(group.mapping || {}))
+        const unused = (group.columns || []).filter((column) => !used.has(column))
+        const open = group.expanded !== false
+        return h("div", null,
+          h("div", { className: "jw-maphead" },
+            h("span", { className: `jw-chip${miss.length ? " warn" : " on"}` },
+              miss.length
+                ? `${t("reqMissing")} ${miss.length}`
+                : `${t("reqDone")} ${required.length}/${required.length}`),
+            miss.length > 0 && h("span", { className: "jw-muted jw-small" },
+              miss.map((field) => field.label).join("、")),
+            h("span", { className: "jw-spacer" }),
+            h("button", {
+              className: "jw-btn jw-btn-ghost jw-btn-tiny",
+              "aria-expanded": open ? "true" : "false",
+              onClick: () => patchGroup(group.id, { expanded: !open }),
+            }, h(Icon, { name: open ? "chevron-down" : "chevron-right", size: 13 }),
+              open ? t("fold") : t("expand"))),
+          (open || miss.length > 0) && h("div", { className: "jw-map" },
+            required.map((field) => fieldRow(group, field)),
+            open && optional.map((field) => fieldRow(group, field))),
+          unused.length > 0 && h("div", { className: "jw-unused" },
+            h("b", null, `${unused.length} ${t("unusedCols")}`),
+            unused.slice(0, 8).map((column) => h("span", {
+              key: column, className: "jw-tag",
+            }, column)),
+            unused.length > 8
+              && h("span", null, `${t("andMore")} ${unused.length} ${t("cols")}`),
+            h("div", { className: "jw-unused-hint" }, t("unusedHint"))),
+          group.error && h("div", { className: "jw-banner err" },
+            h(Icon, { name: "alert", size: 14 }), h("span", null, group.error)))
       }
 
-      const gaps = gapsOf(pending)
-      const gapCount = gaps.reduce((total, item) => total + (item.n || 1), 0)
-      const includedSheets = pending
-        ? pending.entries.reduce((total, entry) => total
-          + Object.values(entry.sheets).filter((cfg) => cfg.include).length, 0)
-        : 0
-      const canConfirm = !!pending && gaps.length === 0 && (!perSheet || includedSheets > 0)
-
-      /**
-       * 配好的这一份就是"要提交的那一份"。**不再先"确认"一次、再"加入"一次**——
-       * 两个按钮都叫「加入工作区」，真机上就是点两下才加进来。
-       */
-      const draft = (() => {
-        if (!pending || !canConfirm) return null
-        let mapping = {}
-        if (perSheet) {
-          const first = pending.entries
-            .flatMap((entry) => Object.entries(entry.sheets))
-            .find(([, cfg]) => cfg.include)
-          mapping = first ? { ...first[1].mapping } : {}
-        } else {
-          mapping = { ...(pending.entries[0]?.mapping || {}) }
-        }
-        const rows = pending.entries.reduce((total, entry) => {
-          if (perSheet) {
-            return total + Object.values(entry.sheets)
-              .filter((cfg) => cfg.include)
-              .reduce((sum, cfg) => sum + Number(cfg.rows_head || 0), 0)
-          }
-          return total + Number(entry.inspect?.rows || 0)
-        }, 0)
-        return {
-          kind: pending.kind,
-          mapping,
-          rows,
-          files: pending.entries.map((entry) => ({
-            file: entry.uploaded.path,
-            // 读法随资料存下来：跑的时候（含配账）按这一份读，不再重新找表头。
-            // 流水是逐张表一套；单表的资料只要表头行。
-            options: perSheet
-              ? { sheets: entry.sheets }
-              : {
-                header_row: entry.inspect?.header_row ?? 0,
-                header_rows: entry.inspect?.header_rows || 1,
+      const sheetsBlock = (group) => h("div", { className: "jw-banksheet" },
+        group.sheets.map((sheet) => {
+          const key = keyOf(sheet)
+          const bad = !sheet.columns.length
+          return h("div", { key, className: "jw-row", style: { marginTop: 4 } },
+            h("label", { className: "jw-row", style: { gap: 4, minWidth: 150 } },
+              h("input", {
+                type: "checkbox", checked: !!sheet.include && !bad,
+                disabled: bad,
+                onChange: (event) => patchSheet(group.id, key, {
+                  include: event.target.checked,
+                }),
+              }),
+              h("span", null, sheet.name || t("sheetName"))),
+            h("span", { className: "jw-muted jw-small" }, `${t("headerRow")} `),
+            h("input", {
+              className: "jw-input", type: "number", min: 0,
+              value: sheet.header_row, style: { width: 70 },
+              disabled: bad,
+              onChange: (event) => patchSheet(group.id, key, {
+                header_row: Number(event.target.value),
+              }),
+              onBlur: (event) => {
+                if (Number(event.target.value) !== sheet.read_row) {
+                  rescanSheet(group.id, { ...sheet, header_row: Number(event.target.value) })
+                }
               },
-          })),
+            }),
+            sheet.hidden && h("span", { className: "jw-chip" }, t("hiddenSheet")),
+            sheet.confident
+              ? h("span", { className: "jw-chip on" }, t("sheetOk"))
+              : h("span", { className: "jw-chip warn" }, t("sheetCheck")),
+            h("span", { className: "jw-spacer" }),
+            h("span", { className: "jw-muted jw-small" },
+              bad ? (sheet.reason || "没有列名") : `${sheet.columns.length} 列`))
+        }))
+
+      const groupCard = (group) => {
+        const included = group.sheets.filter((sheet) => sheet.include).length
+        return h("div", { key: group.id, className: "jw-filecard" },
+          h("div", { className: "jw-row" },
+            h(Icon, { name: "table", size: 15 }),
+            h("strong", null, `${group.columns.length} 列`),
+            h("span", { className: "jw-muted jw-small" },
+              fill(t("groupSheets"), { n: group.sheets.length })),
+            h("span", { className: "jw-spacer" }),
+            h("select", {
+              className: "jw-select", value: group.kind || "",
+              onChange: (event) => chooseKind(group.id, event.target.value),
+            },
+            h("option", { value: "" }, t("ignoreGroup")),
+            (kinds || []).map((item) => h("option", {
+              key: item.id, value: item.id, disabled: taken.has(item.id),
+            }, `${item.label}${taken.has(item.id) ? ` · ${t("kindAdded")}` : ""}`)))),
+          h("div", { className: "jw-muted jw-small", style: { marginTop: 4 } },
+            group.columns.slice(0, 8).join(" · ")
+            + (group.columns.length > 8 ? " …" : "")),
+          sheetsBlock(group),
+          mappingBlock(group),
+          group.kind && included === 0
+            && h("div", { className: "jw-chip warn", style: { marginTop: 6 } },
+              t("groupNeedSheet")))
+      }
+
+      // 配好的组：选了类型、至少一张表参与、必须字段齐
+      const selected = groups.filter((group) => group.kind
+        && group.sheets.some((sheet) => sheet.include))
+      const gaps = []
+      for (const group of selected) {
+        const required = fieldsOf(group.required, group.required_labels)
+        const groupLabel = kindOf(group.kind)?.label || group.kind
+        for (const field of required) {
+          if (!group.mapping[field.key]) {
+            gaps.push({ key: `${group.id}:${field.key}`,
+                        label: `${groupLabel}：${field.label}`, n: 1 })
+          }
         }
-      })()
+      }
+      const canCreate = !!selected.length && gaps.length === 0 && !working
 
-      // 还在重读（改表头行之后）就别让提交：这一刻列还是旧的、行号已经是新的，
-      // 提交出去配账会对不上。等这次读回来再点。
-      const canCreate = !!draft && !working
-
-      // 这一页有四步：选类型 → 传文件 → 认列 → 建工作区。摆出来是为了让人知道
-      // "现在在哪一步、还差几步"，而不是对着一堆条件渲染猜。
-      const flowAt = working === "upload" ? 1
-        : (working && working !== "upload") ? 2
-        : draft ? 3
-        : pending ? 2
-        : staged ? 0
-        : wantedOk ? 1
-        : 0
+      const flowAt = working === "upload" || working === "scan" ? 1
+        : canCreate ? 3
+          : groups.length ? 2
+            : staged ? 1 : 0
       const flowSteps = [
-        { key: "flowKind", meta: spec?.label || "" },
-        { key: "flowUpload", meta: staged ? fill(t("stagedFiles"), { n: staged.files.length }) : "" },
-        { key: "flowFields", meta: pending
-          ? (gapCount ? fill(t("flowGaps"), { n: gapCount }) : t("reqDone")) : "" },
+        { key: "flowUpload", meta: staged
+          ? fill(t("stagedFiles"), { n: staged.files.length }) : "" },
+        { key: "flowScan", meta: groups.length
+          ? fill(t("flowGroups"), { n: groups.length }) : "" },
+        { key: "flowFields", meta: selected.length
+          ? (gaps.length ? fill(t("flowGaps"), { n: gaps.length }) : t("reqDone")) : "" },
         { key: "flowCreate", label: t("addToWorkspace"),
-          meta: draft ? t("flowReadyOne") : "" },
+          meta: canCreate ? t("flowReadyOne") : "" },
       ]
       const flow = () => h("ol", { className: "jw-stepper jw-flow" },
         flowSteps.map((step, index) => h("li", {
@@ -3203,24 +3314,30 @@ window.__ModuleLoader__.load({
           h("span", { className: "jw-stepmeta" }, step.meta)),
         index < flowSteps.length - 1 && h("span", { className: "jw-stepconn" }))))
 
-      const create = useCallback(async () => {
-        if (!canCreate || !draft) return
+      const create = async () => {
+        if (!canCreate) return
         setBusy(true)
         onError("")
         try {
-          const datasets = [{
-            kind: draft.kind,
-            mapping: draft.mapping || {},
-            files: draft.files.map((file) => ({
-              file: file.file,
-              ...(file.options ? { options: file.options } : {}),
+          const payloadGroups = selected.map((group) => ({
+            kind: group.kind,
+            signature: group.signature,
+            columns: group.columns,
+            mapping: group.mapping,
+            sheets: group.sheets.filter((sheet) => sheet.include).map((sheet) => ({
+              file: sheet.path || sheet.file,
+              name: sheet.name,
+              header_row: sheet.header_row,
+              header_rows: sheet.header_rows,
+              include: true,
+              hidden: sheet.hidden,
+              columns: sheet.columns,
             })),
-          }]
-          const data = await api.post("/tasks", { id: task.id, datasets })
-          setPending(null)
+          }))
+          const data = await api.post("/tasks", { id: task.id, groups: payloadGroups })
+          setGroups([])
+          setScan(null)
           setStaged(null)
-          setWanted("")
-          setAdjust(false)
           const unknown = (data.task.datasets || [])
             .filter((item) => item.kind === "ledger")
             .flatMap((item) => item.unknown || [])
@@ -3236,10 +3353,10 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy(false)
         }
-      }, [api, canCreate, draft, onCreated, onError, setBusy, t, task])
+      }
 
       // 把选好的对应关系写进别名表，然后重新解析这份账（还剩的继续对）
-      const applySubjects = useCallback(async () => {
+      const applySubjects = async () => {
         if (!align) return
         const pairs = Object.fromEntries(
           Object.entries(align.picks).filter(([, target]) => target))
@@ -3261,20 +3378,17 @@ window.__ModuleLoader__.load({
             await onCreated(data.task)
           }
         } catch (error) {
-          // 这一步不是"创建工作区"：工作区已经建好了，失败的是写别名表 / 重新识别
           onError(`${t("alignFailed")}: ${error.message}`)
         } finally {
           setBusy(false)
         }
-      }, [align, api, onCreated, onError, setBusy, t])
-
-      const skipAlign = useCallback(() => {
+      }
+      const skipAlign = () => {
         const saved = align?.task
         setAlign(null)
         if (saved) onCreated(saved)
-      }, [align, onCreated])
+      }
 
-      // ── 科目对不上：先对一遍，再让它去跑 ──
       if (align) {
         const rows = align.task.unknown || []
         const picked = Object.values(align.picks || {}).filter(Boolean).length
@@ -3317,7 +3431,7 @@ window.__ModuleLoader__.load({
             }, t("alignSkip"))))
       }
 
-      // 后端还是旧版本（`/features` 没带 kinds）：页面画不出"这批是什么"，
+      // 后端还是旧版本（`/features` 没带 kinds）：页面画不出类型选择，
       // 也没法算门槛。直接说清楚要重启插件，别让人对着一片空白猜。
       if (!(kinds || []).length) {
         return h("div", { className: "jw-card" },
@@ -3332,7 +3446,7 @@ window.__ModuleLoader__.load({
             h("span", null, t("kindsMissing"))))
       }
 
-      /** 一份资料的卡：已经确认 / 已经在这个工作区里。 */
+      /** 一份资料的卡：已经在这个工作区里。 */
       const datasetCard = ({ kindId, files, rows, mapping }) => {
         const target = kindOf(kindId)
         const fields = Object.keys(mapping || {}).length
@@ -3347,246 +3461,6 @@ window.__ModuleLoader__.load({
             fields ? `${fields} ${t("fieldsDone")}` : t("fieldsAuto"),
           ].filter(Boolean).join(" · ")))
       }
-
-      /** 单层表头（账 / 采购明细）：一份文件一套映射。 */
-      const mappingBlock = (entry) => {
-        const required = entry.inspect?.required || []
-        const optional = entry.inspect?.optional || []
-        const unused = entry.inspect?.unused || []
-        const columns = entry.inspect?.columns || []
-        const preview = entry.inspect?.preview || []
-        const mapping = entry.mapping || {}
-        const miss = required.filter((item) => !mapping[item.key])
-        const samplesOf = (column) => {
-          if (!column) return ""
-          const values = preview.map((row) => row[column])
-            .filter((value) => value !== null && value !== undefined && String(value) !== "nan")
-          return values.slice(0, 2).map((value) => String(value)).join(" / ")
-        }
-        const fieldRow = (item) => h(React.Fragment, { key: item.key },
-          h("span", { className: "jw-muted jw-small" }, item.label,
-            item.required && h("span", { className: "jw-req" }, "*")),
-          h("select", {
-            className: "jw-select",
-            value: mapping[item.key] || "",
-            onChange: (event) => setEntryField(entry.key, item.key, event.target.value),
-          },
-          h("option", { value: "" }, "—"),
-          columns.map((column) => h("option", { key: column, value: column }, column))),
-          h("span", { className: "jw-muted jw-small" },
-            samplesOf(mapping[item.key]) || (item.samples || []).slice(0, 2).join(" / ")))
-
-        const headerRow = entry.inspect?.header_row ?? 0
-        const unsure = entry.inspect?.header_confident === false
-
-        return h("div", { key: entry.key, style: { marginTop: 8 } },
-          h("div", { className: "jw-row", style: { marginBottom: 8 } },
-            h("strong", null, entry.uploaded.name),
-            h("span", { className: "jw-muted jw-small" },
-              `${fmtNumber(entry.inspect?.rows || 0)} ${t("rows")} · ${columns.length} 列`),
-            h("span", { className: "jw-spacer" }),
-            // 表头行是所有资料共用的一件事（标题行 / 期间行 / 空行之后才是列名），
-            // 不是流水专有。改了就按新行重读，列和映射跟着换。
-            h("span", { className: "jw-muted jw-small", title: t("headerHint") },
-              `${t("headerRow")} `),
-            h("input", {
-              className: "jw-input", type: "number", min: 0,
-              value: headerRow, style: { width: 70 },
-              onChange: (event) => patchEntry(entry.key, {
-                inspect: {
-                  ...entry.inspect,
-                  header_row: Number(event.target.value),
-                  header_confident: true,
-                },
-              }),
-              onBlur: (event) => {
-                // 值没变就别重读：点进来再点出去不该把大文件重读一遍
-                if (Number(event.target.value) !== (entry.read_row ?? 0)) {
-                  reprobe(entry.key, "", event.target.value)
-                }
-              },
-            }),
-            unsure && h("span", { className: "jw-chip warn" }, t("sheetCheck"))),
-          h("div", { className: "jw-maphead" },
-            h("span", { className: `jw-chip${miss.length ? " warn" : " on"}` },
-              miss.length
-                ? `${t("reqMissing")} ${miss.length}`
-                : `${t("reqDone")} ${required.length}/${required.length}`),
-            miss.length > 0 && h("span", { className: "jw-muted jw-small" },
-              miss.map((item) => item.label).join("、")),
-            h("span", { className: "jw-spacer" }),
-            h("button", {
-              className: "jw-btn jw-btn-ghost jw-btn-tiny",
-              "aria-expanded": adjust ? "true" : "false",
-              onClick: () => setAdjust((value) => !value),
-            }, h(Icon, { name: adjust ? "chevron-down" : "chevron-right", size: 13 }),
-              adjust ? t("fold") : t("expand"))),
-          (adjust || miss.length > 0) && h("div", { className: "jw-map" },
-            required.concat(adjust ? optional : []).map(fieldRow)),
-          unused.length > 0 && h("div", { className: "jw-unused" },
-            h("b", null, `${unused.length} ${t("unusedCols")}`),
-            unused.slice(0, 8).map((item) => h("span", {
-              key: item.column, className: "jw-tag",
-            }, item.column)),
-            unused.length > 8
-              && h("span", null, `${t("andMore")} ${unused.length} ${t("cols")}`),
-            h("div", { className: "jw-unused-hint" }, t("unusedHint"))))
-      }
-
-      /** 多层表头（银行流水）：一张表一行，参与 / 表头行 / 映射各自确认。 */
-      const sheetRow = (entry, sheet, cfg) => {
-        const open = entry.expanded === sheet
-        const required = entry.inspect?.required || []
-        const optional = entry.inspect?.optional || []
-        const miss = required.filter((field) => !cfg.mapping[field.key])
-        const columns = cfg.columns || []
-        return h("div", { key: sheet || "(default)", className: "jw-banksheet" },
-          h("div", { className: "jw-row", style: { marginTop: 6 } },
-            h("label", { className: "jw-row", style: { gap: 4, minWidth: 150 } },
-              h("input", {
-                type: "checkbox", checked: cfg.include,
-                onChange: (event) => patchSheet(entry.key, sheet, {
-                  include: event.target.checked,
-                }),
-              }),
-              h("span", null, sheet || t("sheetName"))),
-            h("span", { className: "jw-muted jw-small" }, `${t("headerRow")} `),
-            h("input", {
-              className: "jw-input", type: "number", min: 0,
-              value: cfg.header_row, style: { width: 70 },
-              onChange: (event) => patchSheet(entry.key, sheet, {
-                header_row: Number(event.target.value),
-              }),
-              onBlur: (event) => {
-                if (Number(event.target.value) !== cfg.read_row) {
-                  reprobe(entry.key, sheet, event.target.value)
-                }
-              },
-            }),
-            !cfg.include
-              ? h("span", { className: "jw-muted jw-small" },
-                cfg.reason || t("sheetSkipped"))
-              : miss.length
-                ? h("span", { className: "jw-chip warn" },
-                  fill(t("sheetBad"), {
-                    labels: miss.map((field) => field.label).join("、"),
-                  }))
-                : h("span", { className: `jw-chip${cfg.confident ? " on" : ""}` },
-                  cfg.confident ? t("reqDone") : t("sheetCheck")),
-            h("span", { className: "jw-spacer" }),
-            h("button", {
-              className: "jw-btn jw-btn-ghost jw-btn-tiny",
-              "aria-expanded": open ? "true" : "false",
-              onClick: () => patchEntry(entry.key, {
-                expanded: entry.expanded === sheet ? "" : sheet,
-              }),
-            }, h(Icon, { name: open ? "chevron-down" : "chevron-right", size: 13 }),
-              open ? t("fold") : t("expand"))),
-          open && h("div", { className: "jw-map" },
-            required.concat(optional).map((field) => h(React.Fragment, { key: field.key },
-              h("span", { className: "jw-muted jw-small" }, field.label,
-                field.required && h("span", { className: "jw-req" }, "*")),
-              h("select", {
-                className: "jw-select",
-                value: cfg.mapping[field.key] || "",
-                onChange: (event) => setSheetField(
-                  entry.key, sheet, field.key, event.target.value),
-              },
-              h("option", { value: "" }, "—"),
-              columns.map((column) => h("option", { key: column, value: column }, column))),
-              h("span", { className: "jw-muted jw-small" },
-                cfg.mapping[field.key] || "")))))
-      }
-
-      /**
-       * 问「这批是什么」：一类一行；已经有的类型点不动。
-       *
-       * 做成行而不是卡片墙：类型跟着功能一起变多（采购明细之后还有存货、发票…），
-       * 卡片一多就铺成一片、还看不出选了哪个。行式列表加多少条都还是一张表，
-       * 选中的那一行展开写清要认哪些列——每行都写就成了另一堵墙。
-       */
-      const kindPicker = () => h("div", { className: "jw-kindlist", role: "radiogroup" },
-        (kinds || []).map((item) => {
-          const taken = have.has(item.id)
-          const live = (features || []).some(
-            (feature) => (feature.needs || []).includes(item.id) && feature.available !== false)
-          const picked = wantedOk === item.id
-          return h("button", {
-            key: item.id,
-            className: `jw-kindrow${taken ? " off" : ""}${live ? "" : " dead"}`
-              + `${picked ? " sel" : ""}`,
-            role: "radio",
-            "aria-checked": picked ? "true" : "false",
-            disabled: taken,
-            onClick: () => {
-              if (staged) inspectFiles(item.id, staged.files)
-              else setWanted(item.id)
-            },
-          },
-          h("span", { className: "jw-kindrow-main" },
-            h(Icon, { name: KIND_ICON[item.id] || "table", size: 16 }),
-            h("span", { className: "jw-kindrow-name" }, item.label),
-            h("span", { className: "jw-kindrow-meta" },
-              `${fill(t("kindMust"), { n: (item.required || []).length })}`
-              + ` · ${fill(t("domainCount"), { n: (item.features || []).length })}`)),
-          h("span", { className: "jw-kindrow-side" },
-            taken ? h("span", { className: "jw-chip" }, t("kindAdded"))
-              : !live ? h("span", { className: "jw-chip" }, t("soon"))
-                : h(Icon, { name: "chevron-right", size: 14 })),
-          picked && item.hint && h("span", { className: "jw-kindrow-hint" },
-            h(Icon, { name: "info", size: 13 }),
-            h("span", null, item.hint)))
-        }))
-
-      const dropZone = () => h("div", { className: "jw-dropzone" },
-        // 这块本身就是一个 <label>：点它等于点里面的 file input，拖进来也能接。
-        // 不要再把 input 挪到外面——那样"点上传文件"就没反应了（只剩拖拽可用）。
-        h("label", {
-          className: `jw-drop${drag ? " drag" : ""}${working ? " busy" : ""}`,
-          onDragOver: (event) => { event.preventDefault(); setDrag(true) },
-          onDragLeave: () => setDrag(false),
-          onDrop: async (event) => {
-            event.preventDefault()
-            setDrag(false)
-            // 拖文件夹时 dataTransfer.files 是空的（里面是 entry），得先摊平
-            const files = await filesFromDrop(event.dataTransfer)
-            stageFiles(files)
-          },
-        },
-        h("input", {
-          type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
-          disabled: !!working, style: { display: "none" },
-          onChange: (event) => {
-            stageFiles(event.target.files)
-            event.target.value = ""
-          },
-        }),
-        h("span", { className: "jw-drop-mark" },
-          h(Icon, { name: working ? "loader" : "upload", size: 18,
-            className: working ? "spin" : "" })),
-        h("span", { className: "jw-drop-text" },
-          // 还没选类型时别写"上传序时账"：那会让人以为必须先传账
-          h("span", { className: "jw-drop-title" }, working
-            ? (working === "upload" ? t("uploading") : t("inspecting"))
-            : fill(t("uploadTo"), { name: (spec && spec.label) || t("anyFile") })),
-          h("span", { className: "jw-muted jw-small" },
-            !spec ? t("uploadHintAny")
-              : (spec.many ? t("uploadHintMany") : t("uploadHint"))))),
-        h("div", { className: "jw-drop-alt" },
-          h("span", { className: "jw-muted jw-small" }, t("orPick")),
-          // 文件夹入口单独一个按钮（上面那块是"选文件"）
-          h("label", { className: "jw-btn jw-btn-ghost jw-btn-tiny jw-pickfolder" },
-          h(Icon, { name: "folder", size: 14 }), t("chooseFolder"),
-          h("input", {
-            type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
-            disabled: !!working,
-            webkitdirectory: "", directory: "", style: { display: "none" },
-            onChange: (event) => {
-              stageFiles(event.target.files)
-              event.target.value = ""
-            },
-          })),
-          h("span", { className: "jw-muted jw-small" }, t("folderHint"))))
 
       return h("div", { className: "jw-card" },
         h("header", null,
@@ -3604,80 +3478,41 @@ window.__ModuleLoader__.load({
           (task.datasets || []).map((item) => datasetCard({
             kindId: item.kind,
             files: (item.files || []).map((file) => ({ name: file.filename })),
-            rows: (item.combo && item.combo.rows) || 0,
+            rows: item.prepared?.rows || (item.combo && item.combo.rows) || 0,
             mapping: item.mapping || {},
           }))),
 
-        // ① 拖进来还没说类型 / ② 选了类型还没传文件 / ③ 正在配
-        !pending && staged && h("div", null,
-          h("div", { className: "jw-row", style: { marginBottom: 8 } },
-            h("span", { className: "jw-chip on" },
-              fill(t("stagedFiles"), { n: staged.files.length })),
-            h("span", { className: "jw-muted jw-small" },
-              staged.files.map((file) => file.name).join(" · ")),
-            h("span", { className: "jw-spacer" }),
-            h("button", {
-              className: "jw-btn jw-btn-ghost jw-btn-tiny",
-              onClick: () => setStaged(null),
-            }, t("removeFile"))),
-          h("div", { className: "jw-section-label" }, t("pickKindBelow")),
-          kindPicker()),
+        dropZone(),
 
-        !pending && !staged && h("div", null,
-          h("div", { className: "jw-section-label" }, t("pickKind")),
-          kindPicker()),
+        staged && h("div", { className: "jw-row", style: { marginTop: 8 } },
+          h("span", { className: "jw-chip on" },
+            fill(t("stagedFiles"), { n: staged.files.length })),
+          h("span", { className: "jw-muted jw-small" },
+            staged.files.map((file) => file.name).join(" · ")),
+          h("span", { className: "jw-spacer" }),
+          h("button", {
+            className: "jw-btn jw-btn-ghost jw-btn-tiny",
+            disabled: !!working,
+            onClick: () => { setStaged(null); setScan(null); setGroups([]) },
+          }, t("removeFile"))),
 
-        // 选中的类型由那一行自己标出来（换类型就是点另一行），要认的列也写在那一行里
-        !pending && dropZone(),
+        groups.length > 0
+          ? h("div", null,
+            h("div", { className: "jw-section-label" }, t("pickGroup")),
+            h("div", { className: "jw-muted jw-small", style: { marginBottom: 6 } },
+              t("pickGroupHint")),
+            groups.map(groupCard))
+          : working === "scan" && h("div", {
+            className: "jw-muted jw-small", style: { marginTop: 10 },
+          }, t("scanning")),
 
-        pending && h("div", null,
-          h("div", { className: "jw-row", style: { marginBottom: 6 } },
-            h("span", { className: "jw-chip" }, spec?.label || pending.kind),
-            h("span", { className: "jw-muted jw-small" }, spec?.hint || ""),
-            h("span", { className: "jw-spacer" }),
-            h("button", {
-              className: "jw-btn jw-btn-ghost jw-btn-tiny",
-              onClick: () => { setPending(null); setWanted("") },
-            }, t("changeKind"))),
+        gaps.length > 0 && h("div", { className: "jw-chip warn", style: { marginTop: 8 } },
+          fill(t("needFields"), { labels: gaps.map((item) => item.label).join("、") })),
 
-          working === pending.kind && h("div", {
-            className: "jw-muted jw-small", style: { marginTop: 8 },
-          }, t("inspecting")),
-
-          perSheet
-            ? pending.entries.map((entry) => h("div", {
-              key: entry.key, className: "jw-filecard",
-            },
-            h("div", { className: "jw-row" },
-              h("strong", null, entry.uploaded.name),
-              h("span", { className: "jw-muted jw-small" },
-                fill(t("sheetsTotal"), { n: Object.keys(entry.sheets).length })),
-              h("span", { className: "jw-spacer" })),
-            Object.entries(entry.sheets).map(([sheet, cfg]) => sheetRow(entry, sheet, cfg))))
-            : pending.entries.map(mappingBlock),
-
-          !perSheet && pending.entries.length > 1 && h("div", {
-            className: "jw-muted jw-small", style: { marginTop: 8 },
-          }, fill(t("shareMapping"), { n: pending.entries.length })),
-
-          perSheet && includedSheets === 0 && h("div", {
-            className: "jw-chip warn", style: { marginTop: 8 },
-          }, t("bankNeedSheet")),
-
-          gaps.length > 0 && h("div", { className: "jw-chip warn", style: { marginTop: 8 } },
-            fill(t("needFields"), { labels: gaps.map((item) => item.label).join("、") })),
-
-          // 这里只留「取消」：提交在页脚那一个按钮上，不再"确认一次、加入一次"
-          h("div", { className: "jw-actions" },
-            h("button", {
-              className: "jw-btn jw-btn-ghost",
-              onClick: () => { setPending(null); setWanted("") },
-            }, t("cancel")))),
-
-        // 页脚：配好这一份就能点（一次点完），没配好时把差什么写清楚
         h("div", { className: "jw-footer" },
           h("span", { className: "jw-spacer" }),
-          !draft && h("span", { className: "jw-muted jw-small" }, t("needOneDatasetAdd")),
+          !canCreate && h("span", { className: "jw-muted jw-small" },
+            t("needOneGroup")),
           h("button", {
             className: "jw-btn jw-btn-primary",
             disabled: !canCreate || !!working || !!busy,

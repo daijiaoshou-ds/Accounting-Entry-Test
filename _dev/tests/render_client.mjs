@@ -439,175 +439,129 @@ check(fullPanel.includes('序时账') && fullPanel.includes('序时账1.xlsx'),
   '资料卡没列出已有的资料')
 check(fullPanel.includes('加资料'), '资料卡没有加资料的入口')
 
-// ── ⑧ 加资料：先问"这批是什么"，再按那类资料的门槛配字段 ──
-const createForm = render(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features: [bankMatchFeature, ...features], task: tasks[0], initialKind: 'bank',
-  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
-}))
-check(createForm.includes('这批是什么资料？'), '加资料页没先问这批是什么')
-check(createForm.includes('序时账') && createForm.includes('银行流水') && createForm.includes('采购明细'),
-  '资料类型列表不全')
-check(createForm.includes('必须 8 字段'), '序时账行没写门槛字段数')
-check(createForm.includes('必须 5 字段'), '流水行没写门槛字段数')
-check(createForm.includes('上传银行流水'), '选了流水类型却没有上传入口')
-check(!createForm.includes('上传序时账'), '选了流水类型还多出一个账的上传槽')
-check(createForm.includes('选择文件夹'), '上传入口缺了"选文件夹"')
-check(createForm.includes('webkitdirectory'), '选文件夹的输入框没有 webkitdirectory（等于只能选文件）')
-// 点上传块也要能弹选择框：file input 必须在 <label class="jw-drop"> 里面，
-// 挪到外面就只剩拖拽可用（踩过：点"上传文件"没反应）
-check((createForm.match(/type="file"/g) || []).length >= 2, '上传入口的 file input 不够两处')
-check(/class="jw-drop[^"]*"[^>]*><input[^>]*type="file"/.test(createForm)
-  || /<label class="jw-drop[^"]*"><input[^>]*type="file"/.test(createForm),
-  '点上传块不能弹选择框（file input 不在 label 里）')
-check(createForm.includes('jw-kindlist') && createForm.includes('jw-kindrow'),
-  '资料类型没有用行式列表（类型一多就铺成一片）')
-check(/jw-kindrow[^"]*sel/.test(createForm), '选中的资料类型没有标出来')
-check(createForm.includes('给「11 月账」加资料'), '加资料页没说给哪个工作区加')
-check(createForm.includes('已添加'), '已有的资料类型没标"已添加"')
-check(!createForm.includes('工作区名'), '加资料页不该再问工作区名（工作区已经建好了）')
-
-// 预选的类型认不出来就当没选：不能因此以为第 1 步已经做完，上传区也不能写着具体类型
-const bogusForm = render(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features: [bankMatchFeature, ...features], task: tasks[0],
-  initialKind: '[object Object]',
-  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
-}))
-check(bogusForm.includes('上传文件') && !bogusForm.includes('上传序时账'),
-  '预选类型认不出来时上传区还写着具体类型')
-check(!/jw-stepitem[^"]*done/.test(bogusForm), '预选类型认不出来时进度线还把第 1 步标成已完成')
-
-// 预选一个"已经有"的类型也要当没选：否则会让人对着一个加不进去的类型配字段
-const takenForm = render(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features: [singleFeature], task: tasks[0], initialKind: 'ledger',
-  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
-}))
-check(!takenForm.includes('上传序时账'), '预选了一个已添加的类型，上传区还写着它')
-
-// 后端是旧版本（没有 kinds）：不能画一片空白，要直接说清楚要重启插件
-const staleFeature = { id: 'cleaning', name: '序时账清洗', needs: ['ledger'], available: true, stages: [] }
-const staleForm = render(React.createElement(I.DatasetAdd, {
-  api, t, kinds: [], features: [staleFeature], task: tasks[0],
-  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
-}))
-check(staleForm.includes('后端还没返回资料类型'), '后端没返回资料类型时页面没有提示')
-check(staleForm.includes('把插件关掉再打开'), '提示没说该怎么修（重启插件）')
-
-const singleForm = render(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features: [singleFeature], task: emptyTask, initialKind: 'ledger',
-  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
-}))
-check(singleForm.includes('上传序时账'), '选了账类型却没有上传入口')
-check(!singleForm.includes('上传银行流水'), '选了账类型却多出一个流水槽')
-check(singleForm.includes('先选一类资料'), '没提示"要先选一类资料"')
-
-// 读法不是流水专有：账 / 采购明细也要能改表头行（真实导出常在标题行之后）
-const ledgerPending = {
-  kind: 'ledger',
-  entries: [{
-    key: 'f0', uploaded: { name: '账.xlsx', path: '/tmp/账.xlsx' },
-    inspect: {
-      required: [{ key: 'voucher_id', label: '凭证号', required: true }],
-      optional: [], header_row: 3, header_rows: 1, header_confident: false,
-      columns: ['凭证号'], rows: 2, preview: [], missing: [],
-      suggested_mapping: { voucher_id: '凭证号' },
-    },
-    sheets: {},
-    mapping: { voucher_id: '凭证号' },
-  }],
+// ── ⑧ 加资料：先上传 → 扫全部 Sheet → 分组选类型 → 配字段 ──
+const LEDGER_COLS = ['凭证号', '制单日期', '一级科目', '明细科目', '摘要',
+  '借方金额', '贷方金额', '制单人']
+const BANK_COLS = ['交易日', '账号', '交易方', '收入金额', '支出金额']
+const LEDGER_MAP = {
+  voucher_id: '凭证号', date: '制单日期', subject_l1: '一级科目',
+  subject_l2: '明细科目', summary: '摘要', debit: '借方金额',
+  credit: '贷方金额', maker: '制单人',
 }
-const ledgerForm = render(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features: [singleFeature], task: emptyTask, initialKind: 'ledger',
-  preset: { pending: ledgerPending },
-  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
-}))
-check(ledgerForm.includes('表头行'), '单表资料（账）没有表头行输入')
-check(/<input[^>]*type="number"[^>]*value="3"/.test(ledgerForm),
+const BANK_MAP = {
+  tx_date: '交易日', account: '账号', counterparty: '交易方',
+  income: '收入金额', expense: '支出金额',
+}
+const sheetOf = (name, columns, extra = {}) => ({
+  file: '/tmp/混排.xlsx', name, header_row: 3, header_rows: 1,
+  include: true, hidden: false, columns, samples: [], confident: true,
+  reason: '', read_row: 3, ...extra,
+})
+const groupOf = ({ id, kind, columns, sheets, mapping, required,
+                   requiredLabels, optional = [], optionalLabels = [] }) => ({
+  id, group: 0, signature: `sig-${id}`, columns, sheets, kind, mapping,
+  required, required_labels: requiredLabels,
+  optional, optional_labels: optionalLabels, expanded: true, error: '',
+})
+const ledgerGroup = groupOf({
+  id: 'g-ledger', kind: 'ledger', columns: LEDGER_COLS,
+  sheets: [sheetOf('1月', LEDGER_COLS), sheetOf('2月', LEDGER_COLS)],
+  mapping: LEDGER_MAP,
+  required: kinds[0].required,
+  requiredLabels: ['凭证号', '日期', '一级科目', '明细科目', '摘要', '借方', '贷方', '制单人'],
+})
+const bankGroup = groupOf({
+  id: 'g-bank', kind: 'bank', columns: BANK_COLS,
+  sheets: [sheetOf('流水', BANK_COLS)],
+  mapping: BANK_MAP,
+  required: kinds[1].required,
+  requiredLabels: ['交易日期', '银行账号', '交易方', '收入', '支出'],
+})
+const noteGroup = groupOf({
+  id: 'g-note', kind: '', columns: ['本文件说明'],
+  sheets: [sheetOf('说明', ['本文件说明'], { header_row: 0, read_row: 0, confident: false })],
+  mapping: {}, required: [], requiredLabels: [],
+})
+const stagedFiles = { files: [{ name: '混排.xlsx', path: '/tmp/混排.xlsx' }] }
+const scanPreset = { staged: stagedFiles, groups: [ledgerGroup, bankGroup, noteGroup] }
+const addProps = (extra = {}) => ({
+  api, t, kinds, features: [bankMatchFeature, ...features], task: emptyTask,
+  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+  ...extra,
+})
+
+// 还没传文件：先给上传区，不先问类型
+const addForm = render(React.createElement(I.DatasetAdd, addProps()))
+check(addForm.includes('先传文件；类型等扫完再选'), '加资料页没先让人上传')
+check(addForm.includes('选择文件夹'), '上传入口缺了"选文件夹"')
+check(addForm.includes('webkitdirectory'), '选文件夹的输入框没有 webkitdirectory（等于只能选文件）')
+check((addForm.match(/type="file"/g) || []).length >= 2, '上传入口的 file input 不够两处')
+check(/<label class="jw-drop[^"]*"><input[^>]*type="file"/.test(addForm),
+  '点上传块不能弹选择框（file input 不在 label 里）')
+check(!addForm.includes('序时账'), '还没扫出结构就把类型列表摆出来了')
+check(addForm.includes('识别结构'), '加资料页没把"先识别结构"这一步摆出来')
+check(addForm.includes('加入工作区'), '加资料页没有提交按钮')
+check(/<button[^>]*jw-btn-primary[^>]*disabled/.test(addForm),
+  '还没选类型时「加入工作区」不该能点')
+
+// 扫完：按列名分组，每组选类型；类型没选的组不挡路
+const scannedForm = render(React.createElement(I.DatasetAdd, addProps({ preset: scanPreset })))
+check(scannedForm.includes('jw-filecard'), '扫描后没有按组摆出来')
+check((scannedForm.match(/class="jw-filecard"/g) || []).length === 3,
+  '三组该摆三张组卡')
+check(scannedForm.includes('按列名自动分组'), '没提示"按列名分组"')
+check(scannedForm.includes('3 组'), '进度线没写扫出几组')
+check(scannedForm.includes('已选 1 份文件'), '没显示已上传的文件')
+check(scannedForm.includes('序时账') && scannedForm.includes('银行流水'),
+  '组里没有类型选择')
+check(scannedForm.includes('不加入（忽略）'), '没有"忽略这一组"的选项')
+check(/<option value="ledger" selected="">序时账/.test(scannedForm),
+  '选了账的组没有标出来')
+check(scannedForm.includes('表头行'), '组里没有表头行输入')
+check(/<input[^>]*type="number"[^>]*value="3"/.test(scannedForm),
   '表头行输入没带上探测到的行号')
-check(ledgerForm.includes('表头待确认'), '表头没把握时没有提示人确认')
-check((ledgerForm.match(/<button[^>]*>\s*加入工作区\s*<\/button>/g) || []).length === 1,
-  '单表资料也要一个「加入工作区」按钮')
+check(scannedForm.includes('表头待确认'), '表头没把握时没有提示人确认')
+check(scannedForm.includes('必需字段已识别 8/8'), '账的映射没显示已齐')
+check(/<button[^>]*class="jw-btn jw-btn-primary"[^>]*>加入工作区/.test(scannedForm),
+  '配好之后没有「加入工作区」按钮')
+check(!/<button[^>]*class="jw-btn jw-btn-primary"[^>]*disabled/.test(scannedForm),
+  '配好之后「加入工作区」还是灰的')
 
-// ── ⑨ 这一页的反馈：进度线、上传中、缺什么 ──
-check(createForm.includes('选资料类型') && createForm.includes('上传文件')
-  && createForm.includes('确认字段') && createForm.includes('加入工作区'),
-  '加资料页没把步骤摆出来')
-check(/jw-stepitem[^"]*running/.test(createForm), '进度线没标出当前在哪一步')
+// 已有的类型不能再选（同类型一个工作区一份）
+const takenForm = render(React.createElement(I.DatasetAdd, addProps({
+  task: { ...emptyTask, kinds: ['ledger'] },
+  preset: { staged: stagedFiles, groups: [ledgerGroup] },
+})))
+check(takenForm.includes('已添加'), '已有的资料类型没标"已添加"')
+check(/<option value="ledger"[^>]*disabled/.test(takenForm),
+  '已有的资料类型还能再选一次')
 
-// 上传中：整块要有反馈，而且不能再点（连点两次会传两遍）
-const busyForm = render(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features: [bankMatchFeature, ...features], task: tasks[0], initialKind: 'bank',
-  preset: { working: 'upload' },
-  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
-}))
+// 缺字段：按组写清楚缺哪几个，按钮不能点
+const gapGroup = { ...bankGroup, mapping: { tx_date: '交易日' } }
+const gapForm = render(React.createElement(I.DatasetAdd, addProps({
+  preset: { staged: stagedFiles, groups: [gapGroup] },
+})))
+check(/还缺：[^<]*银行账号/.test(gapForm), '缺字段的提示没写清缺什么')
+check(gapForm.includes('还缺：银行流水：银行账号'),
+  '缺字段的提示没带组名')
+check(/<button[^>]*class="jw-btn jw-btn-primary"[^>]*disabled/.test(gapForm),
+  '还缺字段时「加入工作区」不该能点')
+
+// 上传中：整块要有反馈，而且不能再点
+const busyForm = render(React.createElement(I.DatasetAdd, addProps({
+  preset: { working: 'upload', staged: stagedFiles, groups: [] },
+})))
 check(busyForm.includes('正在上传'), '上传中没有任何提示（会以为点了没反应）')
 check(/jw-drop[^"]*busy/.test(busyForm), '上传中上传区没有进入忙碌态')
 check(busyForm.includes('disabled'), '上传中还能再点一次')
 
-// 同一张表缺 4 个字段：提示里这张表名只出现一次
-const bankPending = {
-  kind: 'bank',
-  entries: [{
-    key: 'f1', uploaded: { name: '流水.xlsx', path: '/tmp/流水.xlsx' },
-    inspect: {
-      required: [
-        { key: 'tx_date', label: '交易日期', required: true },
-        { key: 'account', label: '银行账号', required: true },
-        { key: 'counterparty', label: '交易方', required: true },
-        { key: 'income', label: '收入', required: true },
-      ],
-      optional: [],
-    },
-    sheets: {
-      '2月': {
-        include: true, header_row: 3, header_rows: 1, confident: false, reason: '',
-        rows_head: 10, columns: ['日期', '账号', '对方', '收入'], mapping: {},
-      },
-    },
-    mapping: {},
-  }],
-}
-const setupForm = render(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features: [bankMatchFeature, ...features], task: tasks[0], initialKind: 'bank',
-  preset: { pending: bankPending },
-  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
-}))
-const gapLine = (setupForm.match(/还缺：[^<]*/) || [''])[0]
-check(gapLine.includes('2月：交易日期、银行账号、交易方、收入'),
-  '缺字段的提示没有按表合并')
-check((gapLine.match(/2月/g) || []).length === 1, '同一张表的表名在提示里出现了不止一次')
-// 只留一个「加入工作区」：以前是先在配字段那块点一次"加入"、再在页脚点一次，
-// 两个按钮同名，真机上就是点两下才加进来
-// 只数 <button> 里的（进度线第 4 步也叫"加入工作区"，那是步骤名，不是按钮）
-const ADD_BTN = /<button[^>]*>\s*加入工作区\s*<\/button>/g
-const addBtns = (setupForm.match(ADD_BTN) || []).length
-const submitBtn = (html) => (html.match(/<button[^>]*class="[^"]*jw-btn-primary[^"]*"[^>]*>/g) || [])
-check(addBtns === 1, `「加入工作区」按钮出现了 ${addBtns} 次（应该只有一次）`)
-check(submitBtn(setupForm).some((tag) => tag.includes('disabled')),
-  '还缺字段时「加入工作区」不该能点')
-
-// 配好之后一次点完：再给一份"字段全齐"的 pending，按钮要能直接提交
-const bankReadyPending = {
-  kind: 'bank',
-  entries: [{
-    key: 'f2', uploaded: { name: '流水.xlsx', path: '/tmp/流水.xlsx' },
-    inspect: { required: [{ key: 'tx_date', label: '交易日期', required: true }], optional: [] },
-    sheets: {
-      '1月': {
-        include: true, header_row: 3, header_rows: 1, confident: true, reason: '',
-        rows_head: 10, columns: ['日期'], mapping: { tx_date: '日期' },
-      },
-    },
-    mapping: { tx_date: '日期' },
-  }],
-}
-const readyForm = render(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features: [bankMatchFeature, ...features], task: tasks[0], initialKind: 'bank',
-  preset: { pending: bankReadyPending },
-  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
-}))
-check((readyForm.match(ADD_BTN) || []).length === 1, '配好之后仍然有第二个"加入"按钮')
-check(!submitBtn(readyForm).some((tag) => tag.includes('disabled')),
-  '配好之后「加入工作区」还是灰的')
+// 后端是旧版本（没有 kinds）：不能画一片空白，要直接说清楚要重启插件
+const staleFeature = { id: 'cleaning', name: '序时账清洗', needs: ['ledger'], available: true, stages: [] }
+const staleForm = render(React.createElement(I.DatasetAdd, addProps({
+  kinds: [], features: [staleFeature],
+})))
+check(staleForm.includes('后端还没返回资料类型'), '后端没返回资料类型时页面没有提示')
+check(staleForm.includes('把插件关掉再打开'), '提示没说该怎么修（重启插件）')
 
 // 科目对齐：选了几条要写在标题旁边
 const alignForm = render(React.createElement(I.DatasetAdd, {

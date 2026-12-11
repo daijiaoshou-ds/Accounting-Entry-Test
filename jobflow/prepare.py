@@ -111,6 +111,90 @@ def write_journal(journal, out_dir: str | Path) -> Dict[str, str]:
     return {"raw": str(raw), "schema": str(meta)}
 
 
+def read_plan(plan_path: str | Path):
+    """按工作区的 `prepare.json` 读多张同表头的 sheet，纵向拼成一份账。
+
+    加资料时页面已经把每张表的表头行确认过了（`scan` 出的 header_row）。配账
+    再探一遍有两个坏处：慢，而且可能探出另一行——配出来的账和人对过的不是
+    同一份，还不报错。所以计划里没给表头行就算没确认，直接报错。
+
+    计划形状（`<ws>/ledger/prepare.json`）::
+
+        {"kind": "ledger",
+         "sheets": [{"file": "…/files/序时账.xlsx", "sheet": "1月",
+                     "header_row": 3, "header_rows": 1}, …],
+         "mapping": {"voucher_id": "凭证号", …}}
+
+    同一组（同表头）的表列名必须完全一致；纵向拼时按第一张表的列序对齐。
+    原列原序保留——写回仍按行号回连，不做标准列改造（P3）。
+    """
+    import journal_io
+
+    plan_path = Path(plan_path)
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    sheets = plan.get("sheets") or []
+    if not sheets:
+        raise ValueError("prepare 计划里没有 sheet")
+    mapping = {str(key): str(value) for key, value in (plan.get("mapping") or {}).items()
+               if value is not None and str(value).strip()}
+
+    frames = []
+    schemas = []
+    labels = []
+    for item in sheets:
+        raw = str(item.get("file") or "").strip()
+        if not raw:
+            raise ValueError("prepare 计划里有一张表没给文件")
+        path = Path(raw)
+        if not path.is_absolute():
+            path = (plan_path.parent / path).resolve()
+        row = item.get("header_row")
+        if row in (None, ""):
+            raise ValueError(f"{path.name}!{item.get('sheet') or ''} 没确认表头行")
+        journal = journal_io.read(
+            path, requires=(),
+            sheet=(str(item.get("sheet") or "") or None),
+            header_row=int(row),
+            header_rows=max(int(item.get("header_rows") or 1), 1))
+        for key, column in mapping.items():
+            if column not in journal.df.columns:
+                raise ValueError(
+                    f"mapping 里 {key}={column!r}："
+                    f"{path.name}!{journal.schema.sheet or '(第一张表)'} 没有这一列")
+            journal.schema.mapping[key] = column
+        frames.append(journal.df)
+        schemas.append(journal.schema)
+        labels.append(f"{path.name}!{journal.schema.sheet}"
+                      if journal.schema.sheet else path.name)
+
+    base = [str(column) for column in frames[0].columns]
+    for frame, label in zip(frames, labels):
+        if {str(column) for column in frame.columns} != set(base):
+            raise ValueError(
+                f"{label} 的列名和第一张表不一致：同一组只能拼同表头的表"
+                "（跨表头标准列是 P3，还没做）")
+    combined = pd.concat(
+        [frame.reindex(columns=base) for frame in frames], ignore_index=True)
+
+    root = schemas[0]
+    merged = dict(root.mapping)
+    merged.update(mapping)                       # 计划里的映射优先
+    used = set(merged.values())
+    schema = journal_io.JournalSchema(
+        mapping=merged,
+        columns=tuple(base),
+        engine="multi",
+        source=str(plan_path),
+        unmapped=tuple(column for column in base if column not in used),
+        derived=tuple(root.derived),
+        sheet=",".join(str(item.sheet) for item in schemas if item.sheet),
+        header_row=int(root.header_row),
+        header_rows=int(root.header_rows),
+        header_confident=all(item.header_confident for item in schemas),
+    )
+    return journal_io.Journal(combined, schema, source=str(plan_path))
+
+
 def prepare(journal, out_dir: str | Path) -> Dict[str, Any]:
     """算两份组合，落盘并返回汇总（顺带落已解析的账）。
 

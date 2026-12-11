@@ -185,6 +185,31 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
       if (route === '/inspect') {
         return json({ ok: true, inspect: await ops.inspectRaw(payload, who) })
       }
+      // 加资料：先扫全部 Sheet / 按完整列名分组，再按组选类型、出映射。
+      // 都不读整张表：scan 只看表头区，map 是列名的纯函数。
+      if (route === '/scan') {
+        return json({ ok: true, scan: await ops.scanRaw(payload, who) })
+      }
+      if (route === '/map') {
+        return json({ ok: true, map: await ops.mapRaw(payload, who) })
+      }
+      if (route === '/rescan') {
+        const file = payload.file || (Array.isArray(payload.files) ? payload.files[0] : '')
+        const name = payload.name || String(file || '').split(/[\\/]/).pop()
+        const overrides = (payload.overrides && typeof payload.overrides === 'object')
+          ? { ...payload.overrides } : {}
+        if (file && payload.sheet !== undefined && payload.header_row !== undefined) {
+          const entry = { header_row: Number(payload.header_row) }
+          if (payload.header_rows && Number(payload.header_rows) > 1) {
+            entry.header_rows = Number(payload.header_rows)
+          }
+          overrides[`${name}!${payload.sheet}`] = entry
+        }
+        return json({ ok: true, scan: await ops.scanRaw({
+          files: file ? [{ path: file, name }] : payload.files,
+          overrides,
+        }, who) })
+      }
       if (route === '/start') {
         const value = await ops.startRaw(payload, who)
         // 上传的临时文件（可能不止一份）在 create 之后就没人用了
@@ -289,6 +314,12 @@ function inputPaths(payload) {
   for (const dataset of Array.isArray(payload?.datasets) ? payload.datasets : []) {
     for (const item of Array.isArray(dataset?.files) ? dataset.files : []) {
       if (item?.file) paths.push(item.file)
+    }
+  }
+  // 资料接入 v8：组里的每一张表都指向一个上传原件
+  for (const group of Array.isArray(payload?.groups) ? payload.groups : []) {
+    for (const sheet of Array.isArray(group?.sheets) ? group.sheets : []) {
+      if (sheet?.file) paths.push(sheet.file)
     }
   }
   // 起跑时页面把资料摊成 inputs（kind 就是角色）
