@@ -102,6 +102,7 @@ window.__ModuleLoader__.load({
         addToWorkspace: '加入工作区',
         addDataset: '给「{name}」加资料',
         addDatasetBtn: '加资料',
+        addFirstDataset: '加第一份资料',
         datasetTitle: '资料',
         datasetNoTask: '还没有工作区',
         datasetNoTaskHint: '先在右上角新建一个工作区，再往里加资料。',
@@ -367,6 +368,7 @@ window.__ModuleLoader__.load({
         addToWorkspace: 'Add to workspace',
         addDataset: 'Add data to “{name}”',
         addDatasetBtn: 'Add data',
+        addFirstDataset: 'Add the first dataset',
         datasetTitle: 'Datasets',
         datasetNoTask: 'No workspace yet',
         datasetNoTaskHint: 'Create a workspace first, then add datasets to it.',
@@ -1029,7 +1031,17 @@ window.__ModuleLoader__.load({
 .jw-datacard-hint{margin-top:9px}
 .jw-datalist-empty{padding:14px 12px;border:1px dashed var(--jw-line-strong);
   border-radius:10px;color:var(--jw-dim);font-size:12.5px;text-align:center}
-.jw-newname{max-width:420px;margin:6px 0 14px}
+/* 新建工作区：名字和按钮同一行 */
+.jw-newrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 10px}
+.jw-newrow-label{display:flex;align-items:center;gap:8px;flex:1;min-width:0;max-width:520px}
+.jw-newrow-label .jw-input{flex:1;min-width:180px}
+/* 资料卡空态：一张纸、一句话、一个明确的动作 */
+.jw-dataempty{display:flex;flex-direction:column;align-items:center;gap:9px;
+  padding:22px 14px 20px;border:1px dashed var(--jw-line-strong);border-radius:12px;
+  background:var(--jw-sunken);text-align:center}
+.jw-dataempty-title{color:var(--jw-ink);font-size:13.5px;font-weight:600}
+.jw-dataempty-hint{color:var(--jw-dim);font-size:12.5px;line-height:1.6;max-width:68ch}
+.jw-dataempty .jw-btn{margin-top:3px}
 .jw-section-label{font-size:12px;font-weight:600;color:var(--jw-dim);
   margin:2px 0 8px;letter-spacing:.01em}
 .jw-dropzone{margin-top:10px}
@@ -1716,7 +1728,13 @@ window.__ModuleLoader__.load({
 .jw-env{background:
   linear-gradient(90deg,color-mix(in srgb,var(--jw-brand) 9%,transparent),transparent 46%),
   color-mix(in srgb,var(--jw-surface) 92%,transparent);
-  border-color:color-mix(in srgb,var(--jw-brand) 26%,var(--jw-line))}`
+  border-color:color-mix(in srgb,var(--jw-brand) 26%,var(--jw-line))}
+/* 环境就绪之后收成一条状态条：首页首屏要让给「资料」 */
+.jw-env.jw-env-compact{padding:11px 16px}
+.jw-env.jw-env-compact>header{margin-bottom:0}
+.jw-env-sum{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);
+  font-size:12.5px;color:var(--jw-dim);white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;min-width:0}`
 
     // ── 图标 ──────────────────────────────────────────────────────────────
     /**
@@ -2825,6 +2843,19 @@ window.__ModuleLoader__.load({
       const spec = (label, value) => h('div', { className: 'jw-env-spec' },
         h('span', { className: 'jw-env-spec-label' }, label),
         h('span', { className: 'jw-env-spec-value' }, value))
+      // 配好之后它就是一条状态：首页首屏要让给「资料」。没配好才把三格规格摆出来，
+      // 因为那时候眼睛要看的是「还缺什么」。
+      if (ok) {
+        return h('section', { className: 'jw-card jw-env jw-env-compact' },
+          h('header', null,
+            h('h3', null, t('envTab')),
+            h('span', { className: 'jw-chip on' }, t('envReady')),
+            h('span', { className: 'jw-env-sum' },
+              `Python ${env?.pythonVersion || '—'} · venv · torch ${torch || '—'}`
+              + `${env?.torchCuda ? `（CUDA ${env.torchCuda}）` : ''}`),
+            h('span', { className: 'jw-spacer' }),
+            h('button', { className: 'jw-btn jw-btn-ghost', onClick: onOpen }, t('open'))))
+      }
       return h('section', { className: 'jw-card jw-env' },
         h('header', null,
           h('h3', null, t('envTab')),
@@ -3614,8 +3645,11 @@ window.__ModuleLoader__.load({
      */
     function WorkspaceCreate({ api, t, onCreated, onCancel, onError, setBusy, busy }) {
       const [name, setName] = useState("")
+      // 名字必填：工作区建好之后没有改名的地方，空名字会被后端兜成
+      // 「工作区 12-11 14:22」，而且要跟着它一辈子
+      const named = name.trim().length > 0
       const create = useCallback(async () => {
-        if (busy) return
+        if (busy || !name.trim()) return
         setBusy(true)
         onError("")
         try {
@@ -3638,19 +3672,21 @@ window.__ModuleLoader__.load({
             className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onCancel,
           }, h(Icon, { name: "arrow-left", size: 14 }), t("back"))),
 
-        h("label", { className: "jw-footer-name jw-newname" },
-          h("span", { className: "jw-muted jw-small" }, t("taskName")),
-          h("input", {
-            className: "jw-input", placeholder: t("taskNameHint"), value: name,
-            onChange: (event) => setName(event.target.value),
-            onKeyDown: (event) => { if (event.key === "Enter") create() },
-          })),
-
-        h("div", { className: "jw-actions" },
-          h("span", { className: "jw-muted jw-small" }, t("newWorkspaceAfter")),
+        // 名字和按钮同一行：它们是一次动作的两半，隔着半张卡就散了
+        h("div", { className: "jw-newrow" },
+          h("label", { className: "jw-newrow-label" },
+            h("span", { className: "jw-muted jw-small" }, t("taskName")),
+            h("input", {
+              className: "jw-input", placeholder: t("taskNameHint"), value: name,
+              autoFocus: true,
+              onChange: (event) => setName(event.target.value),
+              onKeyDown: (event) => { if (event.key === "Enter") create() },
+            })),
           h("button", {
-            className: "jw-btn jw-btn-primary", disabled: !!busy, onClick: create,
-          }, busy ? t("creating") : t("taskCreate"))))
+            className: "jw-btn jw-btn-primary", disabled: !!busy || !named, onClick: create,
+          }, busy ? t("creating") : t("taskCreate"))),
+
+        h("div", { className: "jw-muted jw-small" }, t("newWorkspaceAfter")))
     }
 
     /**
@@ -3668,7 +3704,8 @@ window.__ModuleLoader__.load({
           h("span", { className: "jw-muted jw-small" },
             task ? task.name : t("datasetNoTask")),
           h("span", { className: "jw-spacer" }),
-          task && h("button", {
+          // 空工作区时入口在下面那个空态里（主按钮），这里不再摆一个一样的
+          task && datasets.length > 0 && h("button", {
             className: "jw-btn jw-btn-ghost jw-btn-tiny", disabled: !!busy,
             onClick: () => onAdd(),
           }, h(Icon, { name: "plus", size: 13 }), t("addDatasetBtn")),
@@ -3681,7 +3718,14 @@ window.__ModuleLoader__.load({
         !task
           ? h("div", { className: "jw-datalist-empty" }, t("datasetNoTaskHint"))
           : datasets.length === 0
-            ? h("div", { className: "jw-datalist-empty" }, t("datasetEmpty"))
+            // 空工作区：这一页唯一该做的事就是加第一份资料，按钮要给足分量
+            ? h("div", { className: "jw-dataempty" },
+              h(Icon, { name: "sheet", size: 30, className: "jw-empty-art" }),
+              h("div", { className: "jw-dataempty-title" }, t("datasetEmpty")),
+              h("div", { className: "jw-dataempty-hint" }, t("datasetEmptyHint")),
+              h("button", {
+                className: "jw-btn jw-btn-primary", disabled: !!busy, onClick: () => onAdd(),
+              }, h(Icon, { name: "plus", size: 14 }), t("addFirstDataset")))
             : h("div", { className: "jw-datalist" }, datasets.map((item) => {
               const fields = Object.keys(item.mapping || {}).length
               const rows = Number(item.combo?.rows || 0)
@@ -3697,8 +3741,8 @@ window.__ModuleLoader__.load({
                 ].filter(Boolean).join(" · ")))
             })),
 
-        task && h("div", { className: "jw-muted jw-small jw-datacard-hint" },
-          datasets.length === 0 ? t("datasetEmptyHint") : t("datasetHint")))
+        task && datasets.length > 0 && h("div", { className: "jw-muted jw-small jw-datacard-hint" },
+          t("datasetHint")))
     }
 
     /**
@@ -4598,7 +4642,8 @@ window.__ModuleLoader__.load({
           // 跨层功能：这一页能做的不止"知道为什么不能跑"，直接把该建的任务开了
           // 缺资料：直接带到加资料页（不用回首页再猜该加什么）
           (state.missingKinds || []).length > 0 && h('button', {
-            className: 'jw-btn',
+            // 缺资料时「开始处理」是死的，这个按钮是这一页唯一能做的事
+            className: 'jw-btn jw-btn-primary',
             onClick: () => { openAdd(task.id, state.missingKinds[0]) },
           }, fill(t('createForKind'), {
             name: (kinds.find((item) => item.id === state.missingKinds[0]) || {}).label
