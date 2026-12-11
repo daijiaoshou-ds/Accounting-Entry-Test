@@ -3624,12 +3624,13 @@ window.__ModuleLoader__.load({
               onClick: confirmDataset,
             }, t("addToWorkspace")))),
 
-        // 页脚：正在配一份资料时不留按钮，同一屏只留一个主按钮
-        h("div", { className: "jw-footer" },
+        // 页脚：正在配一份资料时整条收起来——按钮已经留在上面那组动作里，
+        // 这条只剩一条空的分隔带（原来给名字输入框留的位置，名字挪走后空了）
+        !pending && h("div", { className: "jw-footer" },
           h("span", { className: "jw-spacer" }),
-          !pending && ready.length === 0 && h("span", { className: "jw-muted jw-small" },
+          ready.length === 0 && h("span", { className: "jw-muted jw-small" },
             t("needOneDatasetAdd")),
-          !pending && h("button", {
+          h("button", {
             className: "jw-btn jw-btn-primary",
             disabled: !canCreate || !!working || !!busy,
             onClick: create,
