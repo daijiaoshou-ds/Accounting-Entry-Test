@@ -408,24 +408,47 @@ check(top.topPad + (top.last - top.first) * 26 + top.bottomPad === TOTAL * 26,
 const huge = I.windowOf({ scrollTop: 99999999, boxH: BOX, headH: HEAD, total: 40 })
 check(huge.last === 40 && huge.first <= 40, '总行数比一屏还少时窗口算飞了')
 
-// ── ⑦ 新建工作区：先问"这批是什么"，再按那类资料的门槛配字段 ──
+// ── ⑦ 新建工作区：先建一个空的，再往里加资料 ──
+const singleFeature = { id: 'cleaning', name: '序时账清洗', needs: ['ledger'], available: true, stages: [] }
 const bankMatchFeature = {
   id: 'bank_match', name: '银行流水匹配', available: true,
   needs: ['ledger', 'bank'], upstream_required: ['bank_merge'], stages: [],
 }
-const createForm = render(React.createElement(I.TaskCreate, {
-  api, t, kinds, features: [bankMatchFeature, ...features], initialKind: 'bank',
+const wsForm = render(React.createElement(I.WorkspaceCreate, {
+  api, t, onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(wsForm.includes('新建工作区') && wsForm.includes('工作区名') && wsForm.includes('创建工作区'),
+  '新建工作区页缺名字或创建按钮')
+check(wsForm.includes('先建一个空工作区'), '新建工作区页没说明"先建空的，资料后加"')
+check(!wsForm.includes('上传'), '新建工作区页不该在上传上纠缠（资料是建好之后加的）')
+
+// 资料卡：空工作区要说清楚"还没有资料"，并且有加资料入口
+const emptyTask = { id: 'task_c', name: '空工作区', kinds: [], datasets: [], runs: {} }
+const emptyPanel = render(React.createElement(I.DatasetPanel, {
+  t, task: emptyTask, kinds, busy: false, onAdd() {}, onRecalc() {},
+}))
+check(emptyPanel.includes('还没有资料'), '空工作区没有提示"还没有资料"')
+check(emptyPanel.includes('加资料'), '空工作区没有加资料的入口')
+const fullPanel = render(React.createElement(I.DatasetPanel, {
+  t, task: tasks[0], kinds, busy: false, onAdd() {}, onRecalc() {},
+}))
+check(fullPanel.includes('序时账') && fullPanel.includes('序时账1.xlsx'),
+  '资料卡没列出已有的资料')
+check(fullPanel.includes('加资料'), '资料卡没有加资料的入口')
+
+// ── ⑧ 加资料：先问"这批是什么"，再按那类资料的门槛配字段 ──
+const createForm = render(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features: [bankMatchFeature, ...features], task: tasks[0], initialKind: 'bank',
   onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
 }))
-check(createForm.includes('这批是什么资料？'), '新建页没先问这批是什么')
+check(createForm.includes('这批是什么资料？'), '加资料页没先问这批是什么')
 check(createForm.includes('序时账') && createForm.includes('银行流水') && createForm.includes('采购明细'),
-  '资料类型卡片不全')
-check(createForm.includes('必须 8 字段'), '序时账卡没写门槛字段数')
-check(createForm.includes('必须 5 字段'), '流水卡没写门槛字段数')
+  '资料类型列表不全')
+check(createForm.includes('必须 8 字段'), '序时账行没写门槛字段数')
+check(createForm.includes('必须 5 字段'), '流水行没写门槛字段数')
 check(createForm.includes('上传银行流水'), '选了流水类型却没有上传入口')
 check(!createForm.includes('上传序时账'), '选了流水类型还多出一个账的上传槽')
-check(createForm.includes('选择文件') && createForm.includes('选择文件夹'),
-  '上传入口缺了"选文件 / 选文件夹"两个按钮')
+check(createForm.includes('选择文件夹'), '上传入口缺了"选文件夹"')
 check(createForm.includes('webkitdirectory'), '选文件夹的输入框没有 webkitdirectory（等于只能选文件）')
 // 点上传块也要能弹选择框：file input 必须在 <label class="jw-drop"> 里面，
 // 挪到外面就只剩拖拽可用（踩过：点"上传文件"没反应）
@@ -436,53 +459,53 @@ check(/class="jw-drop[^"]*"[^>]*><input[^>]*type="file"/.test(createForm)
 check(createForm.includes('jw-kindlist') && createForm.includes('jw-kindrow'),
   '资料类型没有用行式列表（类型一多就铺成一片）')
 check(/jw-kindrow[^"]*sel/.test(createForm), '选中的资料类型没有标出来')
-check(createForm.includes('jw-footer'), '工作区名没有和创建按钮放在一起')
+check(createForm.includes('给「11 月账」加资料'), '加资料页没说给哪个工作区加')
+check(createForm.includes('已添加'), '已有的资料类型没标"已添加"')
+check(!createForm.includes('工作区名'), '加资料页不该再问工作区名（工作区已经建好了）')
 
 // 预选的类型认不出来就当没选：不能因此以为第 1 步已经做完，上传区也不能写着具体类型
-const bogusForm = render(React.createElement(I.TaskCreate, {
-  api, t, kinds, features: [bankMatchFeature, ...features], initialKind: '[object Object]',
+const bogusForm = render(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features: [bankMatchFeature, ...features], task: tasks[0],
+  initialKind: '[object Object]',
   onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
 }))
 check(bogusForm.includes('上传文件') && !bogusForm.includes('上传序时账'),
   '预选类型认不出来时上传区还写着具体类型')
 check(!/jw-stepitem[^"]*done/.test(bogusForm), '预选类型认不出来时进度线还把第 1 步标成已完成')
 
+// 预选一个"已经有"的类型也要当没选：否则会让人对着一个加不进去的类型配字段
+const takenForm = render(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features: [singleFeature], task: tasks[0], initialKind: 'ledger',
+  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(!takenForm.includes('上传序时账'), '预选了一个已添加的类型，上传区还写着它')
+
 // 后端是旧版本（没有 kinds）：不能画一片空白，要直接说清楚要重启插件
 const staleFeature = { id: 'cleaning', name: '序时账清洗', needs: ['ledger'], available: true, stages: [] }
-const staleForm = render(React.createElement(I.TaskCreate, {
-  api, t, kinds: [], features: [staleFeature],
+const staleForm = render(React.createElement(I.DatasetAdd, {
+  api, t, kinds: [], features: [staleFeature], task: tasks[0],
   onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
 }))
 check(staleForm.includes('后端还没返回资料类型'), '后端没返回资料类型时页面没有提示')
 check(staleForm.includes('把插件关掉再打开'), '提示没说该怎么修（重启插件）')
 
-const singleFeature = { id: 'cleaning', name: '序时账清洗', needs: ['ledger'], available: true, stages: [] }
-const singleForm = render(React.createElement(I.TaskCreate, {
-  api, t, kinds, features: [singleFeature], initialKind: 'ledger',
+const singleForm = render(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features: [singleFeature], task: emptyTask, initialKind: 'ledger',
   onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
 }))
 check(singleForm.includes('上传序时账'), '选了账类型却没有上传入口')
 check(!singleForm.includes('上传银行流水'), '选了账类型却多出一个流水槽')
-check(singleForm.includes('至少要先加一份资料'), '没提示"至少要有一份资料"')
+check(singleForm.includes('先选一类资料'), '没提示"要先选一类资料"')
 
-// 给已有工作区加资料：已经有账了，账那张卡要写"已添加"、点不动
-const addForm = render(React.createElement(I.TaskCreate, {
-  api, t, kinds, features: [singleFeature], task: tasks[0],
-  onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
-}))
-check(addForm.includes('给「11 月账」加资料'), '加资料页没说给哪个工作区加')
-check(addForm.includes('已添加'), '已有的资料类型没标"已添加"')
-check(addForm.includes('禁用') || addForm.includes('disabled'), '已有的资料卡片还能再点')
-
-// ── ⑧ 这一页的反馈：进度线、上传中、缺什么 ──
+// ── ⑨ 这一页的反馈：进度线、上传中、缺什么 ──
 check(createForm.includes('选资料类型') && createForm.includes('上传文件')
-  && createForm.includes('确认字段') && createForm.includes('建工作区'),
-  '新建页没把四步摆出来')
+  && createForm.includes('确认字段') && createForm.includes('加入工作区'),
+  '加资料页没把步骤摆出来')
 check(/jw-stepitem[^"]*running/.test(createForm), '进度线没标出当前在哪一步')
 
 // 上传中：整块要有反馈，而且不能再点（连点两次会传两遍）
-const busyForm = render(React.createElement(I.TaskCreate, {
-  api, t, kinds, features: [bankMatchFeature, ...features], initialKind: 'bank',
+const busyForm = render(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features: [bankMatchFeature, ...features], task: tasks[0], initialKind: 'bank',
   preset: { working: 'upload' },
   onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
 }))
@@ -513,8 +536,8 @@ const bankPending = {
     mapping: {},
   }],
 }
-const setupForm = render(React.createElement(I.TaskCreate, {
-  api, t, kinds, features: [bankMatchFeature, ...features], initialKind: 'bank',
+const setupForm = render(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features: [bankMatchFeature, ...features], task: tasks[0], initialKind: 'bank',
   preset: { pending: bankPending },
   onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
 }))
@@ -525,8 +548,8 @@ check((gapLine.match(/2月/g) || []).length === 1, '同一张表的表名在提�
 check(!setupForm.includes('创建工作区'), '正在配资料时底部还挂着第二个主按钮')
 
 // 科目对齐：选了几条要写在标题旁边
-const alignForm = render(React.createElement(I.TaskCreate, {
-  api, t, kinds, features: [bankMatchFeature, ...features], initialKind: '',
+const alignForm = render(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features: [bankMatchFeature, ...features], task: emptyTask, initialKind: '',
   preset: {
     align: {
       task: {

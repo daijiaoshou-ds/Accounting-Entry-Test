@@ -220,23 +220,18 @@ const out2 = join(process.env.TEMP || '/tmp', `jw_preview_detail${SUFFIX}.html`)
 writeFileSync(out2, shell(detail), 'utf8')
 console.log(out2)
 
-// ── 第三张：新建工作区（真实组件，不是手搭的静态 HTML）──
-// 第一屏是"这批是什么"：三类资料各一张卡，门槛字段数直接标在卡上。
-const create = renderToStaticMarkup(React.createElement(I.TaskCreate, {
-  api, t, kinds, features, initialKind: '',
+// ── 第三张：新建工作区（空）+ 加资料（真实组件，不是手搭的静态 HTML）──
+const create = renderToStaticMarkup(React.createElement(I.WorkspaceCreate, {
+  api, t, onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+}))
+const addForm = renderToStaticMarkup(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features, task: tasks[0], initialKind: '',
   onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
 }))
-const addForm = renderToStaticMarkup(React.createElement(I.TaskCreate, {
-  api, t, kinds, features, task: tasks[0],
-  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+const panel = renderToStaticMarkup(React.createElement(I.DatasetPanel, {
+  t, task: tasks[0], kinds, busy: false, onAdd() {}, onRecalc() {},
 }))
-// 上传中的那一屏：整块要有反馈，不能点下去像没反应
-const uploading = renderToStaticMarkup(React.createElement(I.TaskCreate, {
-  api, t, kinds, features, initialKind: 'bank',
-  preset: { working: 'upload' },
-  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
-}))
-const page = `<div class="jw-stack">${create}${uploading}${addForm}</div>`
+const page = `<div class="jw-stack">${create}${panel}${addForm}</div>`
 const out3 = join(process.env.TEMP || '/tmp', `jw_preview_create${SUFFIX}.html`)
 writeFileSync(out3, shell(page), 'utf8')
 console.log(out3)
@@ -307,8 +302,8 @@ const bankSheets = {
   },
 }
 
-const ledgerSetup = renderToStaticMarkup(React.createElement(I.TaskCreate, {
-  api, t, kinds, features, initialKind: 'ledger',
+const ledgerSetup = renderToStaticMarkup(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features, task: tasks[1], initialKind: 'ledger',
   preset: {
     pending: {
       kind: 'ledger',
@@ -323,8 +318,8 @@ const ledgerSetup = renderToStaticMarkup(React.createElement(I.TaskCreate, {
   },
   onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
 }))
-const bankSetup = renderToStaticMarkup(React.createElement(I.TaskCreate, {
-  api, t, kinds, features, initialKind: 'bank',
+const bankSetup = renderToStaticMarkup(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features, task: tasks[1], initialKind: 'bank',
   preset: {
     pending: {
       kind: 'bank',
@@ -346,8 +341,8 @@ console.log(out4)
 
 // ── 第五张：科目对不上，先对一遍 ──
 const standard = ['银行存款', '其他应收款', '管理费用', '销售费用', '应付账款']
-const alignView = renderToStaticMarkup(React.createElement(I.TaskCreate, {
-  api, t, kinds, features, initialKind: '',
+const alignView = renderToStaticMarkup(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features, task: tasks[1], initialKind: '',
   preset: {
     align: {
       task: {

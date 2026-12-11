@@ -101,6 +101,17 @@ window.__ModuleLoader__.load({
         fieldsDone: '个字段已配置',
         addToWorkspace: '加入工作区',
         addDataset: '给「{name}」加资料',
+        addDatasetBtn: '加资料',
+        datasetTitle: '资料',
+        datasetNoTask: '还没有工作区',
+        datasetNoTaskHint: '先在右上角新建一个工作区，再往里加资料。',
+        datasetEmpty: '这个工作区还没有资料。',
+        datasetEmptyShort: '还没有资料',
+        datasetEmptyHint: '功能要的东西都从这儿来：先加一份序时账，再按需要加银行流水。',
+        datasetHint: '资料被工作区里的所有功能共用；同一类资料只能有一份，要换就新建工作区。',
+        newWorkspaceHint: '先建一个空工作区，资料建好之后再往里加',
+        newWorkspaceAfter: '建好后会回到工作区，在「资料」里加文件',
+        taskGone: '这个工作区已经不在了（可能被删了）。回首页重新选一个。',
         addDatasetHint: '工作区里每类资料最多一份；已经有的类型不会再出现',
         needOneDataset: '至少要先加一份资料，工作区才能建起来',
         needOneDatasetAdd: '先选一类资料、确认字段，才能加进这个工作区',
@@ -355,6 +366,17 @@ window.__ModuleLoader__.load({
         fieldsDone: 'fields mapped',
         addToWorkspace: 'Add to workspace',
         addDataset: 'Add data to “{name}”',
+        addDatasetBtn: 'Add data',
+        datasetTitle: 'Datasets',
+        datasetNoTask: 'No workspace yet',
+        datasetNoTaskHint: 'Create a workspace first, then add datasets to it.',
+        datasetEmpty: 'This workspace has no data yet.',
+        datasetEmptyShort: 'No data yet',
+        datasetEmptyHint: 'Every feature reads from here: add a ledger first, then bank statements as needed.',
+        datasetHint: 'Datasets are shared by every feature; one per kind — create another workspace to change data.',
+        newWorkspaceHint: 'Create an empty workspace first, then add datasets',
+        newWorkspaceAfter: 'You will land in the workspace and add files under “Datasets”',
+        taskGone: 'That workspace no longer exists (maybe deleted). Go back and pick another one.',
         addDatasetHint: 'One dataset per kind; kinds already present are not offered again',
         needOneDataset: 'Add at least one dataset before creating the workspace',
         needOneDatasetAdd: 'Pick a kind and confirm its columns before adding it here',
@@ -1003,6 +1025,11 @@ window.__ModuleLoader__.load({
   min-width:0;font-size:13px}
 .jw-datarow-name{font-weight:640;white-space:nowrap}
 .jw-datarow-files{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.jw-datacard{margin-top:14px}
+.jw-datacard-hint{margin-top:9px}
+.jw-datalist-empty{padding:14px 12px;border:1px dashed var(--jw-line-strong);
+  border-radius:10px;color:var(--jw-dim);font-size:12.5px;text-align:center}
+.jw-newname{max-width:420px;margin:6px 0 14px}
 .jw-section-label{font-size:12px;font-weight:600;color:var(--jw-dim);
   margin:2px 0 8px;letter-spacing:.01em}
 .jw-dropzone{margin-top:10px}
@@ -2826,9 +2853,11 @@ window.__ModuleLoader__.load({
      * 同类型只能有一份（用户拍板）：已经有这类资料，卡片上直接写「已添加」；
      * 要换数据就新建工作区，不做替换 / 追加两套分支。
      */
-    function TaskCreate({ api, t, kinds, features, task, initialKind,
+    function DatasetAdd({ api, t, kinds, features, task, initialKind,
                           onCreated, onCancel, onError, setBusy, busy, preset }) {
-      const adding = !!task
+      // 加资料：工作区已经建好了，这里只做「这批是什么 → 认列 → 加进去」。
+      // 建工作区和加资料是两件事：先建一个空工作区（`WorkspaceCreate`），资料
+      // 后面陆续加——先账、再流水，不要求在创建那一刻就传齐。
       // preset：只给离线预览/断言用——把某一屏的内部状态直接摆出来（真实流程不传）
       // 先说这批是什么：类型决定按哪套字段认列（账看借方/贷方，流水看收入/支出）
       const [wanted, setWanted] = useState(String(initialKind || ""))
@@ -2838,7 +2867,6 @@ window.__ModuleLoader__.load({
       const [pending, setPending] = useState(preset?.pending || null)
       // 已经确认、等着建工作区的资料：[{kind, files, mapping, rows}]
       const [ready, setReady] = useState(preset?.ready || [])
-      const [name, setName] = useState("")
       const [working, setWorking] = useState(preset?.working || "")     // 正在上传/读表的 kind
       const [drag, setDrag] = useState(false)
       const [adjust, setAdjust] = useState(false)
@@ -2848,15 +2876,18 @@ window.__ModuleLoader__.load({
       const kindOf = useCallback(
         (id) => (kinds || []).find((item) => item.id === id) || null, [kinds])
 
-      const have = new Set([
+      // 工作区里已经有的类型：再加一份会被后端拒绝，页面上直接标「已添加」并禁用
+      const taken = new Set([
         ...((task && task.kinds) || []),
         ...ready.map((item) => item.kind),
-        ...(pending ? [pending.kind] : []),
       ])
-      const spec = pending ? kindOf(pending.kind) : (wanted ? kindOf(wanted) : null)
-      // 预选的类型认不出来就当没选（后端还没返回 kinds，或者传进来的根本不是类型 id）：
-      // 否则进度线会以为第 1 步已经做完，上传之后也不会去认列
-      const wantedOk = !pending && spec ? wanted : ""
+      const have = new Set([...taken, ...(pending ? [pending.kind] : [])])
+      // 预选的类型认不出来、或者已经有了，就当没选（后端还没返回 kinds、传进来的
+      // 不是类型 id、预选了一个已添加的类型）：否则进度线会以为第 1 步做完了，
+      // 上传之后也不会去认列
+      const wantedOk = !pending && kindOf(wanted) && !taken.has(wanted) ? wanted : ""
+      // pending 时是"正在配的那类"，否则是"已选好、还没传文件的那类"
+      const spec = pending ? kindOf(pending.kind) : (wantedOk ? kindOf(wantedOk) : null)
       const perSheet = spec?.reader === "bank"
       const stripExt = (filename) => String(filename || "").replace(/\\.(xlsx|xls|xlsm|csv)$/i, "")
 
@@ -2933,7 +2964,6 @@ window.__ModuleLoader__.load({
         try {
           const uploaded = []
           for (const file of list) uploaded.push(await api.upload(file))
-          setName((current) => current || stripExt(uploaded[0].name))
           if (wantedOk) {
             // 类型先选好了：传完直接认列，少一次点击
             await inspectFiles(wantedOk, uploaded)
@@ -3093,7 +3123,7 @@ window.__ModuleLoader__.load({
         { key: "flowUpload", meta: staged ? fill(t("stagedFiles"), { n: staged.files.length }) : "" },
         { key: "flowFields", meta: pending
           ? (gapCount ? fill(t("flowGaps"), { n: gapCount }) : t("reqDone")) : "" },
-        { key: "flowCreate", label: adding ? t("addToWorkspace") : t("flowCreate"),
+        { key: "flowCreate", label: t("addToWorkspace"),
           meta: ready.length ? fill(t("flowReady"), { n: ready.length }) : "" },
       ]
       const flow = () => h("ol", { className: "jw-stepper jw-flow" },
@@ -3121,16 +3151,14 @@ window.__ModuleLoader__.load({
               ...(file.options ? { options: file.options } : {}),
             })),
           }))
-          const payload = adding ? { id: task.id, datasets } : { name, datasets }
-          const data = await api.post("/tasks", payload)
+          const data = await api.post("/tasks", { id: task.id, datasets })
           setReady([])
-          setName("")
           const unknown = (data.task.datasets || [])
             .filter((item) => item.kind === "ledger")
             .flatMap((item) => item.unknown || [])
           // 归一化之后还有对不上的科目：先停下让人对一遍（这一步改的是全局别名表，
           // 所以只在配账时问，跑起来之后再问就晚了）
-          if (!adding && unknown.length) {
+          if (unknown.length) {
             setAlign({ task: data.task, standard: data.task.standard || [], picks: {} })
             return
           }
@@ -3140,7 +3168,7 @@ window.__ModuleLoader__.load({
         } finally {
           setBusy(false)
         }
-      }, [adding, api, canCreate, name, onCreated, onError, ready, setBusy, t, task])
+      }, [api, canCreate, onCreated, onError, ready, setBusy, t, task])
 
       // 把选好的对应关系写进别名表，然后重新解析这份账（还剩的继续对）
       const applySubjects = useCallback(async () => {
@@ -3226,7 +3254,7 @@ window.__ModuleLoader__.load({
       if (!(kinds || []).length) {
         return h("div", { className: "jw-card" },
           h("header", null,
-            h("h3", null, adding ? fill(t("addDataset"), { name: task.name }) : t("taskNew")),
+            h("h3", null, fill(t("addDataset"), { name: task.name })),
             h("span", { className: "jw-spacer" }),
             onCancel && h("button", {
               className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onCancel,
@@ -3467,9 +3495,8 @@ window.__ModuleLoader__.load({
 
       return h("div", { className: "jw-card" },
         h("header", null,
-          h("h3", null, adding ? fill(t("addDataset"), { name: task.name }) : t("taskNew")),
-          h("span", { className: "jw-muted jw-small" },
-            adding ? t("addDatasetHint") : t("pickKindHint")),
+          h("h3", null, fill(t("addDataset"), { name: task.name })),
+          h("span", { className: "jw-muted jw-small" }, t("addDatasetHint")),
           h("span", { className: "jw-spacer" }),
           onCancel && h("button", {
             className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onCancel,
@@ -3477,8 +3504,8 @@ window.__ModuleLoader__.load({
 
         flow(),
 
-        // 工作区里已经有的资料（加资料时才显示）：一眼看到还缺什么
-        adding && (task.datasets || []).length > 0 && h("div", { className: "jw-datalist" },
+        // 工作区里已经有的资料：一眼看到还缺什么
+        (task.datasets || []).length > 0 && h("div", { className: "jw-datalist" },
           (task.datasets || []).map((item) => datasetCard({
             kindId: item.kind,
             files: (item.files || []).map((file) => ({ name: file.filename })),
@@ -3566,23 +3593,112 @@ window.__ModuleLoader__.load({
               onClick: confirmDataset,
             }, t("addToWorkspace")))),
 
-        // 页脚：工作区名和「创建工作区」放一起——它们是工作区层面的事，不该夹在
-        // 「选类型 / 传文件」中间。正在配一份资料时只留名字、不留按钮：同一屏只留一个主按钮
+        // 页脚：正在配一份资料时不留按钮，同一屏只留一个主按钮
         h("div", { className: "jw-footer" },
-          !adding && h("label", { className: "jw-footer-name" },
-            h("span", { className: "jw-muted jw-small" }, t("taskName")),
-            h("input", {
-              className: "jw-input", placeholder: t("taskNameHint"), value: name,
-              onChange: (event) => setName(event.target.value),
-            })),
           h("span", { className: "jw-spacer" }),
           !pending && ready.length === 0 && h("span", { className: "jw-muted jw-small" },
-            adding ? t("needOneDatasetAdd") : t("needOneDataset")),
+            t("needOneDatasetAdd")),
           !pending && h("button", {
             className: "jw-btn jw-btn-primary",
             disabled: !canCreate || !!working || !!busy,
             onClick: create,
-          }, busy ? t("creating") : (adding ? t("addToWorkspace") : t("taskCreate")))))
+          }, busy ? t("creating") : t("addToWorkspace"))))
+    }
+
+    /**
+     * 新建工作区：先建一个**空**的，再往里加资料。
+     *
+     * 为什么先空着：工作区是"一次分析的隔离边界"（每个工作区绑一个复核会话），
+     * 资料是后来陆续加的（先账、再流水）。要求建的时候就传齐，等于把"加资料"
+     * 堵死在创建流程里——真机上就是建完工作区，再想加流水找不到入口。
+     */
+    function WorkspaceCreate({ api, t, onCreated, onCancel, onError, setBusy, busy }) {
+      const [name, setName] = useState("")
+      const create = useCallback(async () => {
+        if (busy) return
+        setBusy(true)
+        onError("")
+        try {
+          const data = await api.post("/tasks", { name, datasets: [] })
+          setName("")
+          await onCreated(data.task)
+        } catch (error) {
+          onError(`${t("taskCreate")}: ${error.message}`)
+        } finally {
+          setBusy(false)
+        }
+      }, [api, busy, name, onCreated, onError, setBusy, t])
+
+      return h("div", { className: "jw-card" },
+        h("header", null,
+          h("h3", null, t("taskNew")),
+          h("span", { className: "jw-muted jw-small" }, t("newWorkspaceHint")),
+          h("span", { className: "jw-spacer" }),
+          onCancel && h("button", {
+            className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onCancel,
+          }, h(Icon, { name: "arrow-left", size: 14 }), t("back"))),
+
+        h("label", { className: "jw-footer-name jw-newname" },
+          h("span", { className: "jw-muted jw-small" }, t("taskName")),
+          h("input", {
+            className: "jw-input", placeholder: t("taskNameHint"), value: name,
+            onChange: (event) => setName(event.target.value),
+            onKeyDown: (event) => { if (event.key === "Enter") create() },
+          })),
+
+        h("div", { className: "jw-actions" },
+          h("span", { className: "jw-muted jw-small" }, t("newWorkspaceAfter")),
+          h("button", {
+            className: "jw-btn jw-btn-primary", disabled: !!busy, onClick: create,
+          }, busy ? t("creating") : t("taskCreate"))))
+    }
+
+    /**
+     * 当前工作区的资料卡：功能要的东西都从这儿来。
+     *
+     * 加资料在这里给入口——以前只有"功能缺某类资料"的功能页上才有一个按钮，
+     * 建完工作区的人在首页找不到地方加流水。
+     */
+    function DatasetPanel({ t, task, kinds, busy, onAdd, onRecalc }) {
+      const datasets = task?.datasets || []
+      const labelOf = (id) => (kinds || []).find((item) => item.id === id)?.label || id
+      return h("section", { className: "jw-card jw-datacard" },
+        h("header", null,
+          h("h3", null, t("datasetTitle")),
+          h("span", { className: "jw-muted jw-small" },
+            task ? task.name : t("datasetNoTask")),
+          h("span", { className: "jw-spacer" }),
+          task && h("button", {
+            className: "jw-btn jw-btn-ghost jw-btn-tiny", disabled: !!busy,
+            onClick: () => onAdd(),
+          }, h(Icon, { name: "plus", size: 13 }), t("addDatasetBtn")),
+          task && datasets.some((item) => item.kind === "ledger") && h("button", {
+            className: "jw-btn jw-btn-ghost jw-btn-tiny", disabled: !!busy,
+            title: t("comboRun"),
+            onClick: () => onRecalc(),
+          }, h(Icon, { name: "rotate-ccw", size: 13 }), t("combo"))),
+
+        !task
+          ? h("div", { className: "jw-datalist-empty" }, t("datasetNoTaskHint"))
+          : datasets.length === 0
+            ? h("div", { className: "jw-datalist-empty" }, t("datasetEmpty"))
+            : h("div", { className: "jw-datalist" }, datasets.map((item) => {
+              const fields = Object.keys(item.mapping || {}).length
+              const rows = Number(item.combo?.rows || 0)
+              return h("div", { key: item.kind, className: "jw-datarow" },
+                h(Icon, { name: KIND_ICON[item.kind] || "table", size: 16 }),
+                h("span", { className: "jw-datarow-name" }, labelOf(item.kind)),
+                h("span", { className: "jw-muted jw-small jw-datarow-files" },
+                  (item.files || []).map((file) => file.filename).join(" · ")),
+                h("span", { className: "jw-spacer" }),
+                h("span", { className: "jw-muted jw-small" }, [
+                  rows ? `${fmtNumber(rows)} ${t("rows")}` : "",
+                  fields ? `${fields} ${t("fieldsDone")}` : t("fieldsAuto"),
+                ].filter(Boolean).join(" · ")))
+            })),
+
+        task && h("div", { className: "jw-muted jw-small jw-datacard-hint" },
+          datasets.length === 0 ? t("datasetEmptyHint") : t("datasetHint")))
     }
 
     /**
@@ -3836,6 +3952,7 @@ window.__ModuleLoader__.load({
     /** 工作区的一行摘要：有哪些资料、多少行、字段配了几个。 */
     function taskLine(t, task, kinds) {
       const datasets = task?.datasets || []
+      if (!datasets.length) return t('datasetEmptyShort')
       const labelOf = (id) => (kinds || []).find((item) => item.id === id)?.label || id
       // 一份资料一个文件时直接显示文件名：这一栏第一眼要回答"这是哪本账"
       const names = datasets.length === 1 && (datasets[0].files || []).length === 1
@@ -3946,6 +4063,20 @@ window.__ModuleLoader__.load({
           setError(caught.message)
         }
       }, [api])
+
+      /** 重算工作区的账（重新解析 + 科目组合）。资料卡上那个按钮用它。 */
+      const recalc = useCallback(async (id) => {
+        setBusy(true)
+        setError('')
+        try {
+          await api.post('/tasks/prepare', { id })
+          await loadTasks(id)
+        } catch (caught) {
+          setError(caught.message)
+        } finally {
+          setBusy(false)
+        }
+      }, [api, loadTasks])
 
       const loadEnv = useCallback(async (fresh) => {
         try {
@@ -4234,12 +4365,21 @@ window.__ModuleLoader__.load({
         openFeature(featureId, viewTasks.find((item) => item.id === ownerId) || null)
       }
 
-      /** 新建工作区 / 加资料：先选这批文件是什么，再按门槛配字段。 */
-      /** 新建工作区（可预选资料类型）；`owner` 给了就是"给这个工作区加资料"。 */
-      const openCreate = (kind = '', owner = '') => {
-        setCreateKind(String(kind || ''))
-        setAddTo(String(owner || ''))
+      /** 新建工作区：先起个名字，建好之后再往里加资料。 */
+      const openCreate = () => {
+        setCreateKind('')
+        setAddTo('')
         setView('new')
+        setJobId('')
+        setJob(null)
+        setReview(null)
+      }
+
+      /** 给某个工作区加一份资料（可预选类型）。 */
+      const openAdd = (owner = '', kind = '') => {
+        setAddTo(String(owner || ''))
+        setCreateKind(String(kind || ''))
+        setView('add')
         setJobId('')
         setJob(null)
         setReview(null)
@@ -4295,8 +4435,14 @@ window.__ModuleLoader__.load({
         h(Icon, { name: 'check', size: 15 }), h('span', null, notice)))
 
       if (view === 'home') {
-        // 主区 = 环境 + 功能。右栏全是工作区：切工作区是换一批资料，跟功能不是一回事。
+        // 主区 = 环境 + 资料 + 功能。右栏全是工作区：切工作区是换一批资料，
+        // 跟功能不是一回事。资料卡放在功能上面：先有资料，功能才谈得上跑。
         body.push(h(EnvCard, { t, env, onOpen: () => setView('env') }))
+        body.push(h(DatasetPanel, {
+          t, task, kinds, busy,
+          onAdd: () => (task ? openAdd(task.id) : openCreate()),
+          onRecalc: () => { if (task) recalc(task.id) },
+        }))
         body.push(h('div', { className: 'jw-section', style: { margin: '4px 0 0' } },
           t('sectionFeature')))
         // 一组卡片，顺序就是功能声明的顺序（对方科目 → 清洗 → 现金流 / 分录测试
@@ -4313,18 +4459,13 @@ window.__ModuleLoader__.load({
       }
 
       if (view === 'new') {
-        // 不再套 Detail：TaskCreate 自己带标题和「返回」，套两层会出现两个返回、两个标题
-        body.push(h(TaskCreate, {
+        body.push(h(WorkspaceCreate, {
           api, t, busy, setBusy,
-          kinds, features,
-          task: addTo ? (tasks.find((item) => item.id === addTo) || null) : null,
-          initialKind: createKind,
+          onError: setError,
           onCancel: () => {
-            setView('home'); setCreateKind(''); setAddTo('')
+            setView('home')
             setJobId(''); setJob(null); setReview(null)
           },
-          onError: setError,
-          // 先用回包里的任务顶上，再拉一次清单：拉清单失败时它也已经在了
           onCreated: async (created) => {
             if (created?.id) {
               setTasks((list) => [created, ...list.filter((item) => item.id !== created.id)])
@@ -4332,10 +4473,41 @@ window.__ModuleLoader__.load({
             }
             await loadTasks(created?.id)
             setView('home')
-            setCreateKind('')
-            setAddTo('')
           },
         }))
+      }
+
+      if (view === 'add') {
+        const owner = tasks.find((item) => item.id === addTo) || null
+        if (!owner) {
+          // 工作区被删了/切走了：给个出口，别对着一片空白配字段。
+          // （不能在渲染里 setView：那是渲染期改状态，React 会警告并可能死循环）
+          body.push(h('div', { className: 'jw-card' },
+            h('header', null, h('h3', null, t('taskGone'))),
+            h('div', { className: 'jw-actions' },
+              h('button', {
+                className: 'jw-btn jw-btn-primary',
+                onClick: () => { setView('home'); setAddTo('') },
+              }, t('back')))))
+        } else {
+          body.push(h(DatasetAdd, {
+            api, t, busy, setBusy,
+            kinds, features, task: owner,
+            initialKind: createKind,
+            onCancel: () => { setView('home'); setCreateKind(''); setAddTo('') },
+            onError: setError,
+            onCreated: async (created) => {
+              if (created?.id) {
+                setTasks((list) => [created, ...list.filter((item) => item.id !== created.id)])
+                setTaskId(created.id)
+              }
+              await loadTasks(created?.id)
+              setView('home')
+              setCreateKind('')
+              setAddTo('')
+            },
+          }))
+        }
       }
 
       /** 在这个功能里开工：用**当前工作区**的资料跑这一个功能。 */
@@ -4427,7 +4599,7 @@ window.__ModuleLoader__.load({
           // 缺资料：直接带到加资料页（不用回首页再猜该加什么）
           (state.missingKinds || []).length > 0 && h('button', {
             className: 'jw-btn',
-            onClick: () => { openCreate(state.missingKinds[0], task.id); setTaskId(task.id) },
+            onClick: () => { openAdd(task.id, state.missingKinds[0]) },
           }, fill(t('createForKind'), {
             name: (kinds.find((item) => item.id === state.missingKinds[0]) || {}).label
               || state.missingKinds[0],
@@ -4639,7 +4811,7 @@ window.__ModuleLoader__.load({
       apply,
       // 离线渲染测试用（浏览器里没人读它）：没有浏览器时靠它验证组件不炸。
       __internals: { Icon, ICONS, Workbench, JobView, Stages, ReviewTable, ResultPanel, EnvPanel,
-        SheetPreview, SheetTable, ReportFrame, windowOf, columnLayout, textWidth, TaskCreate, TaskRail, EnvCard,
+        SheetPreview, SheetTable, ReportFrame, windowOf, columnLayout, textWidth, WorkspaceCreate, DatasetAdd, DatasetPanel, TaskRail, EnvCard,
         FeatureTile, Detail, featureState, chipClass, pollDelay, DICT, translate },
     }
   },

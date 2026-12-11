@@ -169,19 +169,21 @@ export function createTasks({ settings }) {
   }
 
   /**
-   * 存工作区：新建（`{name, datasets}`）或**给已有工作区加一份资料**
-   * （`{id, datasets}`）。
+   * 存工作区。三种调用：
    *
-   * 为什么"加资料"走同一个入口：用户是分几次传的（先账、再流水、再采购明细），
-   * 每次只问这批是什么。同类型第二份直接拒绝——不做替换 / 追加两套分支，
-   * 要换数据就新建工作区（用户拍板）。
+   *     {name}                新建一个**空工作区**（用户拍板：先建工作区，再往里加资料）
+   *     {name, datasets}      新建并顺手放资料（命令行 / 老页面）
+   *     {id, datasets}        给已有工作区加一份资料
+   *
+   * 资料是分几次加的（先账、再流水、再采购明细），每次只问这批是什么。同类型
+   * 第二份直接拒绝——不做替换 / 追加两套分支，要换数据就新建工作区。
    */
   async function save(agent, payload) {
     const incoming = cleanDatasets(payload?.datasets)
-    if (!incoming.length) throw new Error('没有要保存的资料')
+    const existingId = String(payload?.id || '').trim()
+    if (!incoming.length && existingId) throw new Error('没有要保存的资料')
     const { jobs: jobsDir } = await root(agent)
 
-    const existingId = String(payload?.id || '').trim()
     let doc
     let folder
     if (existingId) {
@@ -205,10 +207,10 @@ export function createTasks({ settings }) {
         created_at: new Date().toISOString(),
       }
       for (const item of incoming) doc.datasets.push(storeDataset(doc, folder, item))
-      const head = doc.datasets[0].files[0]
-      doc.name = String(payload?.name || head.stem || head.filename).trim()
-        || head.filename
-      doc.sha256 = sha256Of(head.file)
+      const head = doc.datasets.length ? doc.datasets[0].files[0] : null
+      doc.name = String(payload?.name || head?.stem || head?.filename || '').trim()
+        || `工作区 ${new Date().toISOString().slice(5, 16).replace('T', ' ')}`
+      if (head) doc.sha256 = sha256Of(head.file)
     }
 
     // 配账（解析 + 科目组合）只属于序时账：加了账就（重）算一次，所有功能共用。

@@ -105,6 +105,27 @@ const run = async () => {
   })
   check(leftover.length === 0, '被门槛拒绝的工作区还留在列表里')
 
+  // ①c 先建**空工作区**，再往里加资料（真机上的主流程：建完工作区才加流水）
+  const empty = await tasks.save(null, { name: '空工作区' })
+  check(empty.datasets?.length === 0, `空工作区不该带资料：${JSON.stringify(empty.datasets)}`)
+  check(empty.kinds?.length === 0, '空工作区不该有资料类型')
+  const added = await tasks.save(null, {
+    id: empty.id,
+    datasets: [{ kind: 'bank', files: [{ file: bankCsv }], mapping: {} }],
+  })
+  check(added.datasets?.length === 1 && added.datasets[0].kind === 'bank',
+    `建好之后加不进资料：${JSON.stringify(added.kinds)}`)
+  let dup = ''
+  try {
+    await tasks.save(null, {
+      id: empty.id,
+      datasets: [{ kind: 'bank', files: [{ file: bankCsv }], mapping: {} }],
+    })
+  } catch (error) {
+    dup = error.message
+  }
+  check(dup.includes('已经有一份'), `同类型第二份没被拒绝：${dup}`)
+
   // ② 两份表各自认列：一份看借方/贷方，一份看收入/支出
   const inspected = await ops.inspect({ file: journalCsv, bank: bankCsv }, null)
   check(inspected.includes('银行存款') || inspected.includes('交易方'),
