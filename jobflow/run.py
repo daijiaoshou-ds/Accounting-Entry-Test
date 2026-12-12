@@ -19,7 +19,6 @@
 
 from __future__ import annotations
 
-import json
 import shutil
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
@@ -232,7 +231,7 @@ class Run:
         existing = cls._find_extendable(parent, feature_id, task_id, roles, provided,
                                         options_value)
         if existing is not None:
-            existing.extend(feature_id, provided)
+            existing.extend(feature_id, provided, options=options_value)
             return existing
 
         missing = [r for r in roles if not provided.get(r)]
@@ -324,8 +323,9 @@ class Run:
                     break
             if not ok:
                 continue
-            # 参数换了（映射/流水组等）也不该接旧运行；只比较会影响产物的键
-            if _options_signature(run.state.get("options") or {}) != _options_signature(options):
+            # 参数换了（映射/流水组等）也不该接旧运行；新功能新增的字段
+            # （例如 bank_match 才需要的 ledger mapping）可以补进来。
+            if not _options_compatible(run.state.get("options") or {}, options):
                 continue
             candidates.append(run)
         if not candidates:
@@ -333,8 +333,14 @@ class Run:
         candidates.sort(key=lambda r: str(r.state.get("created_at") or ""), reverse=True)
         return candidates[0]
 
-    def extend(self, feature_id: str, provided: Dict[str, List[Path]]) -> None:
-        """把目标功能（及其前置）并进已有 Run；缺的角色从这次输入补进 source。"""
+    def extend(self, feature_id: str, provided: Dict[str, List[Path]],
+               options: Optional[Dict[str, Any]] = None) -> None:
+        """把目标功能（及其前置）并进已有 Run；缺的角色从这次输入补进 source。
+
+        新功能可能多带一些只有它用的选项（比如 `bank_match` 需要账的 `mapping`，
+        而 `bank_merge` 不需要）。这里只补 run 里还没有的键；同名键的值由
+        `_find_extendable` 先校验过，不会让两个功能悄悄用两套映射。
+        """
         plan = _declarations().merge_plan(self.plan, feature_id)
         roles = _needed_roles(plan)
         old_entries = list((self.state.get("input") or {}).get("files") or [])
@@ -347,8 +353,13 @@ class Run:
                 "补数据请新建工作区。")
         added = _copy_into_source(self.path, provided, add_roles)
         entries = old_entries + added
+        merged = dict(self.state.get("options") or {})
+        for key, value in (options or {}).items():
+            if key not in merged:
+                merged[key] = value
         self.state["plan"] = plan
         self.state["input"] = _input_state(entries)
+        self.state["options"] = merged
         self.state["status"] = "created" if self.status == "done" else self.status
         self.state["error"] = None
         self.save()
@@ -705,8 +716,17 @@ class Run:
         }
 
 
-def _options_signature(options: Dict[str, Any]) -> str:
-    """判断"接旧 Run"时哪些选项必须一致：只留会影响业务产物的。"""
+def _clean_options(options: Dict[str, Any]) -> Dict[str, Any]:
     ignore = {"task", "run", "upstream", "max_review", "prepared"}
-    return json.dumps({k: v for k, v in (options or {}).items() if k not in ignore},
-                      ensure_ascii=False, sort_keys=True, default=str)
+    return {k: v for k, v in (options or {}).items() if k not in ignore}
+
+
+def _options_compatible(existing: Dict[str, Any],
+                        incoming: Dict[str, Any]) -> bool:
+    """已有 Run 能不能加这个功能：同名选项必须同值；新功能新增的键允许。"""
+    old = _clean_options(existing)
+    new = _clean_options(incoming)
+    for key, value in new.items():
+        if key in old and old[key] != value:
+            return False
+    return True

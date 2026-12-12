@@ -98,17 +98,30 @@ def test_extension_and_source_filter() -> None:
                     encoding="utf-8")
 
     # 只跑合并：账虽然传进来了，但不进 source / 不进合并的输入
-    run = Run.create("bank_merge", inputs={"ledger": ledger, "bank": bank})
+    bank_mapping = {"tx_date": "交易日期", "counterparty": "交易方",
+                    "income": "收入金额", "expense": "支出金额", "account": "账号"}
+    ledger_mapping = {"voucher_id": "凭证号", "date": "制单日期",
+                      "subject_l1": "一级科目", "subject_l2": "明细科目",
+                      "debit": "借方金额", "credit": "贷方金额",
+                      "summary": "摘要", "maker": "制单人"}
+    run = Run.create("bank_merge", inputs={"ledger": ledger, "bank": bank},
+                     options={"bank_mapping": bank_mapping})
     check(run.plan == ["bank_merge"], f"合并计划不对：{run.plan}")
     roles = [e["role"] for e in run.state["input"]["files"]]
     check(roles == ["bank"], f"合并的 source 不该带账：{roles}")
     merge = run.feature_job("bank_merge")
     check("files" not in merge.state["input"], f"合并的输入该只有流水：{merge.state['input']}")
 
-    # 加匹配：并进同一条 Run，补账；合并 child 的输入不变
-    again = Run.create("bank_match", inputs={"ledger": ledger, "bank": bank})
+    # 加匹配：并进同一条 Run，补账；合并 child 的输入不变。
+    # bank_merge 不需要 ledger mapping，bank_match 才带；新功能新增的选项
+    # 不该把同一条线拆成两个 Run。
+    again = Run.create("bank_match", inputs={"ledger": ledger, "bank": bank},
+                       options={"bank_mapping": bank_mapping,
+                                "mapping": ledger_mapping})
     check(again.id == run.id, f"同一条线该并进已有 Run：{run.id} -> {again.id}")
     check(again.plan == ["bank_merge", "bank_match"], f"计划没扩展：{again.plan}")
+    check(again.state["options"].get("mapping") == ledger_mapping,
+          f"新功能的 mapping 没并进 Run：{again.state['options']}")
     roles = [e["role"] for e in again.state["input"]["files"]]
     check(sorted(roles) == ["bank", "ledger"], f"补账后 source 该有两类：{roles}")
     merge = again.feature_job("bank_merge")
@@ -117,6 +130,8 @@ def test_extension_and_source_filter() -> None:
     match = again.feature_job("bank_match")
     check(len(match.state["input"].get("files") or []) == 2,
           f"匹配该有两份输入：{match.state['input']}")
+    check(match.state["options"].get("mapping") == ledger_mapping,
+          f"匹配没拿到账映射：{match.state['options']}")
 
 
 def main() -> int:
