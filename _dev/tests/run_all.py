@@ -59,6 +59,8 @@ ORDER = [
     "test_task_option.py",
     # 运行目录：工作区 job 在 .tasks/<task>/jobs，无工作区在 .standalone
     "test_job_layout.py",
+    # 功能线 Run：一条线一个 job / 前置自动补齐 / 共享 source / 按 needs 裁输入
+    "test_run_pipeline.py",
     # 配账解析一次 + 功能只载入 / 空科目不崩 / 中止 / AI 阶段失败 —— 秒级
     "test_prepared.py",
     "test_prepare_plan.py",

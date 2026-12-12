@@ -4,16 +4,22 @@
 **它解决的问题**：以前"跑到哪一步、该谁动、交什么格式"全在对话里。换个会话就丢，
 重跑一条补丁要走全链，谁改了哪条没有留痕。
 
-现在一个任务（job）就是磁盘上的一个目录。有工作区时在
-`<jobs>/.tasks/<task>/jobs/<job_id>/`，没有工作区时在
-`<jobs>/.standalone/<job_id>/`：
+现在**一条功能线的一次运行**是磁盘上的一个 Run 目录。有工作区时在
+`<jobs>/.tasks/<task>/jobs/<run_id>/`，没有工作区时在
+`<jobs>/.standalone/<run_id>/`：
 
-    <job>/
+    <run_id>/
+    ├── run.json                    计划（contra → cleaning …）+ 当前停在哪
+    ├── source/<role>/<原文件>       这条线只存一份输入
+    └── features/<功能>/            现有 Job：state/out/reviews/decisions
+
+一个功能自己的 Job 仍是：
+
+    <feature>/
     ├── state.json                  阶段状态 + 下一步（机器可读）
-    ├── source/<原文件>              原件（重跑/复现的根据）
-    ├── out/<stage>/…                每个程序阶段的产物
+    ├── out/<stage>/…               每个程序阶段的产物
     ├── reviews/<stage>.request.json AI 的待办（带 schema）
-    └── decisions/<stage>.json       AI 的结论（幂等键 + 审计）
+    └── decisions/<stage>.json      AI 的结论（幂等键 + 审计）
 
 三条规矩：
 
@@ -27,16 +33,17 @@
 
     journal run 序时账.xlsx --feature cashflow
     journal inbox                         有哪些任务在等 AI
-    journal next <job_id>                  下一步 + 待办（直接带条目）
-    journal submit <job_id> --file decisions.json
+    journal next <run_id>                  下一步 + 待办（直接带条目）
+    journal submit <run_id> --file decisions.json
 """
 
 from .config import JOBS_DIR, REPO_ROOT  # noqa: F401
 from .stage import Ctx, ReviewRequest, Stage, StageResult  # noqa: F401
 from .job import Job, read_json  # noqa: F401
+from .run import Run  # noqa: F401
 from .scan import scan_jobs  # noqa: F401
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
-__all__ = ["Job", "read_json", "scan_jobs", "Stage", "StageResult",
+__all__ = ["Job", "Run", "read_json", "scan_jobs", "Stage", "StageResult",
            "ReviewRequest", "Ctx", "JOBS_DIR", "REPO_ROOT", "__version__"]

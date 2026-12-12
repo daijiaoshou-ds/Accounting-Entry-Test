@@ -112,36 +112,17 @@ export function createOps(settings, runner, notifier, tasks) {
   /** 这份账上这个功能有没有一个没跑完的运行（防止连点两下建出两个一样的任务）。 */
   function activeRun(ctx, taskId, featureId) {
     if (!taskId) return null
-    return scanJobs(ctx.jobs).find((job) => job.task === taskId
-      && job.feature === featureId && BUSY_STATUS.has(job.status)) || null
-  }
-
-  /**
-   * 这个功能该接谁的结果。
-   *
-   * 关系由功能自己声明（`accepts_upstream`：现金流声明了 cleaning），这里只按
-   * "这份账上那个功能跑完了没有"挑最新的一次。以前要用户自己在下拉里选"接上游"，
-   * 不选就重算一遍业务分类、再问一遍已经判过的桶——同一份账被判两次，两个结论
-   * 还可能不一样。现在默认接上，页面上没有那个选项了。
-   */
-  async function upstreamFor(agent, ctx, taskId, featureId) {
-    let manifest = []
-    try {
-      manifest = (await featuresRaw(agent)).features || []
-    } catch {
-      return { accept: [], job: '' }   // 清单拉不到就退回"自己载入分类"，别把开跑卡死
-    }
-    const want = (manifest.find((item) => item.id === featureId)?.accepts_upstream) || []
-    const accept = want.map((id) => ({
-      id,
-      name: (manifest.find((item) => item.id === id) || {}).name || id,
-    }))
-    if (!accept.length) return { accept, job: '' }
-    const ids = accept.map((item) => item.id)
-    const done = scanJobs(ctx.jobs).filter((job) => job.task === taskId
-      && ids.includes(job.feature) && job.status === 'done')
-    done.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
-    return { accept, job: done[0]?.job_id || '' }
+    return scanJobs(ctx.jobs).find((job) => {
+      if (job.task !== taskId) return false
+      if (Array.isArray(job.features) && job.features.length) {
+        const feature = job.features.find((item) => item.id === featureId)
+        if (!feature) return false
+        // Run 刚建、计划里有这个功能但还没轮到它（created）不算忙；
+        // 真正在算或停在复核位才算。
+        return feature.status === 'running' || feature.status === 'awaiting_review'
+      }
+      return job.feature === featureId && BUSY_STATUS.has(job.status)
+    }) || null
   }
 
   // ── 发现 ────────────────────────────────────────────────────────────────
@@ -310,23 +291,9 @@ export function createOps(settings, runner, notifier, tasks) {
       args.push('--input', `${item.role}=${resolveInput(item.file, ctx.repo)}`)
     }
 
-    // 上游：功能自己声明能接谁（`accepts_upstream`），这份账上那个功能跑完了就
-    // 默认接上。不接的话现金流会把"业务分类"重算一遍，再问一遍已经判过的桶——
-    // 同一份账被判两次，两个结论还可能不一样。
-    let up = String(upstream || '').trim()
-    if (!up && taskId) {
-      const found = await upstreamFor(agent, ctx, taskId, featureId)
-      up = found.job
-      // 声明了要接上游却没得接：这份账上的分类还没做。与其自己算一套（和清洗
-      // 那套未必一样），不如直接说清楚该先做什么。
-      if (!up && found.accept.length) {
-        const names = found.accept.map((item) => item.name).join('、')
-        throw new JournalError(
-          `这个功能要接「${names}」的结果，但它在当前任务上还没跑完。`
-          + '先在同一个任务里把它跑完，再开始这个功能。',
-        )
-      }
-    }
+    // 上游不再由插件挑：功能线 Run 会按 `upstream_required` 自动补前置。
+    // 这里保留显式 `upstream` 只给老调用方/手工接旧 job 用。
+    const up = String(upstream || '').trim()
     if (up) args.push('--option', `upstream=${up}`)
     // 归属哪个任务：只用来把运行记录归到任务的账下面，不影响阶段哈希
     if (taskId) args.push('--option', `task=${taskId}`)
@@ -436,7 +403,7 @@ export function createOps(settings, runner, notifier, tasks) {
       request: readRequest(ctx.jobs, jobId, stage),
       // 待办原文的绝对路径：整批都在这一份里，AI 想按模板分组时直接读它
       requestPath: stage
-        ? join(findJobDir(ctx.jobs, jobId) || join(ctx.jobs, jobId),
+        ? join(state?.feature_dir || findJobDir(ctx.jobs, jobId) || join(ctx.jobs, jobId),
                'reviews', `${stage}.request.json`)
         : '',
     }))
@@ -568,10 +535,17 @@ export function createOps(settings, runner, notifier, tasks) {
     const state = readState(ctx.jobs, jobId)
     if (!state) throw new JournalError(`找不到任务 ${jobId}（目录 ${ctx.jobs}）`)
     const status = state.status || 'created'
+    const dir = findJobDir(ctx.jobs, jobId) || join(ctx.jobs, jobId)
     return {
       job_id: jobId,
+      run_id: state.run_id || '',
+      pipeline: state.pipeline || '',
+      pipeline_name: state.pipeline_name || '',
       feature: state.feature,
       feature_name: state.feature_name || state.feature,
+      feature_dir: state.feature_dir || '',
+      features: Array.isArray(state.features) ? state.features : [],
+      plan: Array.isArray(state.plan) ? state.plan : [],
       status,
       error: state.error || '',
       created_at: state.created_at || '',
@@ -583,7 +557,7 @@ export function createOps(settings, runner, notifier, tasks) {
       // 状态说还在跑、后台却没有这个进程：进程被杀了，或者插件重启过。
       // 不说清楚的话页面会一直转"正在跑"，中止按钮也没地方按。
       stalled: status === 'running' && !runner.isRunning(jobId),
-      files: listFiles(state, ctx.jobs),
+      files: listFiles(state, dir),
     }
   }
 
@@ -703,7 +677,8 @@ export function createOps(settings, runner, notifier, tasks) {
     const ctx = await ctxFor(agent)
     const state = readState(ctx.jobs, jobId)
     if (!state) throw new JournalError(`找不到任务 ${jobId}`)
-    const files = listFiles(state, ctx.jobs)
+    const dir = findJobDir(ctx.jobs, jobId) || join(ctx.jobs, jobId)
+    const files = listFiles(state, dir)
     const hit = files.find((item) => item.key === key)
     if (!hit) throw new JournalError(`没有产物 ${key}（任务状态 ${state.status}）`)
     return { path: hit.path, filename: hit.filename }

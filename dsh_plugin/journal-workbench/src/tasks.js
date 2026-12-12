@@ -442,6 +442,28 @@ export function createTasks({ settings }) {
           ? job.task === doc.id
           : (!!job.sha256 && job.sha256 === doc.sha256)
         if (!mine) continue
+        // 功能线 Run 一行里有多个 feature；每个功能卡片都要能拿到它所属的
+        // Run（job_id 是 Run，点进去看到整条线），status 用该功能自己的。
+        if (Array.isArray(job.features) && job.features.length) {
+          for (const feature of job.features) {
+            const row = {
+              ...job,
+              feature: feature.id,
+              feature_name: feature.name,
+              status: feature.status,
+              run_id: job.job_id,
+              run_status: job.status,
+              feature_job_id: feature.job_id,
+              awaiting: feature.awaiting,
+              awaiting_count: feature.awaiting_count,
+            }
+            const previous = runs[feature.id]
+            if (!previous || String(row.updated_at) > String(previous.updated_at)) {
+              runs[feature.id] = row
+            }
+          }
+          continue
+        }
         const previous = runs[job.feature]
         // 同一个功能跑过几次就取最新的一个
         if (!previous || String(job.created_at) > String(previous.created_at)) {

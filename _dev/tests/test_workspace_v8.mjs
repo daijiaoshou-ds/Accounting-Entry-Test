@@ -220,7 +220,8 @@ print(len(pd.read_parquet(sys.argv[1])))
     feature: 'bank_merge', task: task.id, inputs,
     bank_groups: bank.groups,
   }, null)
-  const statePath = join(jobs, '.tasks', task.id, 'jobs', merged.job_id, 'state.json')
+  const statePath = join(jobs, '.tasks', task.id, 'jobs', merged.job_id,
+    'features', 'bank_merge', 'state.json')
   const state = JSON.parse(readFileSync(statePath, 'utf8'))
   check(String(state.options?.bank_groups || '').includes('tx_date'),
     `bank_groups 没带过去：${JSON.stringify(state.options?.bank_groups)}`)
@@ -236,6 +237,11 @@ print(len(pd.read_parquet(sys.argv[1])))
   check(finalState.status === 'done', `合并该跑完：${finalState.status} ${finalState.error || ''}`)
   check(finalState.stages?.read?.facts?.plan?.source === 'groups',
     `该按字段组读：${JSON.stringify(finalState.stages?.read?.facts?.plan)}`)
+  // 页面的功能卡读 task.runs：功能线 Run 也必须能映射回 feature → run
+  const afterList = await tasks.list(null)
+  const afterTask = (afterList.tasks || []).find((item) => item.id === task.id)
+  check(afterTask?.runs?.bank_merge?.job_id === merged.job_id,
+    `功能卡没映射到 Run：${JSON.stringify(afterTask?.runs?.bank_merge)}`)
 
   // ⑦ 已有银行流水再加一组：整批拒绝，文件/内容都不动
   const before = readFileSync(join(folder, 'task.json'), 'utf8')

@@ -386,10 +386,19 @@ export function formatReport(payload) {
   const stages = payload?.stages || []
   const result = payload?.result || {}
   const lines = [
-    `任务 ${payload.job_id} · ${payload.feature_name || payload.feature} · ${payload.status}`,
+    `任务 ${payload.job_id} · ${payload.pipeline_name || payload.feature_name || payload.feature} · ${payload.status}`,
     `输入：${payload?.input?.filename || '?'}${payload?.input?.rows ? ` · ${num(payload.input.rows)} 行` : ''}`,
     stageLine(stages),
   ]
+  const results = Array.isArray(payload?.results) ? payload.results : []
+  if (results.length > 1) {
+    lines.push('', '功能线结果：')
+    for (const item of results) {
+      const summary = Array.isArray(item?.result?.summary) ? item.result.summary : []
+      lines.push(`· ${item.feature_name || item.feature}（${item.status}）`
+        + (summary.length ? `：${summary.slice(0, 2).join('；')}` : ''))
+    }
+  }
   const bucket = result.bucket_counts || {}
   const conf = result.confidence_dist || {}
   if (Object.keys(bucket).length) {

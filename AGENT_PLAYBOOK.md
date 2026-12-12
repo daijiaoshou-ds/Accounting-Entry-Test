@@ -2,9 +2,9 @@
 
 > 给**在会话里执行复核的那个 AI** 看的。工作台页签是给人的界面，`journal_*`
 > 工具是 AI 的界面，两边读写同一份任务状态
-> （`_storage_jobs/.tasks/<task>/jobs/<job_id>/`；无工作区在
-> `_storage_jobs/.standalone/<job_id>/`），
-> 谁后写谁生效。
+> （`_storage_jobs/.tasks/<task>/jobs/<run_id>/features/<功能>/`；无工作区在
+> `_storage_jobs/.standalone/<run_id>/features/<功能>/`），
+> 谁后写谁生效。`run_id` 是**一条功能线的一次运行**，一个 run 里可以有多个功能。
 >
 > 你不会"自己发现"有活要干：任务跑到复核位时，插件会往**这个任务所属的会话**
 > 投一条提醒（见《工作台插件 README》的"自动交接"）。收到提醒的第一件事是
@@ -55,15 +55,21 @@ _storage_jobs/
 │   ├── task.json                  任务 = 一份账 + 字段映射 + 组合摘要 + 复核会话
 │   ├── files/                     工作区原件
 │   ├── ledger/                    prepare.json + prepared/
-│   └── jobs/<job_id>/             这个工作区的运行
-│       ├── state.json             阶段状态 + 下一步（机器可读）
-│       ├── source/<原文件>         原件（任务建好后与账文件无关，挪走也不影响）
-│       ├── out/<stage>/…          程序阶段产物
-│       ├── reviews/<stage>.request.json 待办（每条自带判断依据与分录）
-│       └── decisions/<stage>.json 结论（幂等键 + 依据 + 谁交的）
-├── .standalone/<job_id>/          没有工作区的命令行/agent 运行，结构同上
+│   └── jobs/<run_id>/             这个工作区的一条功能线的一次运行
+│       ├── run.json               计划（contra → cleaning …）+ 当前停在哪
+│       ├── source/<role>/<文件>   这条线只一份原件（挪走也不影响）
+│       └── features/<功能>/       功能运行
+│           ├── state.json         阶段状态 + 下一步（机器可读）
+│           ├── out/<stage>/…      程序阶段产物
+│           ├── reviews/<stage>.request.json 待办（每条自带判断依据与分录）
+│           └── decisions/<stage>.json 结论（幂等键 + 依据 + 谁交的）
+├── .standalone/<run_id>/          没有工作区的命令行/agent 运行，结构同上
 └── .lessons/<功能>.md             跨任务共享的复核经验（怎么判，不是判成什么）
 ```
+
+**一个 `journal_next` 的 `job_id` 就是 `run_id`**；它内部会按阶段找到正确的功能
+（`review_pattern` / `review_bucket` / `review_unmatched` 等），不需要你自己
+在多个功能目录之间跳。
 
 **这意味着换会话、换天、换机器（同一个仓库）都能接着干。**
 所以第一件事永远是 `journal_next`（不给 job_id 就是列"在等复核/失败"的任务），
@@ -218,23 +224,27 @@ journal_features        → 有哪些功能、每个功能的阶段链与必需�
 | `bank_match` | 序时账 + **合并流水**（接 `bank_merge`） | 匹配完剩下的：这笔流水与候选 N 是不是同一笔（还是未达） | 核对结果 + 未达账项 + 月度差异 + 复核结论 |
 
 ```text
-# ① 清洗：载入序时账 → 分类 → 复核桶 → 导出
-journal_start feature=cleaning file=序时账.xlsx      → 拿 job_id = A
+# ① 清洗：Run 自动先跑 contra（停在它的复核位），提交后继续 cleaning
+journal_start feature=cleaning file=序时账.xlsx      → 拿 run_id = A
+   A 的 plan 是 contra → cleaning；先按第 4 节循环复核 review_pattern，
+   提交后继续 cleaning 的 review_bucket
    …按第 4 节循环复核…
 
-# ② 现金流：接着 A 的分类结果跑（不重复读表、不重复分类）
-journal_start feature=cashflow upstream=A
-   同一个 task 里通常不用传 upstream：插件自动接"这份账上最近一次跑完的清洗"
-   不用再给 file——插件直接拿 A 那份原件；给了别的账会被拦下（必须同一份）
+# ② 现金流：并进同一条账线 A（不需要再建一个 job）
+journal_start feature=cashflow
+   同一个 task 里，功能线 Run 会把 cleaning 作为前置放进同一个 plan；
+   cashflow 的 link 直接接 A 里 cleaning 的产物，read/clean 显示"跳过"
+   不用再给 file；显式给 upstream 只用于接旧的单功能 job
    …它只会让你复核"桶和钱的方向对不上"的那批（上游看不见这类）…
 
-# ③ 对方科目分析：独立跑，复核的是"模式"不是凭证
+# ③ 对方科目分析：同一工作区第一次起 contra 时也是账线；
+#    已经有账线 A 时，再点一次 contra = A 里这个功能的新尝试
 journal_start feature=contra file=序时账.xlsx
    value 是方案序号（1/2/3）；并列的模式算法自己也分不出来，才值得改
    `--empty --stage review_pattern` 表示这批不改
 
-# ④ 会计分录测试：独立跑，只复核两类关系线索
-journal_start feature=entry_test file=序时账.xlsx
+# ④ 会计分录测试：并进账线 A（cleaning 之后的分支）
+journal_start feature=entry_test
    AI 复核：科目组合异常、业务活动里的异常科目
    value 二选一：误报 / 保留；拿不准保留，note 以「疑似：」开头
    两类线索全部送复核，未达重要性水平的也在队列里——重不重要由程序标，
@@ -246,7 +256,7 @@ journal_start feature=entry_test file=序时账.xlsx
    它判的是关系（科目出现在哪个活动、和谁配对），读成员 + 样张的分录即可，
    不用管业务分类，不写建议程序
 
-# ⑤ 银行流水合并：多银行 / 多月 / 多 sheet → 一张规范表（基座）
+# ⑤ 银行流水合并：多银行 / 多月 / 多 sheet → 一张规范表（银行线 B）
 journal_start feature=bank_merge file=序时账.xlsx \\
   bank=招行1月.xlsx bank=招行2月.xlsx bank=建行.xlsx
    每份流水的 sheet / 表头行 / 字段映射按 `文件!sheet` 确认（页面上逐张配；
@@ -263,10 +273,11 @@ journal_start feature=bank_merge file=序时账.xlsx \\
    流水必须有**本方账号**列：核对靠它配明细科目。账号被 Excel 存成数字、
    尾数丢了的会单独警告（只能把该列设成文本重新导出）
 
-# ⑥ 银行流水核对：只认合并结果，没合并会直接报错
+# ⑥ 银行流水核对：只认合并结果；同一个银行线 B 里自动接合并
 journal_start feature=bank_match file=序时账.xlsx \\
   bank=招行1月.xlsx bank=招行2月.xlsx bank=建行.xlsx
-   同一个 task 里不用传 upstream：插件自动接"这份账上最近一次跑完的合并"
+   同一个 task 里不用传 upstream：Run 把 bank_merge 放进同一个 plan，
+   bank_match 的 link 直接接 B 里 bank_merge 的产物
    AI 复核：每条待办是一笔**未匹配流水** + 最多 3 个同科目同月同方向的候选
    value 四选一：未达账项 / 配候选1 / 配候选2 / 配候选3
    候选不够 3 个时，后面的槽位不存在（写了会被忽略，导出按未达落表）
@@ -284,9 +295,9 @@ journal_start feature=bank_match file=序时账.xlsx \\
    `journal_inspect` 时把流水路径放 `bank`，两份表各自一套字段映射。
 - 上游已经复核过的中/低置信，不会在现金流里再问一遍
 - 在上游改了桶 → 回到现金流 `journal resume`（页签上点"重试"）→ 自动重算
-- 现金流的 `link` 阶段会自动接**同一任务里最近一次跑完的清洗**（插件带
-  `upstream`），所以 `read` / `clean` 都显示"跳过"；显式给 `upstream` 可以指定
-  别的那次，命令行裸跑（没有 task、没有 upstream）才会自己载入分类
+- 现金流的 `link` 阶段由 Run 自动接**同一条账线里的 cleaning**（`options.upstream`
+  指向同 run 的 cleaning child），所以 `read` / `clean` 都显示"跳过"；只有接旧
+  单功能 job 时才显式给 `upstream`
 - 复核会话是**按任务**绑的（`task.json` 的 `session`）：同一份账上先判清洗、
   再判现金流，都在同一个会话里，口径不会丢；换任务才换会话
 - **对方科目分析不接上游**（它要原表和全部凭证）；**分录测试接清洗**——业务分类和

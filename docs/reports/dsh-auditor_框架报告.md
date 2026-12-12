@@ -9,9 +9,9 @@
 > 3. `_storage_jobs` 下面每个目录、每个文件是谁写的，能不能删？
 > 4. 为什么有些看起来「意思一样」的表，系统坚持不合并？
 >
-> 路径以仓库根为基准。`<ws>` 代指某个 `task_...` 目录，`<job>` 代指某个
-> `2026...` 目录。标「实际」的例子能在本机 `_storage_jobs` 里复查；标「构造」的
-> 例子是为了讲清结构拼出来的小文件，不是客户数据。
+> 路径以仓库根为基准。`<ws>` 代指某个 `task_...` 目录，`<run>` 代指某个
+> `2026...` 运行目录（里面再分 `features/<功能>/`）。标「实际」的例子能在本机
+> `_storage_jobs` 里复查；标「构造」的例子是为了讲清结构拼出来的小文件，不是客户数据。
 
 ---
 
@@ -19,9 +19,9 @@
 
 ### 0.1 一句话
 
-**文件先被扫描成结构，人选完类型后存成工作区；工作区起跑一个功能，Python 的
-`jobflow` 按阶段往下跑，遇到 AI 阶段就停下写待办，结论交回后继续，产物落在
-这一次运行自己的目录里。**
+**文件先被扫描成结构，人选完类型后存成工作区；工作区起跑一条功能线，Python 的
+`jobflow` 按声明补齐前置、逐功能往下跑，遇到 AI 阶段就停下写待办，结论交回后继续，
+产物落在这条线自己的目录里。**
 
 ### 0.2 五个名词
 
@@ -38,7 +38,8 @@
 | 名词 | 一句话 | 落在哪 |
 |---|---|---|
 | **工作区** | 一次分析的全部资料 + 配置 + 它名下的运行 | `_storage_jobs/.tasks/task_.../` |
-| **运行 / job** | 某个功能的一次执行 | 工作区里：`.tasks/task_.../jobs/2026..._xxxxxx/`；无工作区：`.standalone/2026..._xxxxxx/` |
+| **运行 / job（Run）** | **一条功能线的一次运行**：一条线一个 job | 工作区里：`.tasks/task_.../jobs/2026..._xxxxxx/`；无工作区：`.standalone/2026..._xxxxxx/` |
+| **功能运行（FeatureRun）** | 这条线里某个功能自己的阶段机 | `<run>/features/<功能>/`（`state.json` / `reviews` / `decisions` / `out`） |
 
 ### 0.3 两张图
 
@@ -60,20 +61,20 @@
   ├─ ledger/          配账快照
   ├─ uploads/         上传暂存（保存完即清）
   └─ jobs/
-       └─ 一次运行（job）
-            ├─ source/      原件副本
-            ├─ state.json   阶段状态（唯一真相）
-            ├─ out/<阶段>/  阶段产物
-            ├─ reviews/     待办
-            └─ decisions/   结论
+       └─ 一次运行（Run = 一条功能线）
+            ├─ run.json     计划（contra → cleaning …）+ 当前停在哪
+            ├─ source/      这条线只存一份输入快照
+            └─ features/
+                 ├─ contra/  功能运行：state/out/reviews/decisions
+                 └─ cleaning/
 ```
 
 ### 0.4 先记住三句话
 
-1. **工作区是插件层的概念，job 是引擎层的概念。** 工作区由 `dsh_plugin` 的
-   Node 代码管理；Python 的 `jobflow` 只认 job 目录，不读 `task.json`。
-2. **`state.json` 是唯一真相。** 没有数据库、没有服务端内存状态；页面刷新、
-   进程重启、命令行接手，读的都是这份文件。
+1. **工作区是插件层的概念，Run 是引擎层的概念。** 工作区由 `dsh_plugin` 的
+   Node 代码管理；Python 的 `jobflow` 只认 Run 目录，不读 `task.json`。
+2. **`run.json` + 各功能的 `state.json` 是唯一真相。** 没有数据库、没有服务端
+   内存状态；页面刷新、进程重启、命令行接手，读的都是这两层文件。
 3. **分组只认完整列名，映射只认字段表并要人确认。** 系统不会因为「这两列
    看起来意思一样」就把两张表并成一组。
 
@@ -154,7 +155,7 @@
 
 ```
 client.js  startFeature(featureId)
-  │  从当前工作区的 datasets 拼输入：
+  │  从当前工作区的 datasets 拼输入，只取这个功能 needs 的资料：
   │    inputs[{role, file, options}]
   │    mapping（账）
   │    bank_groups（流水的组映射 + 每张表）
@@ -164,25 +165,24 @@ POST /plugin/journal/start
   ▼
 src/ops.js  startRaw()
   │  1. 查同一工作区、同一功能有没有没跑完的运行
-  │  2. 找上游：声明了 accepts_upstream，就取同任务里最近一次 done
-  │  3. 拼命令：
+  │  2. 拼命令：
   │       journal create <文件...> --feature <id>
-  │         --option upstream=<上游 job>
+  │         --input <role>=<文件> ...
   │         --option task=<工作区 id>
   │         --option prepared=<已解析账目录>
   │         --option bank_groups=<JSON>
   │         --mapping <JSON>
-  │  4. runner 后台 spawn：journal resume <job_id>
+  │  3. runner 后台 spawn：journal resume <run_id>
   ▼
-返回 job_id（页面立即拿到，不阻塞）
+返回 run_id（页面立即拿到，不阻塞）
   ▼
-jobflow.Job.advance()
-  └─ 阶段链……
+jobflow.Run.advance()
+  └─ 按 plan 补前置，逐功能跑阶段；一个功能停复核就停
 ```
 
-关键点：**页面点「开始」不会同步等在 Python 里。** `create` 只建目录和
-`state.json`，真正的 `advance` 在后台进程里跑。所以页面能马上显示阶段时间线，
-也能关掉页面而不停进程。
+关键点：**页面点「开始」不会同步等在 Python 里。** `create` 只建 Run 目录、
+`run.json`、共享 `source/` 和计划里的功能目录，真正的 `advance` 在后台进程里跑。
+所以页面能马上显示功能线步骤，也能关掉页面而不停进程。
 
 ---
 
@@ -690,17 +690,17 @@ _storage_jobs/.tasks/task_mxiwn47q_xu7l/
 │     ├─ combo.json
 │     └─ unknown_subjects.json    ← 有对不上的科目才出现
 └─ jobs/
-   └─ 20261212_101500_a1b2c3/     ← 一次运行
-      ├─ state.json
-      ├─ source/
-      ├─ out/
-      ├─ reviews/
-      └─ decisions/
+   └─ 20261212_101500_a1b2c3/     ← 一次运行（一条功能线）
+      ├─ run.json
+      ├─ source/                  ← 这条线只一份
+      └─ features/
+         ├─ contra/               ← 功能运行：state/out/reviews/decisions
+         └─ cleaning/
 ```
 
-工作区里没有 job 的阶段状态本身；这些在 `jobs/<job_id>/`。但**运行现在归属工作区**：
-删工作区会连它名下的运行一起删，不再按 `options.task` 去根目录找兄弟目录。
-这是「工作区长期、运行一次」的目录化。
+工作区里没有功能内部的阶段状态；这些在 `jobs/<run_id>/features/<功能>/`。
+但**运行现在归属工作区**：删工作区会连它名下的运行一起删，不再按 `options.task`
+去根目录找兄弟目录。这是「工作区长期、一条线一次运行」的目录化。
 
 ### 3.4 Dataset 是派生视图
 
@@ -792,7 +792,31 @@ _storage_jobs/.tasks/task_mxiwn47q_xu7l/
 
 ---
 
-## 4 一次运行：jobflow
+## 4 一次运行：Run + jobflow
+
+### 4.0 Run 与 FeatureRun
+
+`jobflow.Run` 是外层：一条功能线的一次尝试。`jobflow.Job` 是内层：某个功能自己的
+阶段机。两层职责不同，不把阶段拍平：
+
+```text
+Run（run.json）
+├─ pipeline: contra / bank_merge
+├─ plan:     [contra, cleaning]           # 按 upstream_required 拓扑排序
+├─ source/                                 # 这条线只存一份
+└─ features/
+   ├─ contra/    Job：state.json + reviews + decisions + out
+   └─ cleaning/  Job：state.json + reviews + decisions + out
+```
+
+- `Run.create("cleaning", …)` 会把 `contra` 一并放进 `plan`；起 cleaning 先跑 contra，
+  停在 contra 的 AI 阶段，提交后再继续 cleaning。
+- 同一条线、同一份输入的新功能并进已有 Run（cleaning 跑完后加 cashflow）；
+  同一个功能跑完再点一次则新建一次尝试，旧结果保留。
+- 输入按 `feature.needs` 裁：`bank_merge` 只要流水，账不会进它的 source，也不进
+  它的阶段哈希。
+- `Run.submit` 按 stage 找到所属功能，交给内层 `Job.submit`，然后继续下一个功能。
+- 页面上一个 Run 一个 job 卡片；`scan_jobs` 对 Run 返回一行，功能状态在 `features[]`。
 
 ### 4.1 Feature / Stage / Ctx
 
@@ -865,7 +889,7 @@ Feature(
 `bank_match` 的 `link` 是硬要求：没有「银行流水合并」的产物，直接报错，
 不会自己读流水原件。
 
-### 4.3 advance 的伪代码
+### 4.3 FeatureRun.advance 的伪代码
 
 ```python
 def advance():
@@ -914,9 +938,28 @@ def advance():
   上游变了，或者结论文件被换了，它就重新打开。
 - `skipped` 也算 program done，所以一条被上游做过的链路不会反复提示。
 
+`Run.advance` 只做一层很薄的编排：
+
+```python
+def advance():
+    run.status = "running"
+    for fid in run.plan:                 # 拓扑序：前置在前
+        child = run.ensure_feature(fid)  # 目录 + 输入 + upstream 都在这建
+        child.advance()
+        if child.status == "awaiting_review":
+            run.status = "awaiting_review"
+            run.current = fid
+            return run.next_action()
+        if child.status in ("failed", "aborted"):
+            run.status = child.status
+            return run.next_action()
+    run.status = "done"
+```
+
 ### 4.4 状态
 
-顶层 `status`：
+Run 和 FeatureRun 用同一组状态；Run 的 `status` 表示整条线，FeatureRun 的表示
+当前功能。Run 停在哪个功能由 `current` 指出。
 
 | 状态 | 含义 |
 |---|---|
@@ -1104,7 +1147,8 @@ A 账、文件名记的是 B 账，而且不会报错——所以必须拦。
 ### 4.8 实际例子：一次对方科目分析
 
 下面是本机 `_storage_jobs/.standalone/20261205_174227_04c21f/` 的真实运行
-（**实际**；这是没有工作区的旧运行，按兼容布局归到了 `.standalone/`）。
+（**实际**；这是升级前的旧单功能 job，按兼容布局归到了 `.standalone/`。
+新 Run 的目录结构见 §5.6；这里保留旧样本是为了说明阶段与产物长什么样。）
 它用的是一份全年性能账（64,255 行 / 11,456 张凭证），不是 `case/序时账1.xlsx`
 那份 11,604 行的小账。
 
@@ -1192,24 +1236,26 @@ A 账、文件名记的是 B 账，而且不会报错——所以必须拦。
 产物目录：
 
 ```
-<job>/
-├─ state.json
+<run>/
+├─ run.json
 ├─ source/
-│  └─ 序时账1.xlsx                         9.2 MB
-├─ out/
-│  ├─ read/
-│  │  ├─ raw.parquet                       1.3 MB
-│  │  └─ schema.json                       1.5 KB
-│  ├─ analyze/
-│  │  ├─ patterns.json                     1.8 MB
-│  │  └─（有的任务还有 state.pkl，约 21 MB，给 export 复用）
-│  └─ export/
-│     ├─ contra_rows.parquet               1.5 MB  ← 给清洗/分录测试
-│     └─ 序时账1_对方科目分析_对方科目分析.csv   22 MB
-├─ reviews/
-│  └─ review_pattern.request.json          38 KB
-└─ decisions/
-   └─ review_pattern.json                  171 B
+│  └─ ledger/序时账1.xlsx                  9.2 MB
+└─ features/contra/
+   ├─ state.json
+   ├─ out/
+   │  ├─ read/
+   │  │  ├─ raw.parquet                    1.3 MB
+   │  │  └─ schema.json                    1.5 KB
+   │  ├─ analyze/
+   │  │  ├─ patterns.json                  1.8 MB
+   │  │  └─（有的任务还有 state.pkl，约 21 MB，给 export 复用）
+   │  └─ export/
+   │     ├─ contra_rows.parquet            1.5 MB  ← 给清洗/分录测试
+   │     └─ 序时账1_对方科目分析_对方科目分析.csv   22 MB
+   ├─ reviews/
+   │  └─ review_pattern.request.json       38 KB
+   └─ decisions/
+      └─ review_pattern.json               171 B
 ```
 
 两个细节：
@@ -1224,8 +1270,9 @@ A 账、文件名记的是 B 账，而且不会报错——所以必须拦。
 
 ### 4.9 实际例子：现金流接清洗
 
-现金流起跑时，页面自动找同一工作区里最近一次 done 的清洗，传
-`--option upstream=<清洗 job>`。`cashflow` 的阶段实际执行是：
+现金流起跑时，Run 把 `cleaning` 放进同一个 `plan`（`contra → cleaning → cashflow`）；
+`ensure_feature` 给 cashflow 的 `options.upstream` 指向同一条线里的 cleaning
+child job_id，`link` 阶段从兄弟目录复制清洗产物。`cashflow` 的阶段实际执行是：
 
 | 阶段 | 有上游时 | 没有上游时 |
 |---|---|---|
@@ -1271,7 +1318,10 @@ _storage_jobs/
 │     ├─ uploads/                  上传暂存（保存/起跑后清）
 │     ├─ ledger/                   prepare.json + prepared/
 │     └─ jobs/
-│        └─ 2026..._xxxxxx/        这个工作区的运行
+│        └─ 2026..._xxxxxx/        一条功能线的一次运行（Run）
+│           ├─ run.json
+│           ├─ source/             只一份
+│           └─ features/<功能>/    各功能自己的 state/out/reviews/decisions
 ├─ .standalone/                    没有工作区的命令行/agent 运行
 │  └─ 2026..._xxxxxx/
 ├─ .lessons/                       跨工作区复核经验
@@ -1287,18 +1337,18 @@ _storage_jobs/
       │  或 <ws>/files（工作区已有）
       │
       ▼
-jobflow 建 <ws>/jobs/<job_id>/source/  ← 再复制一份，job 从此自包含
+jobflow 建 <ws>/jobs/<run_id>/source/  ← 这条线只复制一份
       │
       ▼
-< job > 里跑阶段，写 state/out/reviews/decisions
+< run > 的 features/<功能>/ 里跑阶段，写各自 state/out/reviews/decisions
 ```
 
-**job 不再和工作区平级。** 工作区是长期对象，运行是它名下的一次执行；
-目录上直接体现为 `task_.../jobs/2026...`。没有工作区的命令行/agent 运行
-是唯一例外，放在 `.standalone/`，结构仍然是 `source/state/out/reviews/decisions`。
+**Run 不再和工作区平级。** 工作区是长期对象，运行是它名下的一条功能线的一次
+执行；目录上直接体现为 `task_.../jobs/2026...`。没有工作区的命令行/agent 运行
+是唯一例外，放在 `.standalone/`，结构同样是 `run.json + source + features/`。
 
-旧版本把 job 直接放在 `_storage_jobs/<job_id>/`。读取代码仍兼容这种根布局，
-但新运行不会再写在那里。
+旧版本把单功能 job 直接放在 `_storage_jobs/<job_id>/` 或 `<ws>/jobs/<job_id>/`。
+读取代码仍兼容这两种旧结构，但新运行不会再写在那里。
 
 ### 5.2 `<ws>/uploads/`：上传暂存，不是资料
 
@@ -1317,7 +1367,7 @@ Storage: <ws>/uploads/<毫秒时间戳>/<原文件名>
 - `/map` 只用列名，不读文件；
 - `/tasks` 保存工作区时，把文件复制进 `<ws>/files/`，然后删掉整个
   `<ws>/uploads/<时间戳>/` 目录；
-- `/start` 从工作区起跑时，`create` 把文件复制进 `<job>/source/`；
+- `/start` 从工作区起跑时，`create` 把文件复制进 `<run>/source/<role>/`；
   `uploads/` 里已经没有被引用的文件。
 
 所以 `uploads/` 里的东西**不是资料，也不是缓存**，只是上传中转。正常情况下
@@ -1345,11 +1395,16 @@ Storage: <ws>/uploads/<毫秒时间戳>/<原文件名>
    │     └─ combo.json
    └─ jobs/
       └─ 20261212_101500_a1b2c3/
-         ├─ state.json
+         ├─ run.json
          ├─ source/
-         ├─ out/
-         ├─ reviews/
-         └─ decisions/
+         └─ features/
+            ├─ contra/
+            │  ├─ state.json
+            │  ├─ out/
+            │  ├─ reviews/
+            │  └─ decisions/
+            └─ cleaning/
+               └─ …
 ```
 
 职责：
@@ -1361,12 +1416,12 @@ Storage: <ws>/uploads/<毫秒时间戳>/<原文件名>
 - `ledger/prepared/`：解析后的账、科目组合、未知科目；
 - `jobs/`：这个工作区的全部运行。
 
-它**不存**运行内部的阶段状态/产物；这些在 `jobs/<job_id>/`。但工作区目录
-包含运行本身，所以「删工作区」就是删 `<ws>/` 整棵树，不需要再去根目录找
-运行；「删 job」只删那一棵子树。
+它**不存**运行内部的阶段状态/产物；这些在 `jobs/<run_id>/features/<功能>/`。
+但工作区目录包含运行本身，所以「删工作区」就是删 `<ws>/` 整棵树，不需要再去
+根目录找运行；「删 job」删的是 `<ws>/jobs/<run_id>/` 整条线。
 
-旧布局的根目录 job（没有 `jobs/` 父级）仍可读；页面会按 `options.task` 或
-兼容路径找到它，但新建不会再用那种布局。
+旧布局的单功能 job（根目录 `<job_id>/` 或 `<ws>/jobs/<job_id>/state.json`）仍可读；
+页面会按 `options.task` 或兼容路径找到它，但新建不会再用那种布局。
 
 ### 5.4 `.lessons`：跨工作区复核经验
 
@@ -1411,120 +1466,86 @@ Storage: <ws>/uploads/<毫秒时间戳>/<原文件名>
 
 本机这份目录里没有 `.trash`。
 
-### 5.6 job：工作区里的一次运行
+### 5.6 Run：工作区里的一条功能线
 
-`<job_id>` 形如 `20261205_174227_04c21f`：时间戳 + 6 位十六进制。
+`<run_id>` 形如 `20261205_174227_04c21f`：时间戳 + 6 位十六进制。
 
 标准路径：
 
 ```
-<ws>/jobs/<job_id>/                 ← 有工作区
-_storage_jobs/.standalone/<job_id>/ ← 没有工作区
+<ws>/jobs/<run_id>/                 ← 有工作区
+_storage_jobs/.standalone/<run_id>/ ← 没有工作区
 ```
 
-内部结构一样：
+内部结构：
 
 ```
-<job>/
-├─ state.json          阶段状态 + 输入 + 选项 + 全局状态
-├─ source/             原件副本
-│  ├─ 序时账1.xlsx              ← 单输入
-│  └─（多输入时）<role>/<文件>   ← 如 source/ledger/、source/bank/
-├─ out/
-│  ├─ read/            读表产物（raw.parquet + schema.json）
-│  ├─ <stage>/         各阶段自己的中间产物
-│  └─ export/          最终可下载产物
-├─ reviews/
-│  └─ <stage>.request.json   AI 待办
-└─ decisions/
-   ├─ <stage>.json     结论
-   └─ _archive/        旧结论归档
+<run_id>/
+├─ run.json            计划、状态、当前停在哪
+├─ source/             这条线只存一份输入快照
+│  ├─ ledger/<文件>    ← 账线
+│  └─ bank/<文件>      ← 银行线；bank_match 需要账+流水
+└─ features/
+   ├─ contra/          ← 功能运行（FeatureRun）
+   │  ├─ state.json
+   │  ├─ out/
+   │  ├─ reviews/
+   │  └─ decisions/
+   └─ cleaning/
+      └─ …（同左）
 ```
+
+#### run.json
+
+| 字段 | 含义 |
+|---|---|
+| `run_id` | 这条线的运行 id；页面/命令行都用它 |
+| `task` | 归属工作区（可为空 = 无工作区） |
+| `pipeline` / `pipeline_name` | 线标识（`contra` = 账务分析，`bank_merge` = 银行核对） |
+| `plan` | 这条线要跑的功能，按依赖拓扑排序（`contra → cleaning`） |
+| `features` | `{功能: {job_id, dir, name, status}}` |
+| `current` | 当前停在哪个功能 |
+| `input` | 主文件 + `files[]`（角色、sha256、字节数） |
+| `options` | 映射、`task`、`prepared`、`bank_groups` 等（不含功能级 `upstream`） |
+| `status` / `error` | 整条线的状态 / 失败原因 |
+
+`features/<功能>/state.json` 才是原来的单功能状态：`job_id`、`feature`、`input`、
+`options`、`stages`、`status`、`error`。字段含义与旧 job 完全一致；`options.upstream`
+存的是同一条线里前置功能的 child job_id。
 
 #### source/
 
-- 单输入：`source/<原文件名>`；
-- 多输入：`source/<role>/<原文件名>`，例如 `source/ledger/账.xlsx`、
-  `source/bank/招行1月.xlsx`。
+- 一条线只复制一份输入，放在 `source/<role>/`；
+- 功能的 `state.input.file` 指向 `../../source/<role>/<文件>`，**功能目录下不再有
+  `source/`**；
+- 输入按 `feature.needs` 裁：`bank_merge` 只登记流水；`bank_match` 才登记账+流水。
+  所以合并的输入哈希不会被账本变化带跑。
+- 原件是**复制**进来的，不是引用。原文件之后被挪走、改名、改内容，Run 都不受
+  影响；`input.files[].sha256` 记录复制时的内容。
+- 同一条线后续加功能（cleaning 跑完后加 cashflow）并进已有 Run；如果新功能需要
+  新的资料类型，从这次输入补进 Run 的 `source/`，已有功能的输入不变。
 
-原件是**复制**进来的，不是引用。原文件之后被挪走、改名、改内容，job 都不受
-影响；`state.input.sha256` 记录的是复制时的内容。
+#### out/ reviews/ decisions/
 
-页面起跑时会把当前工作区的所有资料按 kind 传给 `create`；任务只使用自己功能
-声明的那几类。所以一个 `bank_merge` 的 job 里可能同时看到 `source/ledger/`
-和 `source/bank/`（同一份混排文件甚至会在两个角色目录各有一份），但合并只读
-`source/bank/`。多出来的角色不影响结果，只是输入清单更完整。
+都在 `features/<功能>/` 下，和旧 job 一样：
 
-#### state.json
+- `out/read/`：`raw.parquet` + `schema.json`；
+- `out/<stage>/`：本阶段中间产物；
+- `out/export/`：最终可下载产物；
+- `reviews/<stage>.request.json`：AI 待办原文；
+- `decisions/<stage>.json`：结论 + `_archive/` 旧结论。
 
-顶层字段：
+#### 旧单功能 job
 
-| 字段 | 含义 |
-|---|---|
-| `job_id` | 运行 id |
-| `schema_version` | 状态文件版本，当前 1 |
-| `feature` / `feature_name` | 功能 id / 中文名 |
-| `created_at` / `updated_at` | 建/最后更新时间 |
-| `input` | 主文件信息；多输入时多 `role` 和 `files[]` |
-| `options` | 映射、`task`、`prepared`、`upstream`、`bank_groups` 等 |
-| `stages` | 每个阶段的状态条目 |
-| `status` | 顶层状态 |
-| `error` | 失败时的阶段名 + 异常 |
+旧布局 `<ws>/jobs/<id>/state.json`（没有 `run.json`）仍然只读兼容：`Job.open`、
+`scan_jobs`、`journal report/next/resume` 都能打开。新起的运行一律用 Run 结构；
+旧 job 不迁移，页面上按 `upstream` 归组显示。
 
-阶段条目常见字段：
+#### 删除
 
-| 字段 | 含义 |
-|---|---|
-| `status` | done / skipped / awaiting / failed / aborted |
-| `hash` | 程序阶段：输入+选项+依赖的哈希；AI 阶段：decision 文件哈希 |
-| `upstream` | AI 阶段的依赖链指纹 |
-| `title` | 阶段标题 |
-| `elapsed` | 程序阶段耗时（秒） |
-| `facts` | 轻量事实：行数、凭证数、模式数、复核条数…… |
-| `artifacts` | 可下载产物路径（下载白名单） |
-| `request` | AI 阶段的待办文件相对路径 |
-| `note` / `error` | 跳过/弃权/失败的说明 |
-| `finished_at` | 完成时间 |
-
-`facts` 只放轻量事实，不放表。表在 `out/`，通过 `artifacts` 或 `ctx.load`
-访问。这是 state 能一直保持几 KB 的原因。
-
-#### out/
-
-按阶段分目录：
-
-- `out/read/`：`raw.parquet` + `schema.json`，所有下游读它，不重新解析原件；
-- `out/analyze/`、`out/clean/`、`out/link/`、`out/judge/` 等：本阶段中间产物；
-- `out/export/`：最终给人下载的结果。
-
-不是所有文件都进 `artifacts`：
-
-- `ctx.save()` 只写文件；
-- 阶段在 `StageResult(artifacts={...})` 里显式登记的才可下载；
-- 下游用的 `contra_rows.parquet`、缓存用的 `state.pkl` 通常不登记。
-
-#### reviews/
-
-`reviews/<stage>.request.json` 是 AI 阶段的待办原文，形状见 §4.6。它包含：
-
-- `stage`、`help`、`key_name`、`value_enum`；
-- `count`、`truncated`；
-- `how_to_submit`；
-- `items[]`（每条至少 `key`）。
-
-待办超过上限时只写前 N 条，`truncated=true`。这不是分页：超出部分本轮不进入
-复核面。要扩大范围，起跑时给更大的 `max_review`（或减少一次账的规模）。
-
-#### decisions/
-
-`decisions/<stage>.json` 是结论文件，形状见 §4.6。它和 request 分开存的原因：
-
-- request 是「问了什么」，decision 是「答了什么」；
-- 重新提交时旧 decision 进 `_archive/`，可以审计；
-- decision 文件哈希进阶段哈希，改了它只重跑下游；
-- 页面、agent、命令行写的是同一份，谁后写谁生效。
-
-`_archive/` 里的文件名带时间戳，不会被业务读取。
+删 Run = 删 `<ws>/jobs/<run_id>/` 整棵树，里面的所有功能运行一起走；不会留下
+指向已删上游的断头 state。`source/` 共享，所以也不会出现“删了上游、下游还留
+一份原件”的半截状态。
 
 ### 5.7 生命周期
 
@@ -1547,26 +1568,27 @@ _storage_jobs/.standalone/<job_id>/ ← 没有工作区
 
 ⑤ 起跑
    browser ──POST /start──▶ journal create
-                            复制文件到 <ws>/jobs/<id>/source
-                            写 state.json
-                            runner 后台 journal resume <id>
+                            复制输入到 <run>/source/<role>/
+                            写 run.json + 计划里的 features/<功能>/
+                            runner 后台 journal resume <run_id>
 
 ⑥ 运行
-   jobflow.advance
-     program 阶段 → out/<stage>
-     AI 阶段     → reviews/<stage>.request.json，状态 awaiting_review
+   jobflow.Run.advance
+     按 plan 逐个功能：
+       program 阶段 → features/<功能>/out/<stage>
+       AI 阶段     → features/<功能>/reviews/<stage>.request.json，整条线 awaiting_review
 
 ⑦ 复核
-   agent/页面 → decisions/<stage>.json
-                → advance 继续 → 下游重算
+   agent/页面 → features/<功能>/decisions/<stage>.json
+                → Run.submit 找到所属功能 → 继续下一个功能/阶段
 
 ⑧ 完成
-   state.status = done
-   产物在 out/export，路径登记在 state.artifacts
+   run.status = done
+   产物在 features/<功能>/out/export，路径登记在各功能 state.artifacts
 
 ⑨ 删除
    删工作区 → 删 <ws>（含 jobs、files、uploads、prepared）
-   删 job   → 只删 <ws>/jobs/<id>
+   删 job   → 删 <ws>/jobs/<run_id> 整条线（所有功能一起走）
 ```
 
 ### 5.8 本机这份目录现在是什么
@@ -1575,20 +1597,26 @@ _storage_jobs/.standalone/<job_id>/ ← 没有工作区
 
 | 位置 | 大小 | 内容 |
 |---|---:|---|
-| `.tasks/` | 0 | 没有工作区 |
+| `.tasks/` | 149 MB | 1 个工作区；4 个旧单功能 job（`state.json`，没有 `run.json`） |
 | `.standalone/` | 约 144 MB | 3 个旧 contra 运行；已按无工作区布局归位 |
 | `.lessons/` | 16 KB | `cleaning.md`、`contra.md`、`entry_test.md` |
 | 根目录旧 job | 0 | 已无根布局 job |
 | 旧 `.incoming/` | 0 | 旧上传残留已清；新上传不再写这里 |
 
-三个 job 都是对方科目分析，`state.options` 里没有 `task`，所以它们在
-`.standalone/`，不属于任何工作区。它们不是垃圾：`state.json` 完整，
-`journal report <job_id>` 能打开，产物也在。只是没有工作区归属。
+`.tasks` 里那 4 个 job 是用户测试留下的**旧单功能 job**（contra、cleaning、
+bank_merge、bank_match 各一个），不是新 Run：它们没有 `run.json`，目录平级。
+新起的运行会写 `run.json + source/ + features/`，一条线一个目录；旧 job 不迁移，
+只读兼容。三个 `.standalone` job 都是对方科目分析，`state.options` 里没有 `task`，
+`state.json` 完整，`journal report <job_id>` 能打开，只是没有工作区归属。
 
 如果你在页面看到「没有工作区」但 `_storage_jobs` 有一堆 `2026...` 目录，
 先看它在哪：**工作区是 `.tasks`，有工作区的运行在 `.tasks/<ws>/jobs`，
 无工作区的运行在 `.standalone`；根目录只留旧布局兼容。**
 ## 6 两条主流程
+
+两条线各自是**一个 Run**：账线 `contra → cleaning → {cashflow, entry_test}`，
+银行线 `bank_merge → bank_match`。起下游时 Run 按 `upstream_required` 自动补前置，
+不需要用户先手工跑上游；现金流的 `--option upstream=` 仍保留给旧 job/手工接。
 
 ### 6.1 账务管线
 
@@ -1795,21 +1823,21 @@ expense summary serial balance`。每行保留来源文件和原行号。
 | 看结果 | 结果页 | `report` | `journal_report` |
 | 记经验 | — | — | `journal_lessons` |
 
-### 7.5 task_id 和 job_id
+### 7.5 task_id 和 run_id
 
-| | 工作区 | 运行 |
+| | 工作区 | 运行（Run） |
 |---|---|---|
 | 形如 | `task_mxiwn47q_xu7l` | `20261205_174227_04c21f` |
-| 生命周期 | 长期，直到删除 | 一次功能执行 |
+| 生命周期 | 长期，直到删除 | 一条功能线的一次尝试 |
 | 谁管理 | 插件 Node | Python jobflow |
-| 存在哪 | `.tasks/<task>/` | `<ws>/jobs/<id>/`；无工作区 `.standalone/<id>/` |
-| 存什么 | 文件、Sheet、Group、prepared、session | source、state、out、reviews、decisions |
-| 删除 | `<ws>` 整棵树（含 jobs） | 只删 `<ws>/jobs/<id>` |
+| 存在哪 | `.tasks/<task>/` | `<ws>/jobs/<run_id>/`；无工作区 `.standalone/<run_id>/` |
+| 存什么 | 文件、Sheet、Group、prepared、session | run.json、source、features/<功能>/{state,out,reviews,decisions} |
+| 删除 | `<ws>` 整棵树（含 jobs） | 删 `<ws>/jobs/<run_id>` 整条线 |
 | 命令行 | 无直接命令 | `create/run/resume/...` |
 
 `journal next task_...` 这类命令会尝试把 task_id 解析成「它最近的一次运行」；
 但两者不是同一个 id，不能混用。看到 `task_...` 时，先想「工作区」；看到
-`2026...` 时，先想「一次运行」。
+`2026...` 时，先想「一条功能线的一次运行」。
 
 ---
 
@@ -1928,19 +1956,19 @@ expense summary serial balance`。每行保留来源文件和原行号。
 | **Decision** | AI 阶段交回的结论 |
 | **Request** | AI 阶段的待办 |
 | **Prepared** | 工作区里解析好的账（raw/schema/combo） |
-| **Upstream** | 固定管线里的上游 job |
-| **Link** | 把上游产物复制进本 job 的阶段 |
+| **Upstream** | 同一条功能线里排在前面的功能运行（Run 的 features 兄弟目录） |
+| **Link** | 把上游产物复制进本功能运行的阶段 |
 | **Gate** | 一类资料的必须字段并集，工作区门槛 |
 | **Signature** | 完整列名排序后的序列化，组的身份 |
 | **Hash** | 阶段输入+选项+依赖的指纹；决定是否重跑 |
-| **Standalone job** | 没有工作区、放在 `.standalone/` 的 job |
+| **Standalone Run** | 没有工作区、放在 `.standalone/` 的一次功能线运行 |
 | **Lesson** | `.lessons/<feature>.md` 里的跨工作区复核经验 |
 
 ### 9.3 十个常见误解
 
-1. **「`task_...` 就是 job_id。」**
-   不是。`task_...` 是工作区，job 是 `2026...`。部分命令会把 task 解析成最近
-   一次运行，但两者不是同一个东西。
+1. **「`task_...` 就是 run_id。」**
+   不是。`task_...` 是工作区，run_id 是 `2026...`（一条功能线的一次运行）。
+   部分命令会把 task 解析成最近一次运行，但两者不是同一个东西。
 
 2. **「Dataset 是磁盘上的一份表。」**
    不是。Dataset 是按 kind 派生出来的视图；磁盘上是 File / Sheet / Group。

@@ -4266,7 +4266,9 @@ window.__ModuleLoader__.load({
         // 已有运行就直接打开最近那个：只认这个任务的，别把别的任务的运行翻出来
         const run = which?.runs?.[id]
         const latest = run?.job_id
-          || (which ? jobs.find((item) => item.feature === id && item.task === which.id)?.job_id : '')
+          || (which ? jobs.find((item) => item.task === which.id
+            && (item.feature === id
+              || (Array.isArray(item.features) && item.features.some((f) => f.id === id))))?.job_id : '')
           || ''
         if (latest) setJobId(latest)
       }
@@ -4423,11 +4425,16 @@ window.__ModuleLoader__.load({
         try {
           // 资料清单 → 输入：kind 就是 jobflow 的角色，一份资料可以有多个文件
           // （12 个月的流水）。后端只管拼 `--input 角色=路径`。
+          // 只传这个功能真正需要的资料：bank_merge 只要流水，别把账也塞进去
+          // （那会让它的输入哈希受账本变化影响，也白复制一份）。
+          const feature = (features || []).find((item) => item.id === featureId)
+          const needed = new Set(feature?.needs || [])
           const inputs = []
           const mappings = {}
           const bankGroups = []
           let bankGroupsReady = true
           for (const dataset of task.datasets || []) {
+            if (needed.size && !needed.has(dataset.kind)) continue
             for (const file of dataset.files || []) {
               inputs.push({ role: dataset.kind, file: file.file, options: file.options })
             }
@@ -4474,7 +4481,10 @@ window.__ModuleLoader__.load({
         // 只列**这个任务**在这份账上跑出来的运行：全局列表里混着别的任务和
         // 命令行留下的一堆运行，看起来就像"任务删了东西还在"
         const tabJobs = task
-          ? jobs.filter((item) => item.feature === currentFeature.id && item.task === task.id)
+          ? jobs.filter((item) => item.task === task.id
+            && (item.feature === currentFeature.id
+              || (Array.isArray(item.features)
+                && item.features.some((f) => f.id === currentFeature.id))))
           : []
         // 这个功能会接谁的结果：功能自己声明（`accepts_upstream`），那份跑完了就接
         const up = (currentFeature.accepts_upstream || [])
@@ -4599,7 +4609,7 @@ window.__ModuleLoader__.load({
       return h(React.Fragment, null,
         h('div', { className: 'jw-card jw-jobcard' },
           h('header', { className: 'jw-jobhead' },
-            h('h3', null, job.feature_name || job.feature),
+            h('h3', null, job.pipeline_name || job.feature_name || job.feature),
             h('span', { className: `jw-status${tone ? ` ${tone}` : ''}` },
               h(Icon, { name: JOB_ICON[job.status] || 'circle', size: 13,
                 className: live ? 'spin' : undefined }),
@@ -4608,6 +4618,16 @@ window.__ModuleLoader__.load({
             h('span', { className: 'jw-mono jw-muted jw-jobid' }, job.job_id),
             h('span', { className: 'jw-muted jw-small' },
               `${job.input?.filename || ''}${job.created_at ? ` · ${job.created_at}` : ''}`)),
+          // 一条功能线的步骤：外层是一个 job，点开能看见它跑到哪一段。
+          // 单功能的老 job 没有 features，不显示这一条。
+          Array.isArray(job.features) && job.features.length > 1
+            && h('div', { className: 'jw-row', style: { flexWrap: 'wrap', marginTop: 8 } },
+              job.features.map((step) => h('span', {
+                key: step.id,
+                className: `jw-chip${step.id === job.feature ? ' on' : ''}`
+                  + `${step.status === 'failed' ? ' bad' : ''}`
+                  + `${step.status === 'awaiting_review' ? ' warn' : ''}`,
+              }, `${step.name || step.id} · ${statusWord(t, step.status)}`))),
           h(Stages, { chain: chain || job.stages || [], t }),
           // 在跑的这一步：把最新一行进度垫在步骤条下面。CPU 上模型识别要
           // 几分钟，只显示一个"正在跑"人会以为卡死了。

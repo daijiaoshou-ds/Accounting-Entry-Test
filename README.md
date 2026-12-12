@@ -183,8 +183,11 @@ pip install -r requirements-train.txt -i https://mirrors.aliyun.com/pypi/simple/
 | **DSH 插件**（审计工作台） | 装 `dsh_plugin/journal-workbench`；左侧边栏一个图标，对话里也有一个页签 | 日常用：传账、看阶段、复核、下载；复核交给这个任务自己的会话 |
 | 命令行 | `journal.bat` / `python journal.py …` | 脚本、批量、agent 直接驱动 |
 
-> 两边读写同一份 `_storage_jobs/.tasks/<task>/jobs/<id>/`：页面上跑到一半关掉，
-> `journal.py next <job_id>` 接着走；反过来也一样。
+> 两边读写同一份 `_storage_jobs/.tasks/<task>/jobs/<run_id>/`：一条功能线的一次
+> 运行是一个 `run_id`（`run.json` + `source/` + `features/` 下的功能运行），
+> 页面上跑到一半关掉，`journal.py next <run_id>` 接着走；反过来也一样。
+> 起下游会自动补前置：点「序时账清洗」会先把「对方科目分析」跑掉并在它的
+> 复核位停下，而不是各建一个平级 job。
 > 旧的 Streamlit（8501）与 FastAPI + React（8502）两套界面已整体移入 `_archive/`，
 > 需要时按 [`_archive/README.md`](_archive/README.md) 取回。
 
@@ -210,8 +213,8 @@ plugin_manager install_bundle
 改 Host 代码（`src/*.js`）要关一次再开插件；改 `client.js` 刷新页面即可。
 细节见 [`dsh_plugin/journal-workbench/README.md`](dsh_plugin/journal-workbench/README.md)。
 
-**账务四个功能串成一条管线。** 顺序是「对方科目分析 → 序时账清洗 → 现金流量表 / 会计分录测试」，
-后一个自动接着前一个的产物，不用手选（同一任务里最近一次跑完的那个）：
+**账务四个功能属于一条功能线，共用一个 Run。** 顺序是「对方科目分析 → 序时账清洗 →
+现金流量表 / 会计分录测试」，Run 按 `upstream_required` 自动补前置，不用先手工跑上游：
 
 - **对方科目排在最前面**，是因为它不需要模型（纯算术穷举）。放在清洗后面的话，
   "只想看看对方科目"也变成了必须先下载模型。
@@ -252,7 +255,7 @@ plugin_manager install_bundle
 |---|---|---|
 | 工作台（左侧边栏） | 人 | 上传、看阶段、**自己改几条**、下载 |
 | `journal_*` 工具 | AI（任务自己的复核会话） | `journal_next` → 判 → `journal_submit` → `journal_report` |
-| `_storage_jobs/` | 两边共用 | 同一份 `state.json` / `decisions`，谁后写谁生效；工作区 job 在 `.tasks/<task>/jobs/`，无工作区在 `.standalone/` |
+| `_storage_jobs/` | 两边共用 | 同一份 `state.json` / `decisions`，谁后写谁生效；功能线 Run 在 `.tasks/<task>/jobs/<run_id>/`（`features/` 下是各功能运行），无工作区在 `.standalone/` |
 
 任务停在复核位时**不会自动叫 AI**（跑功能是跑功能，复核是另一件事）。你在页面上点
 「AI 复核这批」才叫醒这个任务的复核会话；不想复核就点「不复核，直接用」，按原判出
@@ -260,14 +263,14 @@ plugin_manager install_bundle
 
 ```bash
 journal inbox                                  # 有哪些任务在等我
-journal next    <job_id>                       # 下一步 + 待办（含整张凭证的分录）
-journal request <job_id> --offset 20           # 条数多时分页
-journal submit  <job_id> --file d.json --by ai
-journal submit  <job_id> --empty --stage review_bucket   # 这批不用改
-journal report  <job_id>                       # 结果摘要（转述给用户用）
-journal resume  <job_id>                       # 失败/中止后从断点继续
-journal abort   <job_id>                       # 中止（先杀掉进程再调它）
-journal export  <job_id> --dest 输出目录
+journal next    <run_id>                       # 下一步 + 待办（含整张凭证的分录）
+journal request <run_id> --offset 20           # 条数多时分页
+journal submit  <run_id> --file d.json --by ai
+journal submit  <run_id> --empty --stage review_bucket   # 这批不用改
+journal report  <run_id>                       # 结果摘要（转述给用户用）
+journal resume  <run_id>                       # 失败/中止后从断点继续
+journal abort   <run_id>                       # 中止（先杀掉进程再调它）
+journal export  <run_id> --dest 输出目录
 ```
 
 读表与认列**只在加资料时探一次表头**（`journal scan`：只读表头区，按完整列名
@@ -318,17 +321,18 @@ journal export  <job_id> --dest 输出目录
 ### 银行流水合并与匹配
 
 在「审计工作台」里新建工作区，加资料时先传序时账 + 若干份银行流水（多银行、
-同银行多月都可以一次传）。先跑**合并**，再跑**核对**；核对只认合并出来的规范表：
+同银行多月都可以一次传）。**合并在前、核对在后，两者属于同一条银行线**，Run 会
+自动把合并放进 plan，不需要手工指定上游：
 
 ```bash
 journal run 序时账.xlsx --feature bank_merge \
   --input bank=招行1月.xlsx --input bank=招行2月.xlsx --input bank=建行.xlsx
 journal run 序时账.xlsx --feature bank_match \
   --input bank=招行1月.xlsx --input bank=招行2月.xlsx --input bank=建行.xlsx \
-  --option upstream=<合并 job_id>
-journal next <job_id>            # 每条待办：流水 + 候选1/2/3
-journal submit <job_id> --file d.json   # value：未达账项 / 配候选1 / 配候选2 / 配候选3
-journal report <job_id>          # 匹配数、AI 指认、两侧未匹配、产物路径
+  # 同一个工作区、同一条银行线：Run 自动补 bank_merge
+journal next <run_id>           # 每条待办：流水 + 候选1/2/3
+journal submit <run_id> --file d.json   # value：未达账项 / 配候选1 / 配候选2 / 配候选3
+journal report <run_id>         # 匹配数、AI 指认、两侧未匹配、产物路径
 ```
 
 - 每份流水的 sheet / 表头行 / 映射可以按 `文件!sheet` 确认：
@@ -383,7 +387,7 @@ journal report <job_id>          # 匹配数、AI 指认、两侧未匹配、产
 │   ├── src/                        #   HTTP 路由 / 后台跑 / 叫醒 / 任务存储
 │   └── locale/                     #   中英文案
 │
-├── jobflow/                    # 编排层：Stage(program|ai) / Job / state / decision / CLI
+├── jobflow/                    # 编排层：Run（一条功能线）/ Job（功能阶段机）/ CLI
 ├── features/                   # 六个功能，每个目录自包含
 │   ├── contra/                 #   对方科目分析（穷举 + 奥卡姆排序）
 │   ├── cleaning/               #   接对方科目 → 读表/分类/复核桶 → 写回
@@ -406,7 +410,7 @@ journal report <job_id>          # 匹配数、AI 指认、两侧未匹配、产
 ├── case/ training_case/        # 样例账 / 训练样例
 │
 ├── _dev/tests/                 # 回归测试（渲染、jobflow、各功能）
-├── _storage_jobs/              # .tasks/<ws>/jobs 与 .standalone 运行（本地，不入 git）
+├── _storage_jobs/              # .tasks/<ws>/jobs/<run>（run.json+features）与 .standalone（本地，不入 git）
 ├── _archive/                   # 旧框架（本地，不入 git，见 _archive/README.md）
 │
 └── docs/                       # 文档（按性质分四类，见 docs/README.md）

@@ -271,6 +271,72 @@ def accepts_upstream(feature_id: str) -> Tuple[str, ...]:
 
 
 # ============================================================================
+# 功能线：一次运行要补哪些前置
+# ============================================================================
+#
+# 依赖关系是 DAG，但运行单位是**一条线的一次尝试**：从目标功能往上把
+# `upstream_required` 闭包补齐。账线是 contra → cleaning → {cashflow, entry_test}，
+# 银行线是 bank_merge → bank_match；两条线互不依赖，各自一个 Run。
+
+def ancestors(feature_id: str) -> List[str]:
+    """目标功能 + 它所有硬依赖，按拓扑顺序（上游在前，目标在最后）。
+
+    软依赖（`upstream_optional`）不在这里：有就接、没有也能跑，不挡起跑。
+    """
+    order: List[str] = []
+    seen: set[str] = set()
+
+    def visit(fid: str) -> None:
+        if fid in seen:
+            return
+        seen.add(fid)
+        decl = get(fid)
+        for dep in decl.upstream_required:
+            visit(dep)
+        order.append(fid)
+
+    visit(str(feature_id or "").strip())
+    return order
+
+
+def roots(feature_id: str) -> List[str]:
+    """这条线的根功能（没有硬依赖的那些）。"""
+    decls = [get(fid) for fid in ancestors(feature_id)]
+    return [d.id for d in decls if not d.upstream_required]
+
+
+def pipeline_of(feature_id: str) -> str:
+    """线的稳定标识：根功能 id。多个根时用 `+` 拼起来（目前没有）。"""
+    root_ids = roots(feature_id)
+    if not root_ids:
+        return str(feature_id or "").strip()
+    return "+".join(sorted(root_ids))
+
+
+def plan_for(feature_id: str) -> List[str]:
+    """起这个功能要跑的功能清单（含目标）。"""
+    return ancestors(feature_id)
+
+
+def merge_plan(existing: Iterable[str], target: str) -> List[str]:
+    """把目标闭包并进已有计划，保持拓扑顺序。"""
+    order: List[str] = []
+    seen: set[str] = set()
+
+    def visit(fid: str) -> None:
+        if fid in seen:
+            return
+        seen.add(fid)
+        for dep in get(fid).upstream_required:
+            visit(dep)
+        order.append(fid)
+
+    for fid in list(existing) + ancestors(target):
+        visit(fid)
+    return order
+
+
+# ============================================================================
 # 门槛：每类资料的必须字段 = 所有要这类资料的功能的 required 并集
 # ============================================================================
 

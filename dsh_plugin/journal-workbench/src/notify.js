@@ -269,7 +269,8 @@ function reviewText(state, stage, count, { jobsDir, lessons, request, layout } =
   const title = state.stages?.[stage]?.title || stage
   const task = state?.options?.task || ''
   const size = ledgerSize(state)
-  const dir = findJobDir(jobsDir, state.job_id || '')
+  const dir = state.feature_dir
+    || findJobDir(jobsDir, state.job_id || '')
     || join(jobsDir || '', state.job_id || '')
   const requestPath = join(dir, 'reviews', `${stage}.request.json`)
   const buckets = bucketTable(layout, request?.value_enum || [])

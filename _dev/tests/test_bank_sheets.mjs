@@ -147,7 +147,8 @@ const run = async () => {
     task: task.id,
     inputs,
   }, null)
-  const statePath = join(jobs, '.tasks', task.id, 'jobs', merged.job_id, 'state.json')
+  const statePath = join(jobs, '.tasks', task.id, 'jobs', merged.job_id,
+    'features', 'bank_merge', 'state.json')
   const state = JSON.parse(readFileSync(statePath, 'utf8'))
   const bankOptions = state.options?.bank_options || {}
   check(bankOptions['建行.xlsx!1月']?.header_row === 3,

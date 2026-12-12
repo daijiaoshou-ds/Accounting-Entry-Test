@@ -21,8 +21,8 @@ if str(REPO_ROOT) not in sys.path:
 JOBS_DIR = Path(os.getenv("JOURNAL_JOBS_DIR", str(REPO_ROOT / "_storage_jobs")))
 
 # 运行目录的层级：
-#   有工作区：<jobs>/.tasks/<task>/jobs/<job_id>/
-#   无工作区：<jobs>/.standalone/<job_id>/   （命令行 / agent 直接跑）
+#   有工作区：<jobs>/.tasks/<task>/jobs/<run_id>/（run.json + source + features/）
+#   无工作区：<jobs>/.standalone/<run_id>/
 # 根目录下直接放 job 是旧布局，读取时仍兼容。
 TASKS_DIR = ".tasks"
 STANDALONE_DIR = ".standalone"

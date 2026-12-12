@@ -25,7 +25,7 @@ tools/train/     只在重训时用：微调循环、训练数据、分词可视
 
 journal_io/      数据契约：字段字典、Journal 多视图、读写引擎
 accounting_domain/  会计口径：货币资金/损益类/期末结转等常量 + 一级科目别名表与归一化
-jobflow/         阶段机：Stage(program|ai) / Job / state / decision
+jobflow/         编排层：Run（一条功能线）/ Job（功能阶段机）/ state / decision
 dsh_plugin/      插件包（JS + 一个表格预览脚本）
 ```
 
@@ -167,19 +167,21 @@ review-guide.md  AI 复核指导（候选怎么读、什么情况判未达）
 
 ```
 用户传账
-  └─ jobflow 建任务：_storage_jobs/.tasks/<task>/jobs/<id>/source/ 存原件，
-       state.json 记 sha256（无工作区的运行在 .standalone/<id>/）
-       └─ （可选）配账：解析一次，落 prepared/（raw.parquet + schema.json），
-            顺带做一级科目归一（`accounting_domain/`）并报出对不上的写法
-            └─ read       core/ledger/read.py      载入账 + 一级科目归一 + 校验字段契约
-                 └─ link  features/cleaning/stages.py   接对方科目分析（可选，行表留给下游）
-                      └─ clean  core/ledger/classify.py  模型判桶 + 四类硬约束
-                           │     产物：out/clean/result.parquet（行级）
-                           │           out/clean/detail.parquet（凭证级）
-                           └─ review_bucket  core/ledger/review.py   按业务等价组出待办
-                                │  decisions/review_bucket.json ← agent 交结论
-                                └─ export  features/cleaning/stages.py
-                                     产物：out/export/<账名>_业务分类.xlsx
+  └─ jobflow 建功能线运行：_storage_jobs/.tasks/<task>/jobs/<run_id>/
+       ├─ run.json 记计划（contra → cleaning …），source/ 只存一份原件
+       │  （无工作区的运行在 .standalone/<run_id>/）
+       └─ features/<功能>/ 下才是原来的 Job：
+            └─ （可选）配账：解析一次，落 prepared/（raw.parquet + schema.json），
+                 顺带做一级科目归一（`accounting_domain/`）并报出对不上的写法
+                 └─ read       core/ledger/read.py      载入账 + 一级科目归一 + 校验字段契约
+                      └─ link  features/cleaning/stages.py   接对方科目分析（可选，行表留给下游）
+                           └─ clean  core/ledger/classify.py  模型判桶 + 四类硬约束
+                                │     产物：out/clean/result.parquet（行级）
+                                │           out/clean/detail.parquet（凭证级）
+                                └─ review_bucket  core/ledger/review.py   按业务等价组出待办
+                                     │  decisions/review_bucket.json ← agent 交结论
+                                     └─ export  features/cleaning/stages.py
+                                          产物：out/export/<账名>_业务分类.xlsx
 ```
 
 复核待办是按「业务等价组」给的：同科目组合、摘要去数字后相同的凭证压成一组，
@@ -245,7 +247,7 @@ review-guide.md  AI 复核指导（候选怎么读、什么情况判未达）
 
 | 项 | 状态 |
 |---|---|
-| 运行目录 `<ws>/jobs/<id>/` | 内部结构不变（`source/` `out/` `reviews/` `decisions/` `state.json`）；`prepared/` 在工作区层，不在 job 里；旧根布局仍只读兼容 |
+| 运行目录 `<ws>/jobs/<run_id>/` | 外层是 `run.json` + 一份 `source/` + `features/<功能>/`；功能内部仍是 `out/` `reviews/` `decisions/` `state.json`；`prepared/` 在工作区层，不在 job 里；旧根布局仍只读兼容 |
 | `state.json` / `decisions/*.json` 格式 | 不变，历史任务可以照旧 `report` / `next` / `resume` |
 | 阶段 id 与顺序 | 不变（`read` `link` `clean` `review_bucket` `export` 等） |
 | 命令行与插件接口 | 不变（`journal.py` 子命令、`journal_*` 工具、`/plugin/journal/*`） |

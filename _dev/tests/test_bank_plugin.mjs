@@ -146,8 +146,9 @@ const run = async () => {
                         JOURNAL_BANK_LIB: join(work, 'bank_lib') }, encoding: 'utf8' })
   let proc = resumeJob(merged.job_id)
   check(proc.status === 0, `合并 resume 失败：${proc.stderr?.slice(-400)}`)
-  const mergedState = JSON.parse(readFileSync(
-    join(jobs, '.tasks', task.id, 'jobs', merged.job_id, 'state.json'), 'utf8'))
+  const childStatePath = (runId, feature) => join(
+    jobs, '.tasks', task.id, 'jobs', runId, 'features', feature, 'state.json')
+  const mergedState = JSON.parse(readFileSync(childStatePath(merged.job_id, 'bank_merge'), 'utf8'))
   check(mergedState.status === 'done',
     `合并应跑完：${mergedState.status} ${mergedState.error || ''}`)
 
@@ -162,11 +163,10 @@ const run = async () => {
   check(Boolean(started.job_id), `没建出任务：${JSON.stringify(started)}`)
   check(runner.started.length === 2, '两次起跑都该交给后台执行')
 
-  const state = JSON.parse(readFileSync(
-    join(jobs, '.tasks', task.id, 'jobs', started.job_id, 'state.json'), 'utf8'))
+  const state = JSON.parse(readFileSync(childStatePath(started.job_id, 'bank_match'), 'utf8'))
   check((state.input.files || []).length === 2,
     `state 里应有两份输入：${JSON.stringify(state.input)}`)
-  check(String(state.options?.upstream || '') === merged.job_id,
+  check(String(state.options?.upstream || '').startsWith(merged.job_id),
     `核对没接上合并结果：${state.options?.upstream}`)
 
   // 后台执行在测试里同步跑：直接 resume 到第一个复核位
@@ -178,7 +178,7 @@ const run = async () => {
   check(proc.status === 0, `resume 失败：${proc.stderr?.slice(-400)}`)
 
   const reqPath = join(jobs, '.tasks', task.id, 'jobs', started.job_id,
-    'reviews', 'review_unmatched.request.json')
+    'features', 'bank_match', 'reviews', 'review_unmatched.request.json')
   check(existsSync(reqPath), '没停在 review_unmatched（没有待办文件）')
   if (!existsSync(reqPath)) return
   const request = JSON.parse(readFileSync(reqPath, 'utf8'))
@@ -200,7 +200,7 @@ const run = async () => {
   check(proc.status === 0, `提交后 resume 失败：${proc.stderr?.slice(-400)}`)
 
   const finalState = JSON.parse(readFileSync(
-    join(jobs, '.tasks', task.id, 'jobs', started.job_id, 'state.json'), 'utf8'))
+    childStatePath(started.job_id, 'bank_match'), 'utf8'))
   check(finalState.status === 'done', `任务应跑完：${finalState.status} ${finalState.error || ''}`)
   const output = (finalState.stages?.export?.artifacts || {}).result
   check(output && existsSync(output), `没导出结果：${output}`)

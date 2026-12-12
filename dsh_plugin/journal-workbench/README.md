@@ -2,7 +2,13 @@
 
 把 `Accounting-Entry-Test` 仓库里的 `journal` 命令行接到 DSH：程序阶段照常跑，
 **AI 复核由当前会话的 agent 完成**，产物回到项目自己的
-`_storage_jobs/.tasks/<task>/jobs/<id>/`（没有工作区的运行在 `.standalone/<id>/`）。
+`_storage_jobs/.tasks/<task>/jobs/<run_id>/`（一条功能线的一次运行；没有工作区的
+运行在 `.standalone/<run_id>/`）。
+
+一次运行是一个 **功能线**：`run.json` 记计划，`source/` 只存一份输入，
+`features/<功能>/` 下才是各功能自己的 `state.json` / `reviews` / `decisions` / `out`。
+起下游会自动补前置（起 cleaning 先跑 contra），一个 `run_id` 一个报告，
+不再给每个功能各建一个平级 job。
 
 两半，同一个操作层：
 
@@ -17,7 +23,7 @@
 
 | 事 | 归谁 |
 |---|---|
-| 状态机、幂等、重跑范围 | `jobflow`（`_storage_jobs/.tasks/<task>/jobs/<id>/state.json`） |
+| 状态机、幂等、重跑范围 | `jobflow`（`_storage_jobs/.tasks/<task>/jobs/<run_id>/features/<功能>/state.json`；外层 `run.json` 记计划与当前停在哪） |
 | 判桶、编表、读写 Excel | `features/*` 的阶段实现 |
 | **东西在哪**（模型目录、桶表、复核指导、任务目录） | `journal env`（`jobflow/cli.py`）：插件问一次、缓存，不自己拼路径 |
 | 「怎么想」这一步 | 当前会话的 agent（插件不接模型 API） |
@@ -188,7 +194,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 |---|---|
 | `journal_features` | 先看有哪些功能、每个功能的阶段链与必需字段 |
 | `journal_inspect` | 读一份表：列名/建议映射/缺哪些必需字段；`kind` 决定按哪套字段看。表头不在第一行会自动探，`sheet`/`header_row` 可指定（与页面同一条路）；两个输入的功能把流水放 `bank` 一次看两份 |
-| `journal_start` | 建任务并后台跑，立刻返 `job_id`；同一任务的现金流自动接最近一次清洗，`bank_match` 自动接最近一次合并，也可显式 `upstream=<job_id>`；银行流水用 `bank`（可重复）/ `bank_options` 传，每张的 sheet/表头行/映射按 `文件!sheet`（或 `文件名`、`sheet名`）给——逐张都给全了，合并就照它读，不再探表头；配不上的账号用 `pairing`（账号 → 科目）指一次 |
+| `journal_start` | 建**一条功能线运行**并后台跑，立刻返 `run_id`；按 `upstream_required` 自动补前置（起 cleaning 先跑 contra），一个功能停在复核位、提交后继续下一个；同一条线上加功能并进已有 Run。银行流水用 `bank`（可重复）/ `bank_options` 传，每张的 sheet/表头行/映射按 `文件!sheet`（或 `文件名`、`sheet名`）给——逐张都给全了，合并就照它读，不再探表头；配不上的账号用 `pairing`（账号 → 科目）指一次 |
 | `journal_next` | 给 `job_id` → 阶段链 + **待办全貌**（组数/张数、桶与置信度分布）+ 本次 `limit` 条（带整张凭证的分录）；不给 → 列在等的任务 |
 | `journal_todos` | **只读**翻页（offset/limit）：把 100 多条待办一次读完，不改变任务状态，也不用先交前一批 |
 | `journal_submit` | 交一批结论（或 `waive` 不改），然后后台继续 |

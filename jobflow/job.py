@@ -1,8 +1,10 @@
 # -*- coding: utf-8 -*-
-"""Job：一个任务 = 磁盘上一个目录 + 一份 state.json。
+"""Job：一个功能运行 = 磁盘上一个目录 + 一份 state.json。
 
-有工作区的 job 在 `<jobs>/.tasks/<task>/jobs/<id>/`；没有工作区的命令行/agent
-运行在 `<jobs>/.standalone/<id>/`。旧根布局 `<jobs>/<id>/` 仍能打开。
+它是功能线 Run 的内层：有工作区的外层 Run 在
+`<jobs>/.tasks/<task>/jobs/<run_id>/`，功能运行在它的 `features/<功能>/`；
+没有工作区的命令行/agent 运行在 `<jobs>/.standalone/<run_id>/features/<功能>/`。
+旧根布局 `<jobs>/<id>/` 和旧的单功能 job 仍能打开。
 
 run/next/submit 的语义：
 
@@ -260,13 +262,21 @@ class Job:
                inputs=None,
                options: Optional[Dict[str, Any]] = None,
                root: Optional[str | Path] = None,
-               job_id: Optional[str] = None) -> "Job":
+               job_id: Optional[str] = None,
+               parent: Optional[str | Path] = None,
+               source_root: Optional[str | Path] = None,
+               folder: Optional[str] = None) -> "Job":
         """建任务：把原件复制进任务目录。
 
         Args:
             source: 主输入（老调用方的位置参数）。
             inputs: 角色化输入 `{role: path | [path, ...]}`。源文件给了
                 `source` 就归到域的主角色；显式多输入时，域声明的每个角色都必须有。
+            parent: 直接指定父目录（功能线 Run 的 `features/`）。
+            source_root: 输入快照已经在别处（Run 的 `source/`），这里只登记
+                相对路径、不再复制。给了它时 `inputs` 必须都在这棵目录下。
+            folder: 目录名；默认用 job_id。功能线里用 feature id 当目录名，
+                job_id 仍是全局唯一的运行号。
         """
         from features import get as get_feature
 
@@ -300,18 +310,37 @@ class Job:
         total = sum(len(v) for v in provided.values())
         jid = job_id or _new_id()
         options_value = dict(options or {})
-        parent = _job_parent(task=str(options_value.get("task") or ""), root=root)
-        path = parent / jid
+        if parent is not None:
+            path_parent = Path(parent)
+        else:
+            path_parent = _job_parent(task=str(options_value.get("task") or ""),
+                                      root=root)
+        path = path_parent / (folder or jid)
         path.mkdir(parents=True, exist_ok=False)
-        source_dir = path / "source"
-        source_dir.mkdir()
+        source_root_path = Path(source_root) if source_root is not None else None
+        if source_root_path is not None:
+            source_root_path.mkdir(parents=True, exist_ok=True)
+            source_dir = source_root_path
+        else:
+            source_dir = path / "source"
+            source_dir.mkdir()
         (path / "out").mkdir()
         (path / "reviews").mkdir()
         (path / "decisions").mkdir()
 
         def _store(target: Path, src: Path) -> Dict[str, Any]:
-            shutil.copy2(src, target)
-            return {"file": str(target.relative_to(path)).replace("\\", "/"),
+            if source_root_path is not None:
+                # 功能线共享一份输入快照：这里不复制，只登记相对路径。
+                # 输入必须在 source_root 下；不在就报错，避免悄悄多一份。
+                src_resolved = src.resolve()
+                root_resolved = source_root_path.resolve()
+                if src_resolved != root_resolved and root_resolved not in src_resolved.parents:
+                    raise ValueError(
+                        f"输入 {src} 不在功能线的 source 目录 {source_root_path} 下")
+                target = src
+            else:
+                shutil.copy2(src, target)
+            return {"file": str(os.path.relpath(target, path)).replace("\\", "/"),
                     "filename": src.name,
                     "sha256": _sha_file(target), "bytes": target.stat().st_size}
 
@@ -329,7 +358,8 @@ class Job:
             for role in ordered:
                 bucket = provided.get(role) or []
                 folder = source_dir / role
-                folder.mkdir(parents=True, exist_ok=True)
+                if source_root_path is None:
+                    folder.mkdir(parents=True, exist_ok=True)
                 used: Dict[str, int] = {}
                 for src in bucket:
                     name = src.name
@@ -339,7 +369,8 @@ class Job:
                         name = f"{stem}_{used[name]}.{suffix}" if dot else f"{name}_{used[name]}"
                     else:
                         used[name] = 0
-                    stored = _store(folder / name, src)
+                    target = src if source_root_path is not None else folder / name
+                    stored = _store(target, src)
                     entries.append({"role": role, **stored})
             main = next((e for e in entries if e["role"] == primary), entries[0])
             input_state = {**{k: main[k] for k in _INPUT_FIELDS},
@@ -382,7 +413,11 @@ class Job:
 
     @staticmethod
     def _find(base: Path, job_id: str) -> Path:
-        """在一个 jobs 根下按 id 找 job 目录（新层级 + 旧根布局）。"""
+        """在一个 jobs 根下按 id 找 job 目录（新层级 + 旧根布局）。
+
+        功能线里的功能运行在 `<run>/features/<feature>/`；按 child job_id
+        也要找得到（复核工具、旧调用方都可能只拿到它）。
+        """
         direct = base / job_id
         if (direct / "state.json").is_file():
             return direct
@@ -395,6 +430,28 @@ class Job:
                 candidate = workspace / JOBS_SUBDIR / job_id
                 if (candidate / "state.json").is_file():
                     return candidate
+        # 功能线里的 feature run：目录名是 feature id，job_id 在 state 里
+        for features in (base / STANDALONE_DIR).glob("*/features"):
+            for candidate in features.iterdir():
+                sp = candidate / "state.json"
+                if not sp.is_file():
+                    continue
+                try:
+                    if read_json(sp).get("job_id") == job_id:
+                        return candidate
+                except (OSError, ValueError):
+                    continue
+        if tasks.is_dir():
+            for features in tasks.glob("*/" + JOBS_SUBDIR + "/*/features"):
+                for candidate in features.iterdir():
+                    sp = candidate / "state.json"
+                    if not sp.is_file():
+                        continue
+                    try:
+                        if read_json(sp).get("job_id") == job_id:
+                            return candidate
+                    except (OSError, ValueError):
+                        continue
         return direct
 
     def save(self) -> None:
@@ -410,7 +467,7 @@ class Job:
 
     # 这些选项只影响"复核面"（取多少条）或者只是归属标记，不影响业务产物 →
     # 不进哈希，否则改一下 max_review、换一个任务建同一份账，都会把清洗重跑一遍。
-    _HASH_IGNORED_OPTIONS = ("max_review", "task")
+    _HASH_IGNORED_OPTIONS = ("max_review", "task", "run")
 
     def _hashed_options(self) -> Dict[str, Any]:
         return {k: v for k, v in (self.state.get("options") or {}).items()

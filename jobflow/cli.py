@@ -5,17 +5,18 @@
     journal env                            东西在哪：仓库 / 任务目录 / 模型 / 桶表 / 复核口径
     journal inspect "序时账.xlsx"            读表：列名 + 建议映射 + 缺哪些必需字段
     journal create "序时账.xlsx" --feature cleaning
-                                           只建任务（后台起任务时先拿 job_id）
+                                           只建功能线运行（后台起任务时先拿 run_id）
     journal run  "序时账.xlsx" --feature cashflow
+                                           建一条功能线并跑到第一个 AI 阶段
     journal inbox                          有哪些任务在等 AI（agent 一进来先看这个）
-    journal next <job_id>                  下一步 + 待办条目（内联，最多 30 条）
-    journal request <job_id>               分页取待办（条数多时用）
-    journal submit <job_id> --file decisions.json [--by ai|human]
-    journal report <job_id>                结果摘要（跑完之后给用户看）
-    journal status <job_id>
-    journal resume <job_id>                失败修好后继续
-    journal abort  <job_id>                中止（先杀进程再调它）
-    journal export <job_id> [--dest 路径]   取出产物
+    journal next <run_id>                  下一步 + 待办条目（内联，最多 30 条）
+    journal request <run_id>               分页取待办（条数多时用）
+    journal submit <run_id> --file decisions.json [--by ai|human]
+    journal report <run_id>                结果摘要（跑完之后给用户看）
+    journal status <run_id>
+    journal resume <run_id>                失败修好后继续
+    journal abort  <run_id>                中止（先杀进程再调它）
+    journal export <run_id> [--dest 路径]   取出产物
     journal bank-lib                       银行流水全局库：表头映射 / 词级别名 / 账号台账
 
 约定：stdout 只输出**单行 JSON**（前缀 `RESULT `），进度走 stderr。
@@ -588,34 +589,44 @@ def cmd_alias(args) -> Dict[str, Any]:
 
 
 def cmd_create(args) -> Dict[str, Any]:
-    """只建任务，不往下跑（跑用 `journal resume <id>`）。
+    """只建一条功能线运行，不往下跑（跑用 `journal resume <id>`）。
 
     给"后台起任务"的调用方用（插件、脚本）：先拿到 job_id，才能在它跑的同时
     查状态、看进度。`run` 会一直阻塞到第一个 AI 阶段，拿不到中间的 id。
+
+    `create` 会按功能声明的 `upstream_required` 自动补前置：起 cleaning 会
+    把 contra 放进同一条 Run 的计划里，不再建两个平级 job。
     """
-    from jobflow import Job
+    from jobflow import Run
 
     options = _parse_options(args)
     inputs = _parse_inputs(args)
     source = _source_or_upstream(args.file, options, args.feature, inputs)
-    job = Job.create(args.feature, source, inputs=inputs, options=options, root=args.root)
-    return {"ok": True, "job_id": job.id, "dir": str(job.dir),
-            "feature": job.state["feature"],
-            "feature_name": job.state.get("feature_name"),
-            "status": job.status, "input": job.state.get("input"),
-            "inputs": job.input_entries}
+    run = Run.create(args.feature, source, inputs=inputs, options=options,
+                     root=args.root)
+    target = (run.state.get("features") or {}).get(args.feature) or {}
+    return {"ok": True, "job_id": run.id, "run_id": run.id, "dir": str(run.dir),
+            "feature": args.feature,
+            "feature_name": target.get("name") or run.state.get("pipeline_name"),
+            "pipeline": run.pipeline,
+            "pipeline_name": run.state.get("pipeline_name"),
+            "status": run.status, "input": run.state.get("input"),
+            "inputs": (run.state.get("input") or {}).get("files") or [],
+            "plan": run.plan, "features": run.features}
 
 
 def cmd_run(args) -> Dict[str, Any]:
-    from jobflow import Job
+    from jobflow import Run
 
     options = _parse_options(args)
     inputs = _parse_inputs(args)
     source = _source_or_upstream(args.file, options, args.feature, inputs)
-    job = Job.create(args.feature, source, inputs=inputs, options=options, root=args.root)
-    _log(f"任务 {job.id}（{job.feature.name}）")
-    payload = job.advance(log=_log if not args.quiet else None)
-    payload["dir"] = str(job.dir)
+    run = Run.create(args.feature, source, inputs=inputs, options=options,
+                     root=args.root)
+    _log(f"功能线 {run.id}（{run.state.get('pipeline_name')}）："
+         f"{' → '.join(run.plan)}")
+    payload = run.advance(log=_log if not args.quiet else None)
+    payload["dir"] = str(run.dir)
     return payload
 
 
@@ -641,14 +652,21 @@ def cmd_inbox(args) -> Dict[str, Any]:
 
 
 def _open_job(raw: str):
-    """按 job_id 打开；给的是页面上的任务号（task_…）就找它最近的一次运行。"""
-    from jobflow import Job, scan_jobs
+    """按运行号打开：先找功能线 Run，再找老的单功能 job。
+
+    给的是页面上的任务号（task_…）就找它最近的一次运行。
+    """
+    from jobflow import Job, Run, scan_jobs
+    try:
+        return Run.open(raw)
+    except FileNotFoundError:
+        pass
     try:
         return Job.open(raw)
     except FileNotFoundError:
         hits = [r for r in scan_jobs() if str(r.get("task") or "") == raw]
         if hits:
-            return Job.open(hits[0]["job_id"])
+            return _open_job(hits[0]["job_id"])
         raise SystemExit(
             f"找不到任务 {raw}；如果这是页面上的任务号（task_…），先 journal inbox "
             "看它对应的 job_id") from None
@@ -690,11 +708,44 @@ def cmd_report(args) -> Dict[str, Any]:
 
     和 `status` 的区别：status 讲阶段，report 讲**结果**（规模、桶分布、
     置信度、待复核、产物路径），且不带待办条目。
+
+    功能线 Run 会按功能各给一份 `results`；`result` 仍是最后一个跑完的
+    程序阶段（兼容老的调用方）。
     """
     job = _open_job(args.job)
     s = job.summary()
 
-    # 结果事实：取最后一个跑完的程序阶段（通常是 export），去掉内部文件清单
+    if hasattr(job, "plan") and hasattr(job, "feature_job"):
+        results: List[Dict[str, Any]] = []
+        result: Dict[str, Any] = {}
+        for fid in job.plan:
+            if not (job.feature_dir(fid) / "state.json").is_file():
+                continue
+            child = job.feature_job(fid)
+            one: Dict[str, Any] = {}
+            for st in reversed(child.feature.stages):
+                if st.actor != "program":
+                    continue
+                if child.stage_state(st.id).get("status") != "done":
+                    continue
+                f = dict(child.stage_facts(st.id))
+                f.pop("files", None)
+                if f:
+                    one = f
+                    break
+            if one:
+                result = one
+            results.append({
+                "feature": fid,
+                "feature_name": child.feature.name,
+                "status": child.status,
+                "result": one,
+                "outputs": child.outputs(),
+            })
+        nxt = job.next_action(with_items=False).get("next")
+        return {"ok": True, **s, "result": result, "results": results, "next": nxt}
+
+    # 老的单功能 job
     result: Dict[str, Any] = {}
     for st in reversed(job.feature.stages):
         if st.actor != "program":
@@ -717,8 +768,7 @@ def cmd_status(args) -> Dict[str, Any]:
 
 
 def cmd_resume(args) -> Dict[str, Any]:
-    from jobflow import Job
-    job = Job.open(args.job)
+    job = _open_job(args.job)
     job.state["status"] = "running"
     job.state["error"] = None
     job.save()
@@ -732,14 +782,11 @@ def cmd_abort(args) -> Dict[str, Any]:
     aborted 是不够的：还在跑的 python 进程会继续写 state.json，反过来覆盖掉。
     所以正确的顺序是**先杀进程、再 abort**。
     """
-    from jobflow import Job
-
-    job = Job.open(args.job)
+    job = _open_job(args.job)
     return job.abort(reason=(args.reason or "已中止"))
 
 
 def cmd_submit(args) -> Dict[str, Any]:
-    from jobflow import Job
     if args.empty:
         doc = {"stage": args.stage, "decisions": [], "waive": True}
         if not doc["stage"]:
@@ -755,11 +802,13 @@ def cmd_submit(args) -> Dict[str, Any]:
     # 谁交的写进 decision（幂等键之外的审计信息）。agent 交的与人在网页上改的
     # 结论混在一起时，事后要能分开看。
     doc.setdefault("by", args.by)
+    if getattr(args, "feature", ""):
+        doc["feature"] = args.feature
     for d in doc.get("decisions") or []:
         if isinstance(d, dict):
             d.setdefault("by", args.by)
 
-    job = Job.open(args.job)
+    job = _open_job(args.job)
     # `--no-advance`：只落盘结论，不往下跑。给"交完结论就得立刻回话"的调用方用
     # （插件/HTTP 要同步返回采纳了几条，而下游可能是几分钟的分类）。
     payload = job.submit(doc, log=_log if not args.quiet else None,
@@ -769,13 +818,15 @@ def cmd_submit(args) -> Dict[str, Any]:
 
 
 def cmd_export(args) -> Dict[str, Any]:
-    from jobflow import Job
-
-    job = Job.open(args.job)
+    job = _open_job(args.job)
     outputs = job.outputs()
     key = args.kind or "result"
+    if getattr(args, "feature", ""):
+        key = f"{args.feature}:{key}"
     if key not in outputs:
-        done = [s for s in job.feature.stages if s.id == "export"]
+        done = False
+        if hasattr(job, "feature"):
+            done = any(s.id == "export" for s in job.feature.stages)
         return {"ok": False, "status": job.status,
                 "error": f"没有产物 {key!r}（任务状态：{job.status}）"
                          + ("，先跑完 export" if done else ""),
@@ -972,6 +1023,7 @@ def build_parser() -> argparse.ArgumentParser:
     rq = sub.add_parser("request", help="分页取待办")
     rq.add_argument("job")
     rq.add_argument("--stage", help="默认当前等待复核的阶段")
+    rq.add_argument("--feature", help="功能线运行里，待办属于哪个功能")
     rq.add_argument("--offset", type=int, default=0)
     rq.add_argument("--limit", type=int, default=50)
     rq.add_argument("--pretty", action="store_true")
@@ -989,6 +1041,7 @@ def build_parser() -> argparse.ArgumentParser:
     b.add_argument("--file", help="decision 文件")
     b.add_argument("--empty", action="store_true", help="这批没有要改的（空结论）")
     b.add_argument("--stage", help="--empty 时指定阶段")
+    b.add_argument("--feature", help="功能线运行里，结论属于哪个功能（阶段同名时用）")
     b.add_argument("--by", default="ai", choices=("ai", "human"),
                    help="谁交的结论（记进 decision，便于事后区分）")
     b.add_argument("--no-advance", action="store_true",
@@ -1009,6 +1062,7 @@ def build_parser() -> argparse.ArgumentParser:
     e = sub.add_parser("export", help="取出产物")
     e.add_argument("job")
     e.add_argument("--kind", default="result")
+    e.add_argument("--feature", help="功能线运行里取哪个功能的产物")
     e.add_argument("--dest", help="复制到这里（目录或文件路径）")
     e.add_argument("--pretty", action="store_true")
     return p
