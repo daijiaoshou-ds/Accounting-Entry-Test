@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
 /** 页面用的一条 JSON 路由。前缀取长一点的固定串，撞不上 SPA 的 fallback。 */
@@ -31,7 +31,7 @@ const MIME = {
  * 中间那一层逻辑不用写两遍。
  *
  * 安全边界只有一条：**不信任浏览器传来的路径**。下载只认 `state.json` 里登记过的
- * 产物（`resolveDownload`），上传只写进 `_storage_jobs/.incoming/`。
+ * 产物（`resolveDownload`），上传只写进当前工作区的 `<ws>/uploads/`。
  */
 export function registerRoutes(ctx, { ops, settings, env, tasks, preview }) {
   const server = ctx.get('webServer')
@@ -212,9 +212,10 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
       }
       if (route === '/start') {
         const value = await ops.startRaw(payload, who)
-        // 上传的临时文件（可能不止一份）在 create 之后就没人用了
+        // 从工作区起跑时 inputPaths 是工作区 files/，不是 uploads/；
+        // 这里调一次只是兼容老请求里带的临时路径。
         for (const path of inputPaths(payload)) {
-          await cleanupIncoming(path, settings, who)
+          await cleanupUpload(path, settings, who)
         }
         return json({ ok: true, job_id: value.job_id, input: value.input })
       }
@@ -238,12 +239,11 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
         return json({ ok: true, cancelled: env.cancel(payload.id) })
       }
       if (route === '/tasks') {
-        // save 已经把原件复制进任务目录了，上传的临时文件从这里起就没用了。
-        // 只在 /start 里清过是不对的：从任务起跑时 file 是任务目录里的那份，
-        // 永远走不到清理，于是每建一个任务就在 .incoming 里留一份整账。
+        // save 已经把原件复制进工作区 files/ 了，uploads/ 下的临时文件
+        // 从这里起就没用了。清理失败不影响保存结果。
         const task = await tasks.save(who, payload)
         for (const path of inputPaths(payload)) {
-          await cleanupIncoming(path, settings, who)
+          await cleanupUpload(path, settings, who)
         }
         return json({ ok: true, task })
       }
@@ -270,14 +270,24 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
 
 async function upload(request, settings, url, agent) {
   const raw = basename(param(url, 'name') || 'upload.xlsx')
+  const taskId = String(param(url, 'task') || '').trim()
+  if (!/^task_[a-z0-9_]+$/.test(taskId)) {
+    throw new Error('上传前先建工作区：缺少 task=task_…')
+  }
   const data = Buffer.from(await request.arrayBuffer())
   if (!data.length) throw new Error('文件是空的')
   if (data.length > MAX_UPLOAD) throw new Error('文件超过 128MB，改用"本机路径"建任务')
 
-  // 每份上传一个子目录，**文件名保持原样**：`Job.create` 会把源文件按原名复制进
-  // 任务目录，导出产物也叫 `<原名>_业务分类.xlsx`。要是这里加时间戳前缀，
-  // 用户下载到的就是 `1794478443002_序时账1_业务分类.xlsx`。
-  const dir = join(await incomingDir(settings, agent), String(Date.now()))
+  const repo = await settings.repoFor(agent)
+  const workspace = join(settings.jobsFor(repo), '.tasks', taskId)
+  if (!existsSync(join(workspace, 'task.json'))) {
+    throw new Error(`工作区 ${taskId} 不存在`)
+  }
+
+  // 每份上传一个子目录，**文件名保持原样**：保存工作区时按原名复制进 files/，
+  // 导出产物也叫 `<原名>_业务分类.xlsx`。这里不能加时间戳前缀，否则下载到的
+  // 会是 `1794478443002_序时账1_业务分类.xlsx`。
+  const dir = join(workspace, 'uploads', String(Date.now()))
   mkdirSync(dir, { recursive: true })
   const name = raw.replace(/[\\/:*?"<>|]/g, '_')
   const target = join(dir, name)
@@ -285,19 +295,22 @@ async function upload(request, settings, url, agent) {
   return { ok: true, path: target, name, bytes: data.length }
 }
 
-async function incomingDir(settings, agent) {
-  const repo = await settings.repoFor(agent)
-  return join(settings.jobsFor(repo), '.incoming')
-}
-
-/** `create` 已经把原件复制进任务目录了，临时文件（连同它自己的目录）没用了。 */
-async function cleanupIncoming(file, settings, agent) {
+/** 上传落在 `<ws>/uploads/`；保存成功或起跑后把整个上传批次删掉。 */
+async function cleanupUpload(file, settings, agent) {
   const path = String(file || '')
   if (!path) return
   try {
-    const dir = await incomingDir(settings, agent)
-    if (!path.startsWith(dir)) return
-    rmSync(dirname(path), { recursive: true, force: true })
+    const repo = await settings.repoFor(agent)
+    const root = join(settings.jobsFor(repo), '.tasks')
+    const norm = path.replace(/\\/g, '/')
+    if (!norm.startsWith(root.replace(/\\/g, '/') + '/')) return
+    if (!/\/uploads\/[^/]+\/[^/]+$/.test(norm)) return
+    const batch = dirname(path)
+    rmSync(batch, { recursive: true, force: true })
+    const parent = dirname(batch)
+    try {
+      if (readdirSync(parent).length === 0) rmSync(parent, { recursive: true, force: true })
+    } catch { /* 目录已经不在 */ }
   } catch {
     // 已经被删/没用过，忽略
   }

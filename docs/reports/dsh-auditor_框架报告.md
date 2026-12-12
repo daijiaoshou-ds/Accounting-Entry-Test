@@ -1,6 +1,6 @@
 # dsh-auditor 框架报告
 
-> 2026-12-11
+> 2026-12-12
 >
 > 这份报告只描述**现在这一版**怎么运转，不按改动顺序讲。读完之后应该能回答四个问题：
 >
@@ -37,8 +37,8 @@
 
 | 名词 | 一句话 | 落在哪 |
 |---|---|---|
-| **工作区** | 一次分析的全部资料 + 配置 + 运行记录归属 | `_storage_jobs/.tasks/task_.../` |
-| **运行 / job** | 某个功能的一次执行 | `_storage_jobs/2026..._xxxxxx/` |
+| **工作区** | 一次分析的全部资料 + 配置 + 它名下的运行 | `_storage_jobs/.tasks/task_.../` |
+| **运行 / job** | 某个功能的一次执行 | 工作区里：`.tasks/task_.../jobs/2026..._xxxxxx/`；无工作区：`.standalone/2026..._xxxxxx/` |
 
 ### 0.3 两张图
 
@@ -56,7 +56,10 @@
 
 ```
 工作区（长期）
-  └─ 起跑一个功能
+  ├─ files/           原件副本
+  ├─ ledger/          配账快照
+  ├─ uploads/         上传暂存（保存完即清）
+  └─ jobs/
        └─ 一次运行（job）
             ├─ source/      原件副本
             ├─ state.json   阶段状态（唯一真相）
@@ -577,7 +580,8 @@ parquet，不再解析 xlsx。页面上的「重算」可以显式再配一次�
 
 - 它由插件层管理，目录在 `_storage_jobs/.tasks/<task_id>/`。
 - `task_id` 形如 `task_mxiwn47q_xu7l`：`task_` + base36 时间戳 + 4 位随机。
-- 它长期存在；同一份资料上可以跑很多次功能，每次运行是另一个 job 目录。
+- 它长期存在；同一份资料上可以跑很多次功能，每次运行是它 `jobs/` 下的一个
+  job 目录。没有工作区的命令行 / agent 运行放在 `.standalone/`，是唯一的例外。
 - Python 引擎不知道工作区。起跑时它只收到：文件路径、映射、`bank_groups`、
   `prepared` 路径、以及只用于归属的 `--option task=<id>`。
 
@@ -676,19 +680,27 @@ _storage_jobs/.tasks/task_mxiwn47q_xu7l/
 ├─ task.json
 ├─ files/
 │  └─ 混排.xlsx
-└─ ledger/
-   ├─ prepare.json
-   └─ prepared/
-      ├─ raw.parquet
-      ├─ schema.json
-      ├─ combo.parquet
-      ├─ combo.json
-      └─ unknown_subjects.json     ← 有对不上的科目才出现
+├─ uploads/                       ← 上传暂存；保存成功后整批删除
+├─ ledger/
+│  ├─ prepare.json
+│  └─ prepared/
+│     ├─ raw.parquet
+│     ├─ schema.json
+│     ├─ combo.parquet
+│     ├─ combo.json
+│     └─ unknown_subjects.json    ← 有对不上的科目才出现
+└─ jobs/
+   └─ 20261212_101500_a1b2c3/     ← 一次运行
+      ├─ state.json
+      ├─ source/
+      ├─ out/
+      ├─ reviews/
+      └─ decisions/
 ```
 
-没有 `out/`，没有 `state.json`，没有 `decisions/`。**运行记录不放在工作区里**，
-而是作为兄弟目录放在 `_storage_jobs/<job_id>/`，靠 job 的 `options.task` 归属。
-这是「工作区长期、运行一次」的直接体现。
+工作区里没有 job 的阶段状态本身；这些在 `jobs/<job_id>/`。但**运行现在归属工作区**：
+删工作区会连它名下的运行一起删，不再按 `options.task` 去根目录找兄弟目录。
+这是「工作区长期、运行一次」的目录化。
 
 ### 3.4 Dataset 是派生视图
 
@@ -760,8 +772,8 @@ _storage_jobs/.tasks/task_mxiwn47q_xu7l/
 
 **删除工作区是真删。** `tasks.remove` 会：
 
-1. 删 `<ws>/` 整个目录；
-2. 删所有 `options.task === task_id` 的 job 目录；
+1. 删 `<ws>/` 整个目录（含 `files/`、`uploads/`、`prepared/`、`jobs/`）；
+2. 再补删旧布局里 `options.task === task_id` 的根目录 job；
 3. 返回释放的字节数。
 
 没有回收站。旧版本曾经把删除的东西挪进 `_storage_jobs/.trash/`，但页面没有
@@ -770,8 +782,8 @@ _storage_jobs/.tasks/task_mxiwn47q_xu7l/
 
 两个边界：
 
-- 没有 `options.task` 的老/命令行 job，不会被这次删除带走。它们仍在
-  `_storage_jobs/` 下，仍可用 `journal report` 打开。
+- 没有工作区的 `.standalone/` 运行不会被工作区删除带走；它们仍可用
+  `journal report` 打开。
 - `.lessons` 不随工作区删除；它是跨工作区共享的复核经验。
 
 **一个工作区绑一个复核会话。** 第一次停到复核位时，插件建一个会话，把 id 写进
@@ -1091,7 +1103,8 @@ A 账、文件名记的是 B 账，而且不会报错——所以必须拦。
 
 ### 4.8 实际例子：一次对方科目分析
 
-下面是本机 `_storage_jobs/20261205_174227_04c21f/` 的真实运行（**实际**）。
+下面是本机 `_storage_jobs/.standalone/20261205_174227_04c21f/` 的真实运行
+（**实际**；这是没有工作区的旧运行，按兼容布局归到了 `.standalone/`）。
 它用的是一份全年性能账（64,255 行 / 11,456 张凭证），不是 `case/序时账1.xlsx`
 那份 11,604 行的小账。
 
@@ -1169,7 +1182,7 @@ A 账、文件名记的是 B 账，而且不会报错——所以必须拦。
         "unresolved_rows": 0
       },
       "artifacts": {
-        "result": "<repo>/_storage_jobs/20261205_174227_04c21f/out/export/序时账1_对方科目分析_对方科目分析.csv"
+        "result": "<repo>/_storage_jobs/.standalone/20261205_174227_04c21f/out/export/序时账1_对方科目分析_对方科目分析.csv"
       }
     }
   }
@@ -1247,15 +1260,22 @@ A 账、文件名记的是 B 账，而且不会报错——所以必须拦。
 
 ### 5.1 顶层地图
 
-`_storage_jobs/` 不是数据库，是一个放运行时数据的根目录。它下面只有五类东西：
+`_storage_jobs/` 不是数据库，是一个放运行时数据的根目录。新布局只有四类东西：
 
 ```
 _storage_jobs/
-├─ .incoming/      上传暂存：页面刚传上来、还没存进工作区的文件
-├─ .tasks/         工作区：task.json + files/ + ledger/
-├─ .lessons/       跨工作区复核经验：按功能一份 Markdown
-├─ .trash/         旧版本删除残留（现在没有代码往里写）
-└─ 2026.../        一次运行（job）：source/ + state.json + out/ + reviews/ + decisions/
+├─ .tasks/                         工作区；每个工作区自己装运行
+│  └─ task_.../
+│     ├─ task.json
+│     ├─ files/                    原件副本
+│     ├─ uploads/                  上传暂存（保存/起跑后清）
+│     ├─ ledger/                   prepare.json + prepared/
+│     └─ jobs/
+│        └─ 2026..._xxxxxx/        这个工作区的运行
+├─ .standalone/                    没有工作区的命令行/agent 运行
+│  └─ 2026..._xxxxxx/
+├─ .lessons/                       跨工作区复核经验
+└─ .trash/                         旧版本删除残留（现在没有代码写入）
 ```
 
 关系：
@@ -1263,53 +1283,49 @@ _storage_jobs/
 ```
 页面/agent 起跑
       │
-      ├─ 文件来自 .incoming（刚上传）或 .tasks/<ws>/files（工作区已有）
+      ├─ 文件来自 <ws>/uploads（刚上传，保存后进 <ws>/files）
+      │  或 <ws>/files（工作区已有）
       │
       ▼
-jobflow 建 <job>/source/  ← 再复制一份，job 从此自包含
+jobflow 建 <ws>/jobs/<job_id>/source/  ← 再复制一份，job 从此自包含
       │
       ▼
 < job > 里跑阶段，写 state/out/reviews/decisions
 ```
 
-`.tasks` 和 `<job>` 是**两套并列的目录**，不是一个套一个。工作区不包含运行
-记录；运行记录也不包含工作区。两者靠 job 的 `state.options.task` 关联。
+**job 不再和工作区平级。** 工作区是长期对象，运行是它名下的一次执行；
+目录上直接体现为 `task_.../jobs/2026...`。没有工作区的命令行/agent 运行
+是唯一例外，放在 `.standalone/`，结构仍然是 `source/state/out/reviews/decisions`。
 
-### 5.2 `.incoming`：上传暂存，不是资料
+旧版本把 job 直接放在 `_storage_jobs/<job_id>/`。读取代码仍兼容这种根布局，
+但新运行不会再写在那里。
 
-页面上的「上传」走 `POST /plugin/journal/upload?name=...`：
+### 5.2 `<ws>/uploads/`：上传暂存，不是资料
+
+页面上的「上传」走 `POST /plugin/journal/upload?name=...&task=...`：
 
 ```
-Storage: .incoming/<毫秒时间戳>/<原文件名>
+Storage: <ws>/uploads/<毫秒时间戳>/<原文件名>
 ```
 
-它只做一件事：把浏览器传来的字节落盘，返回临时路径。**此时还没有工作区，
-也还没有 job。**
+上传时必须带 `task`，因为工作区已经先建好了（新建工作区只问名字）。如果
+没有工作区，上传接口直接报错，不再往根目录落临时文件。
 
 之后：
 
 - `/scan` 读这个临时路径的表头；
 - `/map` 只用列名，不读文件；
 - `/tasks` 保存工作区时，把文件复制进 `<ws>/files/`，然后删掉整个
-  `.incoming/<时间戳>/` 目录；
-- `/start` 从工作区起跑时，`create` 把文件复制进 `<job>/source/`，同样清理
-  临时目录。
+  `<ws>/uploads/<时间戳>/` 目录；
+- `/start` 从工作区起跑时，`create` 把文件复制进 `<job>/source/`；
+  `uploads/` 里已经没有被引用的文件。
 
-所以 `.incoming` 里的东西**不是资料，也不是缓存**，只是上传中转。正常情况下
-每次上传后都会被清掉。
+所以 `uploads/` 里的东西**不是资料，也不是缓存**，只是上传中转。正常情况下
+每次上传后都会被清掉；保存失败/取消时它也只在当前工作区里，不会污染根目录。
+删工作区会连 `uploads/` 一起删。
 
-什么时候会留下：
-
-- 上传完、扫完，但用户没点保存就关掉页面；
-- 保存/起跑失败，清理没走到；
-- 旧版本在清理逻辑补全前留下的。
-
-本机这份目录里现在有 **15 个子目录、约 95MB** 的残留，每个子目录一份整账
-（例如 `序时账2.xlsx`、`序时账3.xlsx`、`序时账1.xlsx`）。它们不被任何
-工作区或 job 引用。
-
-**能不能删：** 确认当前没有正在上传/保存的操作时，可以整个删掉
-`.incoming/`。它不影响工作区、job、产物。不要在页面正在上传时删。
+旧版本曾在根目录用 `.incoming/`。新版本不再写它；看到旧残留可以整个删掉，
+不影响工作区或 job。不要在页面上传正在进行时删。
 
 ### 5.3 `.tasks`：工作区账本
 
@@ -1319,34 +1335,38 @@ Storage: .incoming/<毫秒时间戳>/<原文件名>
    ├─ task.json
    ├─ files/
    │  └─ 混排.xlsx
-   └─ ledger/
-      ├─ prepare.json
-      └─ prepared/
-         ├─ raw.parquet
-         ├─ schema.json
-         ├─ combo.parquet
-         └─ combo.json
+   ├─ uploads/                     ← 上传中才有
+   ├─ ledger/
+   │  ├─ prepare.json
+   │  └─ prepared/
+   │     ├─ raw.parquet
+   │     ├─ schema.json
+   │     ├─ combo.parquet
+   │     └─ combo.json
+   └─ jobs/
+      └─ 20261212_101500_a1b2c3/
+         ├─ state.json
+         ├─ source/
+         ├─ out/
+         ├─ reviews/
+         └─ decisions/
 ```
 
 职责：
 
 - `task.json`：资料清单、组映射、配账结果、复核会话；
 - `files/`：原件副本，工作区自包含；
+- `uploads/`：上传暂存，保存完即清；
 - `ledger/prepare.json`：人确认过的读法；
-- `ledger/prepared/`：解析后的账、科目组合、未知科目。
+- `ledger/prepared/`：解析后的账、科目组合、未知科目；
+- `jobs/`：这个工作区的全部运行。
 
-它**不存**：
+它**不存**运行内部的阶段状态/产物；这些在 `jobs/<job_id>/`。但工作区目录
+包含运行本身，所以「删工作区」就是删 `<ws>/` 整棵树，不需要再去根目录找
+运行；「删 job」只删那一棵子树。
 
-- 某次功能的阶段状态；
-- 某次功能的产物；
-- 复核待办/结论。
-
-这些都在 `<job>/`。所以「删工作区」要额外删它名下的 job；「删 job」不会动
-工作区。
-
-本机这份 `_storage_jobs/.tasks` 现在是空的——没有工作区。这并不代表没有运行：
-下面还有 3 个直接 job。它们是用命令行/旧流程建的，没有 `options.task`，
-不属于任何工作区。
+旧布局的根目录 job（没有 `jobs/` 父级）仍可读；页面会按 `options.task` 或
+兼容路径找到它，但新建不会再用那种布局。
 
 ### 5.4 `.lessons`：跨工作区复核经验
 
@@ -1391,11 +1411,18 @@ Storage: .incoming/<毫秒时间戳>/<原文件名>
 
 本机这份目录里没有 `.trash`。
 
-### 5.6 `<job_id>`：一次运行
+### 5.6 job：工作区里的一次运行
 
 `<job_id>` 形如 `20261205_174227_04c21f`：时间戳 + 6 位十六进制。
 
-标准目录：
+标准路径：
+
+```
+<ws>/jobs/<job_id>/                 ← 有工作区
+_storage_jobs/.standalone/<job_id>/ ← 没有工作区
+```
+
+内部结构一样：
 
 ```
 <job>/
@@ -1416,7 +1443,7 @@ Storage: .incoming/<毫秒时间戳>/<原文件名>
 
 #### source/
 
-- 单输入：`source/<原文件名>`，与老任务布局一致；
+- 单输入：`source/<原文件名>`；
 - 多输入：`source/<role>/<原文件名>`，例如 `source/ledger/账.xlsx`、
   `source/bank/招行1月.xlsx`。
 
@@ -1502,65 +1529,65 @@ Storage: .incoming/<毫秒时间戳>/<原文件名>
 ### 5.7 生命周期
 
 ```
-① 上传
-   browser ──POST /upload──▶ .incoming/<ms>/<file>
+① 建工作区
+   browser ──POST /tasks──▶ .tasks/task_x/task.json（空壳）
 
-② 扫描/配字段
+② 上传
+   browser ──POST /upload?task=task_x──▶ <ws>/uploads/<ms>/<file>
+
+③ 扫描/配字段
    browser ──POST /scan───▶ 读表头（不读整表）
    browser ──POST /map────▶ 列名 → 映射（不读文件）
 
-③ 保存工作区
-   browser ──POST /tasks──▶ 复制文件到 .tasks/<ws>/files
+④ 保存工作区
+   browser ──POST /tasks──▶ 复制文件到 <ws>/files
                             写 task.json / sheets / groups
-                            配账 → ledger/prepared
-                            删除 .incoming/<ms>
+                            配账 → <ws>/ledger/prepared
+                            删除 <ws>/uploads/<ms>
 
-④ 起跑
+⑤ 起跑
    browser ──POST /start──▶ journal create
-                            复制文件到 <job>/source
-                            写 <job>/state.json
-                            runner 后台 journal resume <job>
+                            复制文件到 <ws>/jobs/<id>/source
+                            写 state.json
+                            runner 后台 journal resume <id>
 
-⑤ 运行
+⑥ 运行
    jobflow.advance
      program 阶段 → out/<stage>
      AI 阶段     → reviews/<stage>.request.json，状态 awaiting_review
 
-⑥ 复核
+⑦ 复核
    agent/页面 → decisions/<stage>.json
                 → advance 继续 → 下游重算
 
-⑦ 完成
+⑧ 完成
    state.status = done
    产物在 out/export，路径登记在 state.artifacts
 
-⑧ 删除
-   删工作区 → 删 <ws> + 所有 options.task=<ws> 的 <job>
-   删 job   → 只删那一个 <job>
+⑨ 删除
+   删工作区 → 删 <ws>（含 jobs、files、uploads、prepared）
+   删 job   → 只删 <ws>/jobs/<id>
 ```
 
 ### 5.8 本机这份目录现在是什么
 
-实际读数（2026-12-11）：
+实际读数（2026-12-12）：
 
 | 位置 | 大小 | 内容 |
 |---|---:|---|
-| `.incoming/` | 95 MB | 15 个旧上传目录，每个一份整账；无引用 |
 | `.tasks/` | 0 | 没有工作区 |
+| `.standalone/` | 约 144 MB | 3 个旧 contra 运行；已按无工作区布局归位 |
 | `.lessons/` | 16 KB | `cleaning.md`、`contra.md`、`entry_test.md` |
-| `20261205_174227_04c21f/` | 35 MB | contra，done，未绑定工作区 |
-| `20261206_145638_0088f0/` | 55 MB | contra，done，未绑定工作区 |
-| `20261206_151839_f402bb/` | 55 MB | contra，done，未绑定工作区 |
+| 根目录旧 job | 0 | 已无根布局 job |
+| 旧 `.incoming/` | 0 | 旧上传残留已清；新上传不再写这里 |
 
-合计约 239 MB。三个 job 都是对方科目分析，`state.options` 里没有 `task`，
-因此页面右栏的工作区列表不会显示它们。它们不是垃圾：`state.json` 完整，
+三个 job 都是对方科目分析，`state.options` 里没有 `task`，所以它们在
+`.standalone/`，不属于任何工作区。它们不是垃圾：`state.json` 完整，
 `journal report <job_id>` 能打开，产物也在。只是没有工作区归属。
 
 如果你在页面看到「没有工作区」但 `_storage_jobs` 有一堆 `2026...` 目录，
-这就是原因：**工作区是 `.tasks`，job 是根目录下的时间戳目录，两者不是一回事。**
-
----
-
+先看它在哪：**工作区是 `.tasks`，有工作区的运行在 `.tasks/<ws>/jobs`，
+无工作区的运行在 `.standalone`；根目录只留旧布局兼容。**
 ## 6 两条主流程
 
 ### 6.1 账务管线
@@ -1705,7 +1732,7 @@ expense summary serial balance`。每行保留来源文件和原行号。
 | 方法 | 路径 | 作用 |
 |---|---|---|
 | GET | `/plugin/journal/tasks` | 工作区列表 + 所有 job 摘要 |
-| POST | `/plugin/journal/upload` | 上传到 `.incoming` |
+| POST | `/plugin/journal/upload?task=` | 上传到当前工作区的 `uploads/` |
 | POST | `/plugin/journal/scan` | 扫全部 sheet、分组 |
 | POST | `/plugin/journal/map` | 列名 + 类型 → 映射 |
 | POST | `/plugin/journal/tasks` | 保存工作区（复制 + 配账） |
@@ -1737,7 +1764,8 @@ expense summary serial balance`。每行保留来源文件和原行号。
 | 银行映射库 | `python journal.py bank-lib` |
 
 命令行**没有工作区命令**。工作区是插件层概念；命令行直接建 job，或通过
-`--option task=<task_id>` 把 job 归到已有工作区（但不会创建/修改 `task.json`）。
+`--option task=<task_id>` 把 job 放进已有工作区（但不会创建/修改 `task.json`）。
+给了 `task` 时该工作区必须已经保存；没给就落到 `.standalone/`。
 
 ### 7.3 agent 工具
 
@@ -1774,8 +1802,9 @@ expense summary serial balance`。每行保留来源文件和原行号。
 | 形如 | `task_mxiwn47q_xu7l` | `20261205_174227_04c21f` |
 | 生命周期 | 长期，直到删除 | 一次功能执行 |
 | 谁管理 | 插件 Node | Python jobflow |
+| 存在哪 | `.tasks/<task>/` | `<ws>/jobs/<id>/`；无工作区 `.standalone/<id>/` |
 | 存什么 | 文件、Sheet、Group、prepared、session | source、state、out、reviews、decisions |
-| 删除 | 目录 + 名下 job | 只删自己 |
+| 删除 | `<ws>` 整棵树（含 jobs） | 只删 `<ws>/jobs/<id>` |
 | 命令行 | 无直接命令 | `create/run/resume/...` |
 
 `journal next task_...` 这类命令会尝试把 task_id 解析成「它最近的一次运行」；
@@ -1840,8 +1869,8 @@ expense summary serial balance`。每行保留来源文件和原行号。
 - **工作区保存后不提供改表头/改映射的入口。** 要改就新建工作区；配账可以
   重算，但读法仍是已确认的表头行。
 - **删除工作区不删 `.lessons`。** 经验跨工作区共享。
-- **删除工作区只删显式归属的 job。** 没有 `options.task` 的老/命令行 job
-  不会被带走。
+- **删除工作区删整棵 `<ws>`。** 新布局的 job 在 `<ws>/jobs/` 里，一起走；
+  `.standalone/` 的无工作区运行和遗留根布局 job 不会跟着走。
 - **没有回收站。** 删除是真删，靠两次确认挡误操作。
 - **AI 复核不接模型 API。** 由当前 agent 执行，页面只负责叫醒。
 - **待办可能截断。** `truncated=true` 表示本轮只看了前 N 条；不是分页。
@@ -1868,15 +1897,15 @@ expense summary serial balance`。每行保留来源文件和原行号。
 
 | 症状 | 先看 | 常见原因 |
 |---|---|---|
-| 页面没有工作区，但 `_storage_jobs` 有很多目录 | `.tasks/` 是否存在 | 那些是直接 job，不是工作区 |
+| 页面没有工作区，但 `_storage_jobs` 有很多目录 | `.tasks/`、`.standalone/` | 那些是无工作区的运行，不是工作区 |
 | 功能卡是灰的 | 功能的 `upstream_required` + 当前工作区 runs | 上游没跑完；或同功能有运行没结束 |
 | 建工作区报「缺必须字段」 | 缺的字段名 + `features/declarations.py` 的 `gate_of` | 门槛是并集；缺摘要/明细科目/制单人 |
 | 两份账不能放一起 | `scan` 的 groups | 列名不同；不做语义合并 |
 | 流水合并读错表头 | `scan` 的表头行、`bank_groups`、`plan.source` | 表头行没确认；或旧 `bank_options` |
 | 跑完但页面没有下载按钮 | `state.stages[*].artifacts` | 产物没登记；或文件被删 |
 | 改了结论没生效 | `decisions/<stage>.json`、`state.stages[stage].hash` | 提交值等于原判；或上游变了导致重新打开 |
-| `.incoming` 很大 | 子目录时间戳 | 上传后没保存；旧残留；确认无上传后可删 |
-| 删了工作区 job 还在 | job 的 `state.options.task` | 没有归属字段的老 job；不会随工作区删 |
+| `<ws>/uploads` 有残留 | 子目录时间戳 | 上传后没保存；保存失败；确认无上传后可删 |
+| 删了工作区 job 还在 | job 在 `<ws>/jobs` 还是 `.standalone` | 无工作区的运行不会随工作区删 |
 | 工作区建好后想改表头 | `task.json.sheets[].header_row` | 没有编辑入口；新建工作区 |
 | 待办只显示了一部分 | request 的 `count` / `truncated` | 超过上限被截断 |
 | 任务状态 running 卡住 | `state.json` + 后台进程 | 进程崩了；`journal resume` |
@@ -1904,7 +1933,7 @@ expense summary serial balance`。每行保留来源文件和原行号。
 | **Gate** | 一类资料的必须字段并集，工作区门槛 |
 | **Signature** | 完整列名排序后的序列化，组的身份 |
 | **Hash** | 阶段输入+选项+依赖的指纹；决定是否重跑 |
-| **Orphan job** | 没有 `options.task`、不属于任何工作区的 job |
+| **Standalone job** | 没有工作区、放在 `.standalone/` 的 job |
 | **Lesson** | `.lessons/<feature>.md` 里的跨工作区复核经验 |
 
 ### 9.3 十个常见误解
@@ -1931,11 +1960,12 @@ expense summary serial balance`。每行保留来源文件和原行号。
 7. **「`state.json` 里存了结果表。」**
    没有。state 只存轻量 facts/artifacts；表在 `out/`。
 
-8. **「`.incoming` 是工作区资料。」**
-   不是。它只是上传中转；保存/起跑后会被清理。
+8. **「`uploads/` 是工作区资料。」**
+   不是。它只是上传中转；保存工作区后会复制进 `files/` 并清掉。
 
-9. **「删工作区一定把所有相关 job 都删掉。」**
-   只删 `options.task` 等于该工作区的 job；老/命令行 job 可能留下。
+9. **「删工作区一定把所有 job 都删掉。」**
+   删的是 `<ws>/` 整棵树，含 `jobs/`；`.standalone/` 的无工作区运行
+   不跟着走。
 
 10. **「AI 复核是网页调模型 API。」**
     不是。网页只叫醒 agent；agent 用 `journal_*` 工具看和交，结论写回
@@ -1953,17 +1983,19 @@ expense summary serial balance`。每行保留来源文件和原行号。
   配账：prepare.json + prepared/
 
 运行侧
-  工作区（task_...） ──起跑──▶ job（2026...）
+  工作区（task_...） ──起跑──▶ .tasks/task_.../jobs/2026...
+  无工作区运行 ──▶ .standalone/2026...
   jobflow：Feature → Stage(program|ai) → state.json
   program：哈希不变就跳过
   ai：写 reviews/，停下；decisions/ 交回；下游重算
 
 磁盘
-  .incoming   上传暂存（可清）
-  .tasks      工作区（长期）
-  .lessons    复核经验（跨工作区）
-  <job>/      source + state + out + reviews + decisions
-  .trash      旧版本残留（现在不用）
+  .tasks/<ws>/uploads   上传暂存（保存后清）
+  .tasks/<ws>/files     工作区原件
+  .tasks/<ws>/jobs      工作区的运行
+  .standalone           无工作区运行
+  .lessons              复核经验（跨工作区）
+  .trash                旧版本残留（现在不用）
 
 三条硬规则
   1. 工作区是插件层，job 是引擎层

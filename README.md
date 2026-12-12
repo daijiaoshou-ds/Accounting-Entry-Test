@@ -183,7 +183,7 @@ pip install -r requirements-train.txt -i https://mirrors.aliyun.com/pypi/simple/
 | **DSH 插件**（审计工作台） | 装 `dsh_plugin/journal-workbench`；左侧边栏一个图标，对话里也有一个页签 | 日常用：传账、看阶段、复核、下载；复核交给这个任务自己的会话 |
 | 命令行 | `journal.bat` / `python journal.py …` | 脚本、批量、agent 直接驱动 |
 
-> 两边读写同一份 `_storage_jobs/<id>/`：页面上跑到一半关掉，
+> 两边读写同一份 `_storage_jobs/.tasks/<task>/jobs/<id>/`：页面上跑到一半关掉，
 > `journal.py next <job_id>` 接着走；反过来也一样。
 > 旧的 Streamlit（8501）与 FastAPI + React（8502）两套界面已整体移入 `_archive/`，
 > 需要时按 [`_archive/README.md`](_archive/README.md) 取回。
@@ -252,7 +252,7 @@ plugin_manager install_bundle
 |---|---|---|
 | 工作台（左侧边栏） | 人 | 上传、看阶段、**自己改几条**、下载 |
 | `journal_*` 工具 | AI（任务自己的复核会话） | `journal_next` → 判 → `journal_submit` → `journal_report` |
-| `_storage_jobs/` | 两边共用 | 同一份 `state.json` / `decisions`，谁后写谁生效 |
+| `_storage_jobs/` | 两边共用 | 同一份 `state.json` / `decisions`，谁后写谁生效；工作区 job 在 `.tasks/<task>/jobs/`，无工作区在 `.standalone/` |
 
 任务停在复核位时**不会自动叫 AI**（跑功能是跑功能，复核是另一件事）。你在页面上点
 「AI 复核这批」才叫醒这个任务的复核会话；不想复核就点「不复核，直接用」，按原判出
@@ -406,7 +406,7 @@ journal report <job_id>          # 匹配数、AI 指认、两侧未匹配、产
 ├── case/ training_case/        # 样例账 / 训练样例
 │
 ├── _dev/tests/                 # 回归测试（渲染、jobflow、各功能）
-├── _storage_jobs/              # 任务状态与产物（本地，不入 git）
+├── _storage_jobs/              # .tasks/<ws>/jobs 与 .standalone 运行（本地，不入 git）
 ├── _archive/                   # 旧框架（本地，不入 git，见 _archive/README.md）
 │
 └── docs/                       # 文档（按性质分四类，见 docs/README.md）

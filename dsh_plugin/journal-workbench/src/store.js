@@ -1,7 +1,38 @@
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 const JOB_ID_RE = /^[0-9A-Za-z_-]{4,64}$/
+const TASKS_DIR = '.tasks'
+const STANDALONE_DIR = '.standalone'
+const JOBS_SUBDIR = 'jobs'
+
+/**
+ * job 现在可能在三个位置：
+ *   <jobs>/<旧 id>/                旧布局（兼容读取）
+ *   <jobs>/.tasks/<task>/jobs/<id>/ 工作区里的运行
+ *   <jobs>/.standalone/<id>/        没有工作区的命令行/agent 运行
+ *
+ * 页面只拿 job_id，所以每次按 id 找目录；目录很小，找到就返回。
+ */
+export function findJobDir(jobsDir, jobId) {
+  if (!jobId || !JOB_ID_RE.test(String(jobId))) return ''
+  const direct = join(jobsDir, String(jobId))
+  if (existsSync(join(direct, 'state.json'))) return direct
+  const standalone = join(jobsDir, STANDALONE_DIR, String(jobId))
+  if (existsSync(join(standalone, 'state.json'))) return standalone
+  let tasks = []
+  try {
+    tasks = readdirSync(join(jobsDir, TASKS_DIR), { withFileTypes: true })
+  } catch {
+    return ''
+  }
+  for (const entry of tasks) {
+    if (!entry.isDirectory()) continue
+    const candidate = join(jobsDir, TASKS_DIR, entry.name, JOBS_SUBDIR, String(jobId))
+    if (existsSync(join(candidate, 'state.json'))) return candidate
+  }
+  return ''
+}
 
 /**
  * 读 `state.json`（只读）。
@@ -13,9 +44,10 @@ const JOB_ID_RE = /^[0-9A-Za-z_-]{4,64}$/
  * 读失败一律返回 null 交给调用方：任务可能刚建、可能被删、可能正在被替换。
  */
 export function readState(jobsDir, jobId) {
-  if (!jobId || !JOB_ID_RE.test(String(jobId))) return null
+  const dir = findJobDir(jobsDir, jobId)
+  if (!dir) return null
   try {
-    const text = readFileSync(join(jobsDir, String(jobId), 'state.json'), 'utf8')
+    const text = readFileSync(join(dir, 'state.json'), 'utf8')
     return JSON.parse(text)
   } catch {
     return null
@@ -47,9 +79,11 @@ export function stageRows(state) {
  */
 export function readRequest(jobsDir, jobId, stageId) {
   if (!jobId || !stageId) return null
+  const dir = findJobDir(jobsDir, jobId)
+  if (!dir) return null
   try {
     const text = readFileSync(
-      join(jobsDir, String(jobId), 'reviews', `${stageId}.request.json`),
+      join(dir, 'reviews', `${stageId}.request.json`),
       'utf8',
     )
     return JSON.parse(text)
@@ -61,9 +95,11 @@ export function readRequest(jobsDir, jobId, stageId) {
 /** 某个 AI 阶段已经交过的结论：`{key: value}`（和 `Job.decisions()` 同语义）。 */
 export function readDecisions(jobsDir, jobId, stageId) {
   if (!jobId || !stageId) return {}
+  const dir = findJobDir(jobsDir, jobId)
+  if (!dir) return {}
   try {
     const text = readFileSync(
-      join(jobsDir, String(jobId), 'decisions', `${stageId}.json`),
+      join(dir, 'decisions', `${stageId}.json`),
       'utf8',
     )
     const doc = JSON.parse(text)
@@ -81,8 +117,10 @@ export function readDecisions(jobsDir, jobId, stageId) {
 export function readArtifactText(jobsDir, jobId, relative) {
   if (!jobId || !relative) return null
   if (relative.includes('..')) return null
+  const dir = findJobDir(jobsDir, jobId)
+  if (!dir) return null
   try {
-    return readFileSync(join(jobsDir, String(jobId), relative), 'utf8')
+    return readFileSync(join(dir, relative), 'utf8')
   } catch {
     return null
   }
@@ -147,21 +185,68 @@ export function listFiles(state, jobDir) {
  * 字段和 `journal inbox` 保持一致，页面与 agent 看到的是同一份清单。
  */
 export function scanJobs(jobsDir) {
-  let entries = []
+  const dirs = []
+  const seen = new Set()
+  const add = (dir) => {
+    if (seen.has(dir) || !existsSync(join(dir, 'state.json'))) return
+    seen.add(dir)
+    dirs.push(dir)
+  }
+
+  // 旧布局：jobs 根下直接是 <job_id>/
   try {
-    entries = readdirSync(jobsDir, { withFileTypes: true })
+    for (const entry of readdirSync(jobsDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && JOB_ID_RE.test(entry.name)) {
+        add(join(jobsDir, entry.name))
+      }
+    }
   } catch {
     return []
   }
+
+  // 没有工作区的运行
+  try {
+    for (const entry of readdirSync(join(jobsDir, STANDALONE_DIR), { withFileTypes: true })) {
+      if (entry.isDirectory() && JOB_ID_RE.test(entry.name)) {
+        add(join(jobsDir, STANDALONE_DIR, entry.name))
+      }
+    }
+  } catch { /* 还没有 standalone 目录 */ }
+
+  // 工作区里的运行
+  let tasks = []
+  try {
+    tasks = readdirSync(join(jobsDir, TASKS_DIR), { withFileTypes: true })
+  } catch {
+    tasks = []
+  }
+  for (const task of tasks) {
+    if (!task.isDirectory()) continue
+    const jobs = join(jobsDir, TASKS_DIR, task.name, JOBS_SUBDIR)
+    let runs = []
+    try {
+      runs = readdirSync(jobs, { withFileTypes: true })
+    } catch {
+      continue
+    }
+    for (const run of runs) {
+      if (run.isDirectory() && JOB_ID_RE.test(run.name)) add(join(jobs, run.name))
+    }
+  }
+
   const items = []
-  for (const entry of entries) {
-    if (!entry.isDirectory() || !JOB_ID_RE.test(entry.name)) continue
-    const state = readState(jobsDir, entry.name)
-    if (!state) continue
+  for (const dir of dirs) {
+    let state
+    try {
+      state = JSON.parse(readFileSync(join(dir, 'state.json'), 'utf8'))
+    } catch {
+      continue
+    }
     const stages = state.stages || {}
     const awaiting = Object.keys(stages).find((id) => stages[id]?.status === 'awaiting') || null
     items.push({
-      job_id: state.job_id || entry.name,
+      job_id: state.job_id || dir.split(/[\\/]/).pop(),
+      dir,
       feature: state.feature,
       feature_name: state.feature_name || state.feature,
       filename: state?.input?.filename || '',

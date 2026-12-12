@@ -9,6 +9,7 @@
         test_bank_library.py  银行流水全局库（表头映射 / 词票 / 账号台账）—— 秒级
     3. test_jobflow.py        编排层（状态机 / 决策 / 哈希短路 / 弃权）  —— 秒级
     4. test_task_option.py    任务的归属标记不进阶段哈希              —— 秒级
+       test_job_layout.py      工作区 job / standalone job 的目录层级 —— 秒级
     5. test_prepared.py       配账解析一次 / 空科目 / 中止 / AI 阶段失败 —— 秒级
     6. test_cashflow_core.py  现金流判定 30 场景 + 映射表不变量      —— 秒级
     7. test_contra.py         对方科目分析：候选筛选 + 决策翻译 + 真账导出一轮 —— 十几秒
@@ -56,6 +57,8 @@ ORDER = [
     "test_jobflow.py",
     # 任务的归属标记（--option task=…）不该影响阶段哈希 —— 秒级
     "test_task_option.py",
+    # 运行目录：工作区 job 在 .tasks/<task>/jobs，无工作区在 .standalone
+    "test_job_layout.py",
     # 配账解析一次 + 功能只载入 / 空科目不崩 / 中止 / AI 阶段失败 —— 秒级
     "test_prepared.py",
     "test_prepare_plan.py",

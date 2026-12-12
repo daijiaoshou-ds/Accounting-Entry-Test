@@ -1,9 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync, statSync } from 'node:fs'
 import { createHash } from 'node:crypto'
-import { basename, join } from 'node:path'
+import { basename, join, sep } from 'node:path'
 
 import { runJournal } from './cli.js'
-import { scanJobs } from './store.js'
+import { findJobDir, scanJobs } from './store.js'
 
 /**
  * 工作区（workspace）= 一次分析的全部资料 + 在它上面跑过的所有功能。
@@ -717,7 +717,14 @@ export function createTasks({ settings }) {
     for (const job of scanJobs(jobsDir)) {
       if (job.task !== taskId) continue
       if (!/^[A-Za-z0-9_-]+$/.test(job.job_id)) continue
-      const target = join(jobsDir, job.job_id)
+      // 新布局下 job 就在 <ws>/jobs 里，会随工作区一起删；这里只补删
+      // 旧布局/没有归到工作区目录里的运行。
+      const target = job.dir || findJobDir(jobsDir, job.job_id)
+      if (!target || target === folder || target.startsWith(folder + sep)) {
+        // 新布局的 job 就在 folder 里，随工作区一起删；只计数，不重复删
+        dropped += target ? 1 : 0
+        continue
+      }
       bytes += dirSize(target)
       rmSync(target, { recursive: true, force: true })
       dropped += 1

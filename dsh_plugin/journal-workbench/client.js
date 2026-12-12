@@ -677,8 +677,8 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ ...payload, sid: getSessionId() }),
           }).then(read)
         },
-        upload(file) {
-          return fetch(`${API}/upload${qs({ name: file.name, sid: getSessionId() })}`, {
+        upload(file, taskId) {
+          return fetch(`${API}/upload${qs({ name: file.name, task: taskId, sid: getSessionId() })}`, {
             method: 'POST',
             headers: { 'content-type': 'application/octet-stream' },
             body: file,
@@ -3038,7 +3038,7 @@ window.__ModuleLoader__.load({
         onError("")
         try {
           const uploaded = []
-          for (const file of list) uploaded.push(await api.upload(file))
+          for (const file of list) uploaded.push(await api.upload(file, task.id))
           setStaged({ files: uploaded })
           await scanFiles(uploaded, groups)
         } catch (error) {

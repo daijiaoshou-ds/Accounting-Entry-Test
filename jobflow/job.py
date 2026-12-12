@@ -1,6 +1,9 @@
 # -*- coding: utf-8 -*-
 """Job：一个任务 = 磁盘上一个目录 + 一份 state.json。
 
+有工作区的 job 在 `<jobs>/.tasks/<task>/jobs/<id>/`；没有工作区的命令行/agent
+运行在 `<jobs>/.standalone/<id>/`。旧根布局 `<jobs>/<id>/` 仍能打开。
+
 run/next/submit 的语义：
 
     advance()   从第一个"没做完"的阶段往后跑，遇到 ai 阶段就停（返回 next_action）
@@ -23,7 +26,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from .config import JOBS_DIR, SCHEMA_VERSION
+from .config import (JOBS_DIR, JOBS_SUBDIR, SCHEMA_VERSION, STANDALONE_DIR,
+                     TASKS_DIR)
 from .feature import Feature
 from .stage import Ctx, ReviewRequest, Stage, StageResult
 
@@ -88,6 +92,26 @@ def read_json(path: Path) -> Any:
 
 def _new_id() -> str:
     return f"{time.strftime('%Y%m%d_%H%M%S')}_{random.randrange(16 ** 6):06x}"
+
+
+def _job_parent(*, task: str = "", root: str | Path | None = None) -> Path:
+    """这次运行落在哪个目录下。
+
+    - 显式 `root`：老/测试路径，直接 `<root>/<job_id>`；
+    - 给了 `task`：工作区里的 `<ws>/jobs/<job_id>`；
+    - 没给 `task`：`.standalone/<job_id>`（命令行/agent 直接跑）。
+    """
+    if root is not None:
+        return Path(root)
+    task_id = str(task or "").strip()
+    if task_id:
+        workspace = JOBS_DIR / TASKS_DIR / task_id
+        if not (workspace / "task.json").is_file():
+            raise ValueError(
+                f"工作区 {task_id} 不存在或还没保存；"
+                "先建工作区，或去掉 --option task=… 直接跑")
+        return workspace / JOBS_SUBDIR
+    return JOBS_DIR / STANDALONE_DIR
 
 
 # ============================================================================
@@ -275,7 +299,9 @@ class Job:
 
         total = sum(len(v) for v in provided.values())
         jid = job_id or _new_id()
-        path = Path(root or JOBS_DIR) / jid
+        options_value = dict(options or {})
+        parent = _job_parent(task=str(options_value.get("task") or ""), root=root)
+        path = parent / jid
         path.mkdir(parents=True, exist_ok=False)
         source_dir = path / "source"
         source_dir.mkdir()
@@ -328,7 +354,7 @@ class Job:
             "created_at": _now(),
             "updated_at": _now(),
             "input": input_state,
-            "options": dict(options or {}),
+            "options": options_value,
             "stages": {},
             "status": "created",
             "error": None,
@@ -339,14 +365,37 @@ class Job:
 
     @classmethod
     def open(cls, ref: str | Path) -> "Job":
-        """按 job_id 或目录打开。"""
+        """按 job_id 或目录打开。
+
+        job 现在可能在工作区里（`.tasks/<task>/jobs/<id>`）、在
+        `.standalone/<id>`，也可能还是旧布局的 `<jobs>/<id>`；这里统一找。
+        """
         p = Path(ref)
         if not (p / "state.json").exists():
             p = Path(JOBS_DIR) / str(ref)
+        if not (p / "state.json").exists():
+            p = cls._find(Path(JOBS_DIR), str(ref))
         state_path = p / "state.json"
         if not state_path.exists():
             raise FileNotFoundError(f"找不到任务：{ref}（既不是目录也不是 job_id）")
         return cls(p, read_json(state_path))
+
+    @staticmethod
+    def _find(base: Path, job_id: str) -> Path:
+        """在一个 jobs 根下按 id 找 job 目录（新层级 + 旧根布局）。"""
+        direct = base / job_id
+        if (direct / "state.json").is_file():
+            return direct
+        standalone = base / STANDALONE_DIR / job_id
+        if (standalone / "state.json").is_file():
+            return standalone
+        tasks = base / TASKS_DIR
+        if tasks.is_dir():
+            for workspace in tasks.iterdir():
+                candidate = workspace / JOBS_SUBDIR / job_id
+                if (candidate / "state.json").is_file():
+                    return candidate
+        return direct
 
     def save(self) -> None:
         self.state["updated_at"] = _now()

@@ -1,7 +1,9 @@
 # AI 复核操作手册
 
 > 给**在会话里执行复核的那个 AI** 看的。工作台页签是给人的界面，`journal_*`
-> 工具是 AI 的界面，两边读写同一份任务状态（`_storage_jobs/<job_id>/`），
+> 工具是 AI 的界面，两边读写同一份任务状态
+> （`_storage_jobs/.tasks/<task>/jobs/<job_id>/`；无工作区在
+> `_storage_jobs/.standalone/<job_id>/`），
 > 谁后写谁生效。
 >
 > 你不会"自己发现"有活要干：任务跑到复核位时，插件会往**这个任务所属的会话**
@@ -49,14 +51,18 @@ journal_* 工具 = AI 的界面（读待办、逐条判、交结论、拿结果�
 
 ```
 _storage_jobs/
-├── .tasks/<task_id>/task.json     任务 = 一份账 + 字段映射 + 组合摘要 + 复核会话
-├── .lessons/<功能>.md             跨任务共享的复核经验（怎么判，不是判成什么）
-└── <job_id>/
-    ├── state.json                 阶段状态 + 下一步（机器可读）
-    ├── source/<原文件>             原件（任务建好后与账文件无关，挪走也不影响）
-    ├── out/<stage>/…              程序阶段产物
-    ├── reviews/<stage>.request.json 待办（每条自带判断依据与分录）
-    └── decisions/<stage>.json     结论（幂等键 + 依据 + 谁交的）
+├── .tasks/<task_id>/
+│   ├── task.json                  任务 = 一份账 + 字段映射 + 组合摘要 + 复核会话
+│   ├── files/                     工作区原件
+│   ├── ledger/                    prepare.json + prepared/
+│   └── jobs/<job_id>/             这个工作区的运行
+│       ├── state.json             阶段状态 + 下一步（机器可读）
+│       ├── source/<原文件>         原件（任务建好后与账文件无关，挪走也不影响）
+│       ├── out/<stage>/…          程序阶段产物
+│       ├── reviews/<stage>.request.json 待办（每条自带判断依据与分录）
+│       └── decisions/<stage>.json 结论（幂等键 + 依据 + 谁交的）
+├── .standalone/<job_id>/          没有工作区的命令行/agent 运行，结构同上
+└── .lessons/<功能>.md             跨任务共享的复核经验（怎么判，不是判成什么）
 ```
 
 **这意味着换会话、换天、换机器（同一个仓库）都能接着干。**

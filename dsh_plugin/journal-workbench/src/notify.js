@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-import { readDecisions, readRequest, readState } from './store.js'
+import { findJobDir, readDecisions, readRequest, readState } from './store.js'
 import { loadLayout } from './layout.js'
 
 /**
@@ -269,7 +269,8 @@ function reviewText(state, stage, count, { jobsDir, lessons, request, layout } =
   const title = state.stages?.[stage]?.title || stage
   const task = state?.options?.task || ''
   const size = ledgerSize(state)
-  const dir = join(jobsDir || '', state.job_id || '')
+  const dir = findJobDir(jobsDir, state.job_id || '')
+    || join(jobsDir || '', state.job_id || '')
   const requestPath = join(dir, 'reviews', `${stage}.request.json`)
   const buckets = bucketTable(layout, request?.value_enum || [])
   const guide = reviewGuide(layout, state.feature, {

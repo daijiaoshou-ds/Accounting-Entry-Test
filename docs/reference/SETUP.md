@@ -166,7 +166,8 @@ features/cashflow/
 └── assets/cf/             现金流映射表（JSON 即权威，手工可改）
 ```
 
-- **客户数据只留在任务目录**（`_storage_jobs/<id>/source|out`）或用户指定的输出目录，
+- **客户数据只留在运行目录**（`_storage_jobs/.tasks/<task>/jobs/<id>/source|out`，
+  无工作区在 `_storage_jobs/.standalone/<id>/`）或用户指定的输出目录，
   代码目录里不留任何序时账/结果文件；
 - 全部本地运行，**不上传、不联网**（除了装依赖时）；
 - 产出文件永远由程序写，AI 不手改。

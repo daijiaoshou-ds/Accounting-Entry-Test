@@ -1,7 +1,8 @@
 # 会计分录工作台（DSH 插件）
 
 把 `Accounting-Entry-Test` 仓库里的 `journal` 命令行接到 DSH：程序阶段照常跑，
-**AI 复核由当前会话的 agent 完成**，产物回到项目自己的 `_storage_jobs/<id>/`。
+**AI 复核由当前会话的 agent 完成**，产物回到项目自己的
+`_storage_jobs/.tasks/<task>/jobs/<id>/`（没有工作区的运行在 `.standalone/<id>/`）。
 
 两半，同一个操作层：
 
@@ -16,7 +17,7 @@
 
 | 事 | 归谁 |
 |---|---|
-| 状态机、幂等、重跑范围 | `jobflow`（`_storage_jobs/<id>/state.json`） |
+| 状态机、幂等、重跑范围 | `jobflow`（`_storage_jobs/.tasks/<task>/jobs/<id>/state.json`） |
 | 判桶、编表、读写 Excel | `features/*` 的阶段实现 |
 | **东西在哪**（模型目录、桶表、复核指导、任务目录） | `journal env`（`jobflow/cli.py`）：插件问一次、缓存，不自己拼路径 |
 | 「怎么想」这一步 | 当前会话的 agent（插件不接模型 API） |
@@ -164,7 +165,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 | GET | `/plugin/journal/features` | 功能清单（含阶段链） |
 | GET | `/plugin/journal/download?id=&key=` | 产物（只认 state 里登记过的路径） |
 | GET | `/plugin/journal/preview?id=&key=&sheet=&q=&offset=&limit=` | 产物预览：一页表格（默认 500 行，整表最多给前 300 行）+ 搜索 |
-| POST | `/plugin/journal/upload?name=` | 上传原件（写进 `_storage_jobs/.incoming/`，建任务后自动删） |
+| POST | `/plugin/journal/upload?name=&task=` | 上传原件（写进当前工作区的 `uploads/`，保存工作区后自动删） |
 | POST | `/plugin/journal/scan` | 扫描上传文件的所有 Sheet：表头行、列名、按完整列名分组（不选类型、不建任务） |
 | POST | `/plugin/journal/map` | 列名 + 资料类型 → 字段映射（纯函数，不读文件） |
 | POST | `/plugin/journal/rescan` | 改表头行后带覆盖重扫这一张（只读表头区） |

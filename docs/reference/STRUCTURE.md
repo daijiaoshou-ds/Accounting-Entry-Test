@@ -167,7 +167,8 @@ review-guide.md  AI 复核指导（候选怎么读、什么情况判未达）
 
 ```
 用户传账
-  └─ jobflow 建任务：_storage_jobs/<id>/source/ 存原件，state.json 记 sha256
+  └─ jobflow 建任务：_storage_jobs/.tasks/<task>/jobs/<id>/source/ 存原件，
+       state.json 记 sha256（无工作区的运行在 .standalone/<id>/）
        └─ （可选）配账：解析一次，落 prepared/（raw.parquet + schema.json），
             顺带做一级科目归一（`accounting_domain/`）并报出对不上的写法
             └─ read       core/ledger/read.py      载入账 + 一级科目归一 + 校验字段契约
@@ -244,7 +245,7 @@ review-guide.md  AI 复核指导（候选怎么读、什么情况判未达）
 
 | 项 | 状态 |
 |---|---|
-| 任务目录 `_storage_jobs/<id>/` | 结构不变（`source/` `prepared/` `out/` `decisions/` `state.json`） |
+| 运行目录 `<ws>/jobs/<id>/` | 内部结构不变（`source/` `out/` `reviews/` `decisions/` `state.json`）；`prepared/` 在工作区层，不在 job 里；旧根布局仍只读兼容 |
 | `state.json` / `decisions/*.json` 格式 | 不变，历史任务可以照旧 `report` / `next` / `resume` |
 | 阶段 id 与顺序 | 不变（`read` `link` `clean` `review_bucket` `export` 等） |
 | 命令行与插件接口 | 不变（`journal.py` 子命令、`journal_*` 工具、`/plugin/journal/*`） |

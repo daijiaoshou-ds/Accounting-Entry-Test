@@ -4,7 +4,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 
 import { JournalError, runJournal } from './cli.js'
 import {
-  listFiles, readDecisions, readRequest, readState, scanJobs, stageRows,
+  findJobDir, listFiles, readDecisions, readRequest, readState, scanJobs, stageRows,
 } from './store.js'
 import {
   clamp,
@@ -435,7 +435,10 @@ export function createOps(settings, runner, notifier, tasks) {
       running: null,
       request: readRequest(ctx.jobs, jobId, stage),
       // 待办原文的绝对路径：整批都在这一份里，AI 想按模板分组时直接读它
-      requestPath: stage ? join(ctx.jobs, jobId, 'reviews', `${stage}.request.json`) : '',
+      requestPath: stage
+        ? join(findJobDir(ctx.jobs, jobId) || join(ctx.jobs, jobId),
+               'reviews', `${stage}.request.json`)
+        : '',
     }))
   }
 

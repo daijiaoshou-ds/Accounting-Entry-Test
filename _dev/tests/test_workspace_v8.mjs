@@ -220,7 +220,7 @@ print(len(pd.read_parquet(sys.argv[1])))
     feature: 'bank_merge', task: task.id, inputs,
     bank_groups: bank.groups,
   }, null)
-  const statePath = join(jobs, merged.job_id, 'state.json')
+  const statePath = join(jobs, '.tasks', task.id, 'jobs', merged.job_id, 'state.json')
   const state = JSON.parse(readFileSync(statePath, 'utf8'))
   check(String(state.options?.bank_groups || '').includes('tx_date'),
     `bank_groups 没带过去：${JSON.stringify(state.options?.bank_groups)}`)
