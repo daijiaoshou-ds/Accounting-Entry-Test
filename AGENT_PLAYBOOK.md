@@ -266,7 +266,7 @@ journal_start feature=bank_merge file=序时账.xlsx \\
    跳过的写明原因；页面按 sheet 列出，可逐张勾参与/改表头行/改映射。
    计划落在 `out/read/plan.json`，读法就是计划本身
    表头不在第一行不用手工改文件：读表时会自动探（前 30 行打分），没把握会标出来
-   全局库记着"这张表头该怎么读"和"这个账号对哪个科目"（`_storage_bank/`）：
+   全局库记着"这张表头该怎么读"和"这个账号对哪个科目"（`_storage_jobs/.bank/`）：
    同表头下次直接复用，人改过的列名会记成词级别名；`journal bank-lib` 查看，
    `--forget-header 序号` / `--forget-account 账号` 删错条目
    跨文件重复的流水号会报出来（默认不删）

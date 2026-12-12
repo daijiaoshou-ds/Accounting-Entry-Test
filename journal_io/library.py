@@ -1,14 +1,18 @@
 # -*- coding: utf-8 -*-
 """银行流水的全局库：表头映射 + 账号台账。
 
-两份库都跨任务、跨月份复用，存 `_storage_bank/`（和 `_storage_jobs` 同级，
-不进 git）：
+两份库都跨任务、跨月份复用，存 `<jobs>/.bank/`（和 `.lessons` 一样，属于
+`_storage_jobs` 这个运行时根，但不属于任何工作区；不进 git）：
 
     bank_library.json
         headers  按"表头签名"存整个映射：12 个月表头一样，只确认一次
         words    列名 → 字段的投票表：签名没见过时，靠单个列名先把字段补上
     bank_accounts.json
         账号 → 明细科目：第一次配对可能要人点，之后零打扰
+
+`<jobs>` 默认是仓库根的 `_storage_jobs/`；引擎带 `JOURNAL_JOBS_DIR` 时是它。
+旧版本把这两份库放在 `_storage_jobs` 旁边的 `_storage_bank/`，第一次读到会
+自动挪进 `<jobs>/.bank/`，旧目录不再使用。
 
 写入是"读-改-写 + 原子替换"：库很小，任务又是串行的，不做锁。
 
@@ -22,6 +26,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
@@ -30,6 +35,7 @@ from .bank_seed import SEED_HEADERS, seed_entry
 
 HEADERS_FILE = "bank_library.json"
 ACCOUNTS_FILE = "bank_accounts.json"
+BANK_DIR = ".bank"
 
 
 def _now() -> str:
@@ -37,13 +43,31 @@ def _now() -> str:
 
 
 def library_root() -> Path:
+    """银行全局库的目录：`<jobs>/.bank/`。
+
+    兼容旧位置：`<jobs>/../_storage_bank/`。第一次读到时自动挪进来，之后只认
+    新位置；`JOURNAL_BANK_LIB` 仍然优先（测试/外部指定用）。
+    """
     override = os.environ.get("JOURNAL_BANK_LIB")
     if override:
         return Path(override).expanduser()
+
     jobs = os.environ.get("JOURNAL_JOBS_DIR")
-    if jobs:
-        return Path(jobs).expanduser().parent / "_storage_bank"
-    return Path(__file__).resolve().parents[1] / "_storage_bank"
+    base = (Path(jobs).expanduser() if jobs
+            else Path(__file__).resolve().parents[1] / "_storage_jobs")
+    new = base / BANK_DIR
+    if new.exists():
+        return new
+    legacy = base.parent / "_storage_bank"
+    if legacy.exists():
+        try:
+            base.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(legacy), str(new))
+            return new
+        except OSError:
+            # 跨盘/被占用等情况：先继续读旧位置，别把功能挡住
+            return legacy
+    return new
 
 
 def _read(path: Path) -> Dict[str, Any]:

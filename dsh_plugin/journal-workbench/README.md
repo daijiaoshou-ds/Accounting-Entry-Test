@@ -319,7 +319,7 @@ agent.followup(message)   → 投进 inbox 的 next-turn 并唤醒 driver
 每张表的表头行/参与）作为 `bank_groups` 交给合并，读表计划 `source=groups`；
 老工作区 / 老 agent 仍可走 `--bank-options`（`文件!sheet` 的逐张读法）兼容，
 两者都没有（命令行直接给文件）才回退到探针；
-表头映射与账号台账记在全局库 `_storage_bank/`，`journal bank-lib` 可查看/删除。
+表头映射与账号台账记在全局库 `_storage_jobs/.bank/`，`journal bank-lib` 可查看/删除。
 加一个功能
 不用改插件：功能清单、阶段链、必需字段、复核取值全部从 `journal features` 与
 `review.request.json` 读。待办里插件不认识的字段会原样输出（`候选方案`、`异常类型`

@@ -1307,7 +1307,7 @@ child job_id，`link` 阶段从兄弟目录复制清洗产物。`cashflow` 的�
 
 ### 5.1 顶层地图
 
-`_storage_jobs/` 不是数据库，是一个放运行时数据的根目录。新布局只有四类东西：
+`_storage_jobs/` 不是数据库，是一个放运行时数据的根目录。当前布局：
 
 ```
 _storage_jobs/
@@ -1325,6 +1325,7 @@ _storage_jobs/
 ├─ .standalone/                    没有工作区的命令行/agent 运行
 │  └─ 2026..._xxxxxx/
 ├─ .lessons/                       跨工作区复核经验
+├─ .bank/                          银行流水全局库（表头映射 / 账号台账）
 └─ .trash/                         旧版本删除残留（现在没有代码写入）
 ```
 
@@ -1423,7 +1424,16 @@ Storage: <ws>/uploads/<毫秒时间戳>/<原文件名>
 旧布局的单功能 job（根目录 `<job_id>/` 或 `<ws>/jobs/<job_id>/state.json`）仍可读；
 页面会按 `options.task` 或兼容路径找到它，但新建不会再用那种布局。
 
-### 5.4 `.lessons`：跨工作区复核经验
+### 5.4 `.lessons` 与 `.bank`：跨工作区共享
+
+两者都不属于任何工作区，放在运行时根下，和 `.tasks` 平级：
+
+- `.lessons/<功能>.md`：复核经验；
+- `.bank/`：银行流水的全局库（`bank_library.json` 表头映射、`bank_accounts.json` 账号台账）。
+
+旧版本把银行库放在 `_storage_jobs` 旁边的 `_storage_bank/`；现在统一进
+`.bank`，第一次读到旧目录会自动挪进来。
+
 
 ```
 .lessons/
@@ -1597,17 +1607,17 @@ _storage_jobs/.standalone/<run_id>/ ← 没有工作区
 
 | 位置 | 大小 | 内容 |
 |---|---:|---|
-| `.tasks/` | 149 MB | 1 个工作区；4 个旧单功能 job（`state.json`，没有 `run.json`） |
-| `.standalone/` | 约 144 MB | 3 个旧 contra 运行；已按无工作区布局归位 |
+| `.tasks/` | 134 MB | 1 个工作区；3 个新 Run（账线 1 个、银行线 2 个） |
+| `.standalone/` | 0 | 旧的无工作区测试运行已删除 |
+| `.bank/` | 4 KB | 银行全局库：账号台账（表头映射还没有手写条目） |
 | `.lessons/` | 16 KB | `cleaning.md`、`contra.md`、`entry_test.md` |
 | 根目录旧 job | 0 | 已无根布局 job |
 | 旧 `.incoming/` | 0 | 旧上传残留已清；新上传不再写这里 |
 
-`.tasks` 里那 4 个 job 是用户测试留下的**旧单功能 job**（contra、cleaning、
-bank_merge、bank_match 各一个），不是新 Run：它们没有 `run.json`，目录平级。
-新起的运行会写 `run.json + source/ + features/`，一条线一个目录；旧 job 不迁移，
-只读兼容。三个 `.standalone` job 都是对方科目分析，`state.options` 里没有 `task`，
-`state.json` 完整，`journal report <job_id>` 能打开，只是没有工作区归属。
+`.tasks` 里 3 个 Run 都是新结构：`run.json + source/ + features/`。其中银行线
+有 `bank_merge` 单独一个、`bank_merge+bank_match` 一个，是旧代码把“新增账映射”
+当成参数不同而拆出来的；新代码会把它们并成一条，旧的合并-only Run 可以直接删。
+`_storage_jobs` 里不再有 `.standalone` 旧 job 后，页面不会再把无工作区运行混进当前工作区。
 
 如果你在页面看到「没有工作区」但 `_storage_jobs` 有一堆 `2026...` 目录，
 先看它在哪：**工作区是 `.tasks`，有工作区的运行在 `.tasks/<ws>/jobs`，

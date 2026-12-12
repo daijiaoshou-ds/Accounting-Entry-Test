@@ -848,7 +848,8 @@ def cmd_bank_lib(args) -> Dict[str, Any]:
     """看/删银行流水的全局库：表头映射、词级别名、账号台账。
 
     库是"越用越顺"的那一层，但猜错一次会一直错下去——所以既能看，也能按
-    序号/账号/列名删掉。库目录默认 `_storage_bank/`（和任务目录同级）。
+    序号/账号/列名删掉。库目录默认 `_storage_jobs/.bank/`（属于运行时根，
+    不属于任何工作区）。
     """
     import journal_io
 
@@ -920,7 +921,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     bl = sub.add_parser("bank-lib",
                         help="银行流水全局库：表头映射 / 词级别名 / 账号台账")
-    bl.add_argument("--root", default="", help="库目录（默认 _storage_bank/）")
+    bl.add_argument("--root", default="", help="库目录（默认 _storage_jobs/.bank/）")
     bl.add_argument("--headers-only", action="store_true", help="只看表头映射与词级别名")
     bl.add_argument("--accounts-only", action="store_true", help="只看账号台账")
     bl.add_argument("--forget-header", metavar="序号|签名", default="",

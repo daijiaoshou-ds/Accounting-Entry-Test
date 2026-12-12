@@ -355,7 +355,7 @@ journal report <run_id>         # 匹配数、AI 指认、两侧未匹配、产�
   跨多份流水只算一个配对单元。
 - 流水必须有**本方账号**列：合并少一列账号也能成表，但核对要靠它找明细科目。
   账号被 Excel 存成数字导致尾数丢失时会单独警告。
-- 表头映射与账号台账存在**全局库** `_storage_bank/`（和任务目录同级）：同表头
+- 表头映射与账号台账存在**全局库** `_storage_jobs/.bank/`（和 `.lessons` 一样，属于运行时根、不属于任何工作区）：同表头
   下次直接复用，人改过的列名会记成词级别名，账号配过一次科目下次零打扰。
   库自带招行/建行常见导出的种子格式（新机器第一跑少确认一次）。
   `journal bank-lib` 查看，`--forget-header 1` / `--forget-account <账号>` 删掉。
@@ -410,7 +410,7 @@ journal report <run_id>         # 匹配数、AI 指认、两侧未匹配、产�
 ├── case/ training_case/        # 样例账 / 训练样例
 │
 ├── _dev/tests/                 # 回归测试（渲染、jobflow、各功能）
-├── _storage_jobs/              # .tasks/<ws>/jobs/<run>（run.json+features）与 .standalone（本地，不入 git）
+├── _storage_jobs/              # .tasks/<ws>/jobs/<run>、.bank 全局库、.lessons（本地，不入 git）
 ├── _archive/                   # 旧框架（本地，不入 git，见 _archive/README.md）
 │
 └── docs/                       # 文档（按性质分四类，见 docs/README.md）
