@@ -278,107 +278,78 @@ const out3 = join(process.env.TEMP || '/tmp', `jw_preview_create${SUFFIX}.html`)
 writeFileSync(out3, shell(page), 'utf8')
 console.log(out3)
 
-// ── 第四张：正在认列。这一页交互最密（缺字段自动展开、逐表确认），
-// 之前一直没被看到过。preset 是 TaskCreate 的预览入口：把某一屏的内部状态直接
-// 摆出来，真实流程不传。 ──
-const ledgerInspect = {
-  rows: 11604,
-  required: [
-    { key: 'voucher_id', label: '凭证号', required: true },
-    { key: 'date', label: '日期', required: true },
-    { key: 'subject_l1', label: '一级科目', required: true },
-    { key: 'subject_l2', label: '明细科目', required: true },
-    { key: 'summary', label: '摘要', required: true },
-    { key: 'debit', label: '借方', required: true },
-    { key: 'credit', label: '贷方', required: true },
-    { key: 'maker', label: '制单人', required: true },
-  ],
-  optional: [
-    { key: 'period', label: '会计期间' },
-    { key: 'subject_code', label: '科目编码' },
-    { key: 'currency', label: '币别' },
-  ],
-  unused: [{ column: '备注' }, { column: '附件数' }, { column: '审核人' }, { column: '打印次数' }],
-  columns: ['凭证号', '日期', '一级科目', '明细科目', '摘要', '借方', '贷方', '制单人',
-    '备注', '附件数', '审核人', '打印次数'],
-  preview: [
-    { '凭证号': '2025年1月-记-0001', '日期': '2025-01-03', '一级科目': '银行存款',
-      '明细科目': '银行存款-基本户', '摘要': '收货款', '借方': '12000.00', '贷方': '', '制单人': '张三' },
-    { '凭证号': '2025年1月-记-0002', '日期': '2025-01-04', '一级科目': '应收账款',
-      '明细科目': '应收账款-客户A', '摘要': '销售商品', '借方': '', '贷方': '12000.00', '制单人': '张三' },
-  ],
-  // 制单人没认出来：缺一个必须字段，映射区要自动展开
-  suggested_mapping: {
-    voucher_id: '凭证号', date: '日期', subject_l1: '一级科目', subject_l2: '明细科目',
-    summary: '摘要', debit: '借方', credit: '贷方',
+// ── 第四张：扫完之后配字段。preset.groups 是 v8 的预览入口：把扫出来的组直接摆出来，
+// 真实流程不传。流水那组故意给 12 张表、其中一张待确认——这正是会把页面拉长的场景。 ──
+const LEDGER_COLS = ['凭证号', '制单日期', '一级科目', '明细科目', '摘要',
+  '借方金额', '贷方金额', '制单人']
+const BANK_COLS = ['交易日', '账号', '交易方', '收入金额', '支出金额', '余额', '摘要']
+const LEDGER_SAMPLES = [
+  ['2025年1月-记-0001', '2025-01-03', '银行存款', '银行存款-基本户', '收货款', '12000.00', '', '张三'],
+  ['2025年1月-记-0002', '2025-01-04', '应收账款', '应收账款-客户A', '销售商品', '', '12000.00', '张三'],
+]
+const BANK_SAMPLES = [
+  ['2025-01-03', '755918593110000', '某某科技有限公司', '12000.00', '', '35210.55', '货款'],
+  ['2025-01-04', '755918593110000', '某某物流有限公司', '', '800.00', '34410.55', '运费'],
+]
+const sheetOf = (file, name, columns, samples, extra = {}) => ({
+  file, path: `/tmp/${file}`, name, header_row: 3, header_rows: 1,
+  include: true, hidden: false, columns, samples, confident: true,
+  reason: '', read_row: 3, ...extra,
+})
+const groupOf = (o) => ({
+  id: o.id, group: 0, signature: `sig-${o.id}`, columns: o.columns, sheets: o.sheets,
+  kind: o.kind || '', mapping: o.mapping || {}, sources: o.sources || {},
+  accounts: o.accounts || [], account_conflict: false,
+  direction: o.direction || null, direction_conflict: false,
+  party: o.party || null, party_conflict: false,
+  required: o.required || [], required_labels: o.requiredLabels || [],
+  optional: o.optional || [], optional_labels: o.optionalLabels || [],
+  expanded: true, sheetsOpen: false, optionalOpen: false, error: '',
+})
+
+const ledgerGroup = groupOf({
+  id: 'g-ledger', kind: 'ledger', columns: LEDGER_COLS,
+  sheets: [sheetOf('0.序时账.xlsx', '1月', LEDGER_COLS, LEDGER_SAMPLES)],
+  mapping: {
+    voucher_id: '凭证号', date: '制单日期', subject_l1: '一级科目', subject_l2: '明细科目',
+    summary: '摘要', debit: '借方金额', credit: '贷方金额', maker: '制单人',
   },
+  required: ['voucher_id', 'date', 'subject_l1', 'subject_l2', 'summary', 'debit', 'credit', 'maker'],
+  requiredLabels: ['凭证号', '日期', '一级科目', '明细科目', '摘要', '借方', '贷方', '制单人'],
+  optional: ['period', 'subject_code', 'currency'],
+  optionalLabels: ['会计期间', '科目编码', '币别'],
+})
+const bankGroup = groupOf({
+  id: 'g-bank', kind: 'bank', columns: BANK_COLS,
+  sheets: Array.from({ length: 12 }, (_, i) => sheetOf(
+    '0.招行流水.xlsx', `${i + 1}月`, BANK_COLS, BANK_SAMPLES,
+    i === 1 ? { confident: false, header_row: 4, read_row: 3 } : {})),
+  mapping: {
+    tx_date: '交易日', account: '账号', counterparty: '交易方',
+    income: '收入金额', expense: '支出金额',
+  },
+  accounts: [{ value: '755918593110000', label: '银行账号' }],
+  direction: { column: '交易类型', income: ['来账'], expense: ['往账'] },
+  party: { by: '交易类型', income: '付款人名称', expense: '收款人名称' },
+  required: ['tx_date', 'account', 'counterparty', 'income', 'expense'],
+  requiredLabels: ['交易日期', '银行账号', '交易方', '收入', '支出'],
+  optional: ['summary', 'serial_no', 'balance'],
+  optionalLabels: ['摘要', '流水号', '余额'],
+})
+const stagedMany = {
+  files: [
+    { name: '0.序时账.xlsx', path: '/tmp/0.序时账.xlsx' },
+    { name: '0.招行流水.xlsx', path: '/tmp/0.招行流水.xlsx' },
+  ],
 }
 
-const bankInspect = {
-  required: [
-    { key: 'tx_date', label: '交易日期', required: true },
-    { key: 'account', label: '银行账号', required: true },
-    { key: 'counterparty', label: '交易方', required: true },
-    { key: 'income', label: '收入', required: true },
-    { key: 'expense', label: '支出', required: true },
-  ],
-  optional: [{ key: 'summary', label: '摘要' }, { key: 'serial_no', label: '流水号' },
-    { key: 'balance', label: '余额' }],
-}
-
-const bankSheets = {
-  '1月': {
-    include: true, header_row: 2, header_rows: 1, confident: true, reason: '', rows_head: 1200,
-    columns: ['交易日期', '本方账号', '对方户名', '收入', '支出', '余额', '摘要'],
-    mapping: { tx_date: '交易日期', account: '本方账号', counterparty: '对方户名',
-      income: '收入', expense: '支出' },
-  },
-  '2月': {
-    include: true, header_row: 3, header_rows: 2, confident: false, reason: '', rows_head: 980,
-    columns: ['日期', '账号', '交易对手', '贷方金额', '借方金额', '余额'],
-    mapping: { tx_date: '日期' },
-  },
-  '封面': {
-    include: false, header_row: 0, header_rows: 1, confident: true, reason: '没找到表头',
-    rows_head: 0, columns: [], mapping: {},
-  },
-}
-
-const ledgerSetup = renderToStaticMarkup(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features, task: tasks[1], initialKind: 'ledger',
-  preset: {
-    pending: {
-      kind: 'ledger',
-      entries: [{
-        key: '/tmp/序时账1.xlsx',
-        uploaded: { name: '序时账1.xlsx', path: '/tmp/序时账1.xlsx' },
-        inspect: ledgerInspect,
-        sheets: {},
-        mapping: { ...ledgerInspect.suggested_mapping },
-      }],
-    },
-  },
-  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
-}))
-const bankSetup = renderToStaticMarkup(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features, task: tasks[1], initialKind: 'bank',
-  preset: {
-    pending: {
-      kind: 'bank',
-      entries: [{
-        key: '/tmp/流水.xlsx',
-        uploaded: { name: '流水.xlsx', path: '/tmp/流水.xlsx' },
-        inspect: bankInspect,
-        sheets: bankSheets,
-        mapping: {},
-        expanded: '2月',
-      }],
-    },
-  },
+const setupView = renderToStaticMarkup(React.createElement(I.DatasetAdd, {
+  api, t, kinds, features, task: emptyTask,
+  preset: { staged: stagedMany, groups: [ledgerGroup, bankGroup] },
   onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
 }))
 const out4 = join(process.env.TEMP || '/tmp', `jw_preview_setup${SUFFIX}.html`)
-writeFileSync(out4, shell(`<div class="jw-stack">${ledgerSetup}${bankSetup}</div>`), 'utf8')
+writeFileSync(out4, shell(setupView), 'utf8')
 console.log(out4)
 
 // ── 第五张：科目对不上，先对一遍 ──
