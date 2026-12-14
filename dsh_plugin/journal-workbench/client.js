@@ -104,6 +104,11 @@ window.__ModuleLoader__.load({
         addDataset: '给「{name}」加资料',
         addDatasetBtn: '加资料',
         addFirstDataset: '加第一份资料',
+        sheetsIncluded: '{n} 张参与',
+        sheetsPending: '{n} 张待确认',
+        showAllSheets: '展开全部 {n} 张',
+        showOptional: '可选字段 {n} 个',
+        foldOptional: '收起可选字段',
         datasetCount: '{n} 份',
         filesCount: '{n} 份文件',
         datasetTitle: '资料',
@@ -392,6 +397,11 @@ window.__ModuleLoader__.load({
         addDataset: 'Add data to “{name}”',
         addDatasetBtn: 'Add data',
         addFirstDataset: 'Add the first dataset',
+        sheetsIncluded: '{n} included',
+        sheetsPending: '{n} to check',
+        showAllSheets: 'Show all {n}',
+        showOptional: 'Optional fields ({n})',
+        foldOptional: 'Hide optional fields',
         datasetCount: '{n} dataset(s)',
         filesCount: '{n} files',
         datasetTitle: 'Datasets',
@@ -1073,6 +1083,23 @@ window.__ModuleLoader__.load({
 .jw-datarow-files{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .jw-datacard{margin-top:14px}
 .jw-datacard-hint{margin:0;line-height:1.6}
+/* 表清单：排成一张表（列对齐、行间有细线），默认只摆前几张 */
+.jw-sheets{margin-top:8px}
+.jw-sheets-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:2px}
+.jw-sheetrow{display:grid;grid-template-columns:minmax(0,1fr) auto auto auto;
+  gap:12px;align-items:center;padding:5px 2px;font-size:13px}
+.jw-sheetrow+.jw-sheetrow{border-top:1px solid var(--jw-line)}
+.jw-sheetrow-name{display:flex;align-items:center;gap:6px;min-width:0;cursor:pointer}
+.jw-sheetrow-name>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.jw-sheetrow-head{display:flex;align-items:center;gap:6px;color:var(--jw-dim);
+  font-size:12.5px;white-space:nowrap}
+.jw-sheetrow-head .jw-input{width:64px;min-height:28px;padding:2px 8px}
+.jw-sheetrow-flags{display:flex;align-items:center;gap:6px}
+.jw-sheetrow-cols{color:var(--jw-dim);font-size:12.5px;text-align:right;
+  white-space:nowrap;min-width:56px}
+.jw-sheetrow.off{opacity:.6}
+.jw-optbtn{margin-top:6px}
+.jw-map-sample{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* 格子靠左、说明靠右。用 grid 而不是 flex：auto-fill 的格子列数要有确定的宽度
    才算得出来，放在 flex 项里（宽度 auto）会塌成一列。 */
 .jw-databody{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:20px;
@@ -3046,6 +3073,8 @@ window.__ModuleLoader__.load({
             optional: carry?.optional || [],
             optional_labels: carry?.optional_labels || [],
             expanded: carry?.expanded !== false,
+            sheetsOpen: carry?.sheetsOpen === true,
+            optionalOpen: carry?.optionalOpen === true,
             error: "",
           }
         })
@@ -3223,6 +3252,8 @@ window.__ModuleLoader__.load({
             ? t("uploading")
             : working ? t("scanning") : t("dropTitle")),
           h("span", { className: "jw-muted jw-small" }, t("uploadHintAny")),
+          // 两个动作摆在同一行、分量一样：文件夹以前掉到卡片外面那一行「也可以：…」，
+          // 读起来像 afterthought，而它其实是多份流水最常用的入口
           h("span", { className: "jw-drop-actions" },
             h("button", {
               type: "button", className: "jw-btn jw-btn-tiny",
@@ -3232,26 +3263,26 @@ window.__ModuleLoader__.load({
                 event.stopPropagation()
                 fileInput.current?.click()
               },
-            }, h(Icon, { name: "upload", size: 13 }), t("chooseFiles"))))),
-        // 文件夹是另一个动作：按钮在卡片外，不再嵌套 label
-        h("div", { className: "jw-drop-alt" },
-          h("span", { className: "jw-muted jw-small" }, t("orPick")),
-          h("button", {
-            type: "button", className: "jw-btn jw-btn-ghost jw-btn-tiny",
-            disabled: !!working,
-            onClick: () => folderInput.current?.click(),
-          }, h(Icon, { name: "folder", size: 14 }), t("chooseFolder")),
-          h("input", {
-            ref: folderInput,
-            type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
-            disabled: !!working,
-            webkitdirectory: "", directory: "", style: { display: "none" },
-            onChange: (event) => {
-              stageFiles(event.target.files)
-              event.target.value = ""
-            },
-          }),
-          h("span", { className: "jw-muted jw-small" }, t("folderHint"))))
+            }, h(Icon, { name: "upload", size: 13 }), t("chooseFiles")),
+            h("button", {
+              type: "button", className: "jw-btn jw-btn-tiny",
+              disabled: !!working, title: t("folderHint"),
+              onClick: (event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                folderInput.current?.click()
+              },
+            }, h(Icon, { name: "folder", size: 13 }), t("chooseFolder")),
+            h("input", {
+              ref: folderInput,
+              type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
+              disabled: !!working,
+              webkitdirectory: "", directory: "", style: { display: "none" },
+              onChange: (event) => {
+                stageFiles(event.target.files)
+                event.target.value = ""
+              },
+            })))))
 
       /** 组里的字段映射：一个组一套，改一次全组生效。 */
       /** 保留列名的人话：账号来自标题区 / 收支按方向折算 / 交易方按方向取。 */
@@ -3274,6 +3305,23 @@ window.__ModuleLoader__.load({
         return ""
       }
 
+      /**
+       * 这一列在前两行数据里长什么样：确认「选对没选对」比把列名再重复一遍有用。
+       * 样本行按列补齐过（probe 里 `cells` 补到 `len(columns)`），所以下标对得上；
+       * 只取前 8 列，再往后样本里就没有了。
+       */
+      const sampleOf = (group, column) => {
+        if (!column) return ""
+        const sheet = (group.sheets || []).find((item) => item.include
+          && (item.columns || []).includes(column))
+        if (!sheet) return ""
+        const index = (sheet.columns || []).indexOf(column)
+        const values = (sheet.samples || [])
+          .map((row) => (Array.isArray(row) ? row[index] : ""))
+          .filter((value) => value !== "" && value !== null && value !== undefined)
+        return values.slice(0, 2).join(" / ")
+      }
+
       const fieldRow = (group, field) => {
         const current = group.mapping[field.key] || ""
         const src = (group.sources || {})[field.key]
@@ -3293,7 +3341,10 @@ window.__ModuleLoader__.load({
           columns.map((column) => h("option", {
             key: column, value: column,
           }, fromRule && column === current ? `${column}（${note}）` : column))),
-          h("span", { className: "jw-muted jw-small" }, fromRule ? note : current))
+          h("span", {
+            className: "jw-muted jw-small jw-map-sample",
+            title: fromRule ? note : sampleOf(group, current),
+          }, fromRule ? note : sampleOf(group, current)))
       }
 
       const mappingBlock = (group) => {
@@ -3307,6 +3358,7 @@ window.__ModuleLoader__.load({
         const used = new Set(Object.values(group.mapping || {}))
         const unused = (group.columns || []).filter((column) => !used.has(column))
         const open = group.expanded !== false
+        const optOpen = group.optionalOpen === true
         return h("div", null,
           h("div", { className: "jw-maphead" },
             h("span", { className: `jw-chip${miss.length ? " warn" : " on"}` },
@@ -3324,7 +3376,15 @@ window.__ModuleLoader__.load({
               open ? t("fold") : t("expand"))),
           (open || miss.length > 0) && h("div", { className: "jw-map" },
             required.map((field) => fieldRow(group, field)),
-            open && optional.map((field) => fieldRow(group, field))),
+            optOpen && optional.map((field) => fieldRow(group, field))),
+          // 可选字段默认收起：它们读表时已经自动认好了，人多半不会去动，
+          // 而一组摊开六七个可选字段，页面就长了一倍
+          open && optional.length > 0 && h("button", {
+            className: "jw-btn jw-btn-ghost jw-btn-tiny jw-optbtn",
+            "aria-expanded": optOpen ? "true" : "false",
+            onClick: () => patchGroup(group.id, { optionalOpen: !optOpen }),
+          }, h(Icon, { name: optOpen ? "chevron-down" : "chevron-right", size: 13 }),
+            optOpen ? t("foldOptional") : fill(t("showOptional"), { n: optional.length })),
           unused.length > 0 && h("div", { className: "jw-unused" },
             h("b", null, `${unused.length} ${t("unusedCols")}`),
             unused.slice(0, 8).map((column) => h("span", {
@@ -3337,44 +3397,79 @@ window.__ModuleLoader__.load({
             h(Icon, { name: "alert", size: 14 }), h("span", null, group.error)))
       }
 
-      const sheetsBlock = (group) => h("div", { className: "jw-banksheet" },
-        group.sheets.map((sheet) => {
-          const key = keyOf(sheet)
-          const bad = !sheet.columns.length
-          return h("div", { key, className: "jw-row", style: { marginTop: 4 } },
-            h("label", { className: "jw-row", style: { gap: 4, minWidth: 150 } },
-              h("input", {
-                type: "checkbox", checked: !!sheet.include && !bad,
-                disabled: bad,
-                onChange: (event) => patchSheet(group.id, key, {
-                  include: event.target.checked,
-                }),
-              }),
-              h("span", null, sheet.name
-                ? `${sheet.file || ""} · ${sheet.name}`
-                : (sheet.file || t("sheetName")))),
-            h("span", { className: "jw-muted jw-small" }, `${t("headerRow")} `),
-            h("input", {
-              className: "jw-input", type: "number", min: 0,
-              value: sheet.header_row, style: { width: 70 },
-              disabled: bad,
-              onChange: (event) => patchSheet(group.id, key, {
-                header_row: Number(event.target.value),
-              }),
-              onBlur: (event) => {
-                if (Number(event.target.value) !== sheet.read_row) {
-                  rescanSheet(group.id, { ...sheet, header_row: Number(event.target.value) })
-                }
-              },
-            }),
-            sheet.hidden && h("span", { className: "jw-chip" }, t("hiddenSheet")),
-            sheet.confident
-              ? h("span", { className: "jw-chip on" }, t("sheetOk"))
-              : h("span", { className: "jw-chip warn" }, t("sheetCheck")),
-            h("span", { className: "jw-spacer" }),
+      /**
+       * 组里的表清单：默认只摆前几张，其余收在「展开全部」后面。
+       *
+       * 12 个月的流水就是 12 行，原来一张表一行全摊开，把下面的字段映射挤到
+       * 屏幕外面去了——而人真正要配的是映射，表头行只在探测没把握时才要逐张看。
+       * 上面那一行先报总数和「几张待确认」，要看再展开。
+       */
+      const SHEETS_SHOWN = 4
+      const sheetsBlock = (group) => {
+        const sheets = group.sheets || []
+        const included = sheets.filter((sheet) => sheet.include).length
+        const pending = sheets.filter((sheet) => !sheet.confident
+          || !sheet.columns.length).length
+        const open = sheets.length <= SHEETS_SHOWN || group.sheetsOpen === true
+        const shown = open ? sheets : sheets.slice(0, SHEETS_SHOWN)
+        return h("div", { className: "jw-sheets" },
+          // 只有一张表时不摆这一行：卡片头上已经写着「1 张表」了
+          sheets.length > 1 && h("div", { className: "jw-sheets-head" },
             h("span", { className: "jw-muted jw-small" },
-              bad ? (sheet.reason || "没有列名") : `${sheet.columns.length} 列`))
-        }))
+              fill(t("groupSheets"), { n: sheets.length })),
+            h("span", { className: "jw-muted jw-small" },
+              fill(t("sheetsIncluded"), { n: included })),
+            pending > 0 && h("span", { className: "jw-chip warn" },
+              fill(t("sheetsPending"), { n: pending })),
+            h("span", { className: "jw-spacer" }),
+            sheets.length > SHEETS_SHOWN && h("button", {
+              className: "jw-btn jw-btn-ghost jw-btn-tiny",
+              "aria-expanded": open ? "true" : "false",
+              onClick: () => patchGroup(group.id, { sheetsOpen: !open }),
+            }, h(Icon, { name: open ? "chevron-down" : "chevron-right", size: 13 }),
+              open ? t("fold") : fill(t("showAllSheets"), { n: sheets.length }))),
+          shown.map((sheet) => {
+            const key = keyOf(sheet)
+            const bad = !sheet.columns.length
+            const label = sheet.name
+              ? `${sheet.file || ""} · ${sheet.name}`
+              : (sheet.file || t("sheetName"))
+            return h("div", { key, className: `jw-sheetrow${bad ? " off" : ""}` },
+              h("label", { className: "jw-sheetrow-name", title: label },
+                h("input", {
+                  type: "checkbox", checked: !!sheet.include && !bad,
+                  disabled: bad,
+                  onChange: (event) => patchSheet(group.id, key, {
+                    include: event.target.checked,
+                  }),
+                }),
+                h("span", null, label)),
+              h("span", { className: "jw-sheetrow-head" },
+                t("headerRow"),
+                h("input", {
+                  className: "jw-input", type: "number", min: 0,
+                  value: sheet.header_row,
+                  disabled: bad,
+                  onChange: (event) => patchSheet(group.id, key, {
+                    header_row: Number(event.target.value),
+                  }),
+                  onBlur: (event) => {
+                    if (Number(event.target.value) !== sheet.read_row) {
+                      rescanSheet(group.id, {
+                        ...sheet, header_row: Number(event.target.value),
+                      })
+                    }
+                  },
+                })),
+              h("span", { className: "jw-sheetrow-flags" },
+                sheet.hidden && h("span", { className: "jw-chip" }, t("hiddenSheet")),
+                sheet.confident
+                  ? h("span", { className: "jw-chip on" }, t("sheetOk"))
+                  : h("span", { className: "jw-chip warn" }, t("sheetCheck"))),
+              h("span", { className: "jw-sheetrow-cols" },
+                bad ? (sheet.reason || "没有列名") : `${sheet.columns.length} 列`))
+          }))
+      }
 
       const groupCard = (group) => {
         const included = group.sheets.filter((sheet) => sheet.include).length
