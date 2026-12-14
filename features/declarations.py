@@ -167,8 +167,11 @@ DECLARATIONS: Tuple[Decl, ...] = (
         # 合并本身只读银行流水，**不要账**：只跑合并的工作区不必传序时账
         needs=("bank",),
         fields={"bank": FieldNeed(
-            required=("tx_date", "account", "counterparty", "income", "expense"),
-            optional=("summary", "serial_no", "balance", "amount", "dc_flag"),
+            # 交易方不是必须：有些银行导出根本没有对方名称；它只影响配对的
+            # 相似度择优，没它也能按金额 + 日期配对。
+            required=("tx_date", "account", "income", "expense"),
+            optional=("counterparty", "summary", "serial_no", "balance",
+                      "amount", "dc_flag"),
         )},
     ),
     Decl(
@@ -185,8 +188,10 @@ DECLARATIONS: Tuple[Decl, ...] = (
                           "supplier", "currency"),
             ),
             "bank": FieldNeed(
-                required=("tx_date", "account", "counterparty", "income", "expense"),
-                optional=("summary", "serial_no", "balance", "amount", "dc_flag"),
+                # 与 bank_merge 同一份口径：交易方可选（只用于相似度排序）
+                required=("tx_date", "account", "income", "expense"),
+                optional=("counterparty", "summary", "serial_no", "balance",
+                          "amount", "dc_flag"),
             ),
         },
         upstream_required=("bank_merge",),

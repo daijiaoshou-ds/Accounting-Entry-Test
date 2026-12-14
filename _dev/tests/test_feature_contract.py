@@ -81,8 +81,10 @@ def main() -> int:
     }, f"序时账门槛不对：{ledger_gate['required']}")
     bank_gate = declarations.gate_of("bank")
     check(set(bank_gate["required"]) == {
-        "tx_date", "account", "counterparty", "income", "expense",
+        "tx_date", "account", "income", "expense",
     }, f"银行流水门槛不对：{bank_gate['required']}")
+    check("counterparty" in bank_gate["optional"],
+          "交易方应当是可选：有些银行导出没有对方名称")
 
     # 任务级门槛：只跑清洗的账也得齐 8 个字段（不提供按功能降级的口子）
     cleaning = declarations.get("cleaning")

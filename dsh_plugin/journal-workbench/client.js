@@ -139,6 +139,7 @@ window.__ModuleLoader__.load({
         flowGroups: '{n} 组',
         hiddenSheet: '隐藏表',
         uploadFirst: '先传文件；类型等扫完再选',
+        dropTitle: '点击选择文件，或把文件拖到这里',
         scanning: '正在识别表头…',
         needOneGroup: '至少给一组选类型、配齐字段，才能加进这个工作区',
         oneLedgerGroup: '账只支持同表头：一个工作区只能选一组序时账；列名不同的账请分开建工作区',
@@ -421,6 +422,7 @@ window.__ModuleLoader__.load({
         flowGroups: '{n} group(s)',
         hiddenSheet: 'hidden',
         uploadFirst: 'Upload first; pick the kind after the scan',
+        dropTitle: 'Click to pick files, or drop them here',
         scanning: 'Detecting headers…',
         needOneGroup: 'Give at least one group a kind and a complete mapping to add it here',
         oneLedgerGroup: 'A ledger has one header structure per workspace; different headers need separate workspaces',
@@ -1336,6 +1338,8 @@ window.__ModuleLoader__.load({
 .jw-drop.busy{pointer-events:none;opacity:.78}
 .jw-drop.busy .jw-drop-mark{color:var(--jw-brand)}
 .jw-drop-alt{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px}
+.jw-drop{cursor:pointer}
+.jw-drop-actions{display:flex;gap:8px;margin-top:6px;flex-wrap:wrap}
 .jw-pickfolder{cursor:pointer}
 .jw-filecard{border:1px solid var(--jw-line);border-radius:12px;padding:10px 12px;
   margin-top:10px;background:var(--jw-sunken)}
@@ -2958,6 +2962,9 @@ window.__ModuleLoader__.load({
       const [drag, setDrag] = useState(false)
       const [align, setAlign] = useState(preset?.align || null)
       const boot = useRef(false)
+      // 两个动作各有一个 input：文件 / 整个文件夹。按钮点它们，卡片点文件那个。
+      const fileInput = useRef(null)
+      const folderInput = useRef(null)
 
       const kindOf = useCallback(
         (id) => (kinds || []).find((item) => item.id === id) || null, [kinds])
@@ -2988,6 +2995,8 @@ window.__ModuleLoader__.load({
               hidden: !!item.hidden,
               columns: item.columns || [],
               samples: item.samples || [],
+              // 表头区找到的本方账号（列里没有账号时后端会给）
+              account: item.account || null,
               confident: item.confident !== false,
               reason: item.reason || "",
               read_row: item.header_row === undefined ? 0 : item.header_row,
@@ -2996,8 +3005,12 @@ window.__ModuleLoader__.load({
             || (sheets.length ? oldBySheet.get(keyOf(sheets[0])) : null)
           const columns = new Set(group.columns || [])
           const mapping = {}
+          // 保留列名（如「账号(标题区)」）不是真列，重扫时不能被过滤掉
+          const reserved = carry?.account_source?.column || ""
           for (const [key, column] of Object.entries(carry?.mapping || {})) {
-            if (columns.has(column)) mapping[key] = column
+            if (columns.has(column) || (reserved && column === reserved)) {
+              mapping[key] = column
+            }
           }
           return {
             id: group.id,
@@ -3005,8 +3018,11 @@ window.__ModuleLoader__.load({
             signature: group.signature || "",
             columns: group.columns || [],
             sheets,
+            accounts: group.accounts || [],
+            account_conflict: !!group.account_conflict,
             kind: carry?.kind || "",
             mapping,
+            account_source: carry?.account_source || null,
             required: carry?.required || [],
             required_labels: carry?.required_labels || [],
             optional: carry?.optional || [],
@@ -3087,7 +3103,7 @@ window.__ModuleLoader__.load({
         if (!kind) {
           patchGroup(id, {
             kind: "", mapping: {}, required: [], required_labels: [],
-            optional: [], optional_labels: [], error: "",
+            optional: [], optional_labels: [], account_source: null, error: "",
           })
           return
         }
@@ -3101,12 +3117,15 @@ window.__ModuleLoader__.load({
         setWorking(id)
         onError("")
         try {
-          const data = await api.post("/map", { kind, columns: group.columns })
+          // 列里没有账号、但扫描在表头区找到唯一一个：交给后端落到保留列名
+          const account = (group.accounts || []).length === 1 ? group.accounts[0] : ""
+          const data = await api.post("/map", { kind, columns: group.columns, account })
           const value = data.map || {}
           if (value.ok === false) throw new Error(value.error || "映射失败")
           patchGroup(id, {
             kind,
             mapping: { ...(value.mapping || {}) },
+            account_source: value.account_source || null,
             required: value.required || [],
             required_labels: value.required_labels || [],
             optional: value.optional || [],
@@ -3150,9 +3169,11 @@ window.__ModuleLoader__.load({
       }, [groups, scanFiles, staged])
 
       const dropZone = () => h("div", { className: "jw-dropzone" },
-        // 这块本身就是一个 <label>：点它等于点里面的 file input，拖进来也能接。
-        h("label", {
+        // 整张卡片点一下就选文件。两个动作（文件 / 文件夹）各有一个显式按钮：
+        // 以前文件夹按钮是嵌在文件 label 里的 <label>，点它可能同时弹两个框。
+        h("div", {
           className: `jw-drop${drag ? " drag" : ""}${working ? " busy" : ""}`,
+          onClick: () => { if (!working) fileInput.current?.click() },
           onDragOver: (event) => { event.preventDefault(); setDrag(true) },
           onDragLeave: () => setDrag(false),
           onDrop: async (event) => {
@@ -3163,6 +3184,7 @@ window.__ModuleLoader__.load({
           },
         },
         h("input", {
+          ref: fileInput,
           type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
           disabled: !!working, style: { display: "none" },
           onChange: (event) => {
@@ -3176,37 +3198,65 @@ window.__ModuleLoader__.load({
         h("span", { className: "jw-drop-text" },
           h("span", { className: "jw-drop-title" }, working === "upload"
             ? t("uploading")
-            : working ? t("scanning") : t("uploadFirst")),
-          h("span", { className: "jw-muted jw-small" }, t("uploadHintAny"))),
+            : working ? t("scanning") : t("dropTitle")),
+          h("span", { className: "jw-muted jw-small" }, t("uploadHintAny")),
+          h("span", { className: "jw-drop-actions" },
+            h("button", {
+              type: "button", className: "jw-btn jw-btn-tiny",
+              disabled: !!working,
+              onClick: (event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                fileInput.current?.click()
+              },
+            }, h(Icon, { name: "upload", size: 13 }), t("chooseFiles"))))),
+        // 文件夹是另一个动作：按钮在卡片外，不再嵌套 label
         h("div", { className: "jw-drop-alt" },
           h("span", { className: "jw-muted jw-small" }, t("orPick")),
-          h("label", { className: "jw-btn jw-btn-ghost jw-btn-tiny jw-pickfolder" },
-            h(Icon, { name: "folder", size: 14 }), t("chooseFolder"),
-            h("input", {
-              type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
-              disabled: !!working,
-              webkitdirectory: "", directory: "", style: { display: "none" },
-              onChange: (event) => {
-                stageFiles(event.target.files)
-                event.target.value = ""
-              },
-            })),
-          h("span", { className: "jw-muted jw-small" }, t("folderHint")))))
+          h("button", {
+            type: "button", className: "jw-btn jw-btn-ghost jw-btn-tiny",
+            disabled: !!working,
+            onClick: () => folderInput.current?.click(),
+          }, h(Icon, { name: "folder", size: 14 }), t("chooseFolder")),
+          h("input", {
+            ref: folderInput,
+            type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
+            disabled: !!working,
+            webkitdirectory: "", directory: "", style: { display: "none" },
+            onChange: (event) => {
+              stageFiles(event.target.files)
+              event.target.value = ""
+            },
+          }),
+          h("span", { className: "jw-muted jw-small" }, t("folderHint"))))
 
       /** 组里的字段映射：一个组一套，改一次全组生效。 */
-      const fieldRow = (group, field) => h(React.Fragment, { key: field.key },
-        h("span", { className: "jw-muted jw-small" }, field.label),
-        h("select", {
-          className: "jw-select",
-          value: group.mapping[field.key] || "",
-          onChange: (event) => setGroupField(group.id, field.key, event.target.value),
-        },
-        h("option", { value: "" }, "—"),
-        (group.columns || []).map((column) => h("option", {
-          key: column, value: column,
-        }, column))),
-        h("span", { className: "jw-muted jw-small" },
-          group.mapping[field.key] || ""))
+      const fieldRow = (group, field) => {
+        const current = group.mapping[field.key] || ""
+        // 保留列名（如「账号(标题区)」）不是真列：已经选上了，也要能出现在下拉里
+        const columns = (group.columns || []).slice()
+        if (current && !columns.includes(current)) columns.unshift(current)
+        const fromPreamble = field.key === "account" && group.account_source
+          && current === group.account_source.column
+        const labelOf = (column) => (fromPreamble && column === current
+          ? `${column}（标题区「${group.account_source.label}」${group.account_source.value}）`
+          : column)
+        return h(React.Fragment, { key: field.key },
+          h("span", { className: "jw-muted jw-small" }, field.label),
+          h("select", {
+            className: "jw-select",
+            value: current,
+            onChange: (event) => setGroupField(group.id, field.key, event.target.value),
+          },
+          h("option", { value: "" }, "—"),
+          columns.map((column) => h("option", {
+            key: column, value: column,
+          }, labelOf(column)))),
+          h("span", { className: "jw-muted jw-small" },
+            fromPreamble
+              ? `标题区 ${group.account_source.value}`
+              : current))
+      }
 
       const mappingBlock = (group) => {
         if (!group.kind) {
@@ -3311,6 +3361,13 @@ window.__ModuleLoader__.load({
           h("div", { className: "jw-muted jw-small", style: { marginTop: 4 } },
             group.columns.slice(0, 8).join(" · ")
             + (group.columns.length > 8 ? " …" : "")),
+          (group.accounts || []).length > 0 && h("div", {
+            className: "jw-muted jw-small", style: { marginTop: 4 },
+          }, group.account_conflict
+            ? `表头区找到 ${group.accounts.length} 个账号：`
+              + group.accounts.map((item) => `${item.value}（${item.label}）`).join("、")
+              + "；列里有账号时以列为准"
+            : `表头区账号：${group.accounts[0].value}（${group.accounts[0].label}）`),
           sheetsBlock(group),
           mappingBlock(group),
           group.kind && included === 0

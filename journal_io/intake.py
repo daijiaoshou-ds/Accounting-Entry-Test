@@ -31,7 +31,7 @@ from typing import Any, Dict, List, Mapping, Sequence, Tuple, Union
 
 import pandas as pd
 
-from .bank import BANK_FIELDS, BANK_HEADER_WORDS
+from .bank import BANK_FIELDS, BANK_HEADER_WORDS, find_preamble_account
 from .fields import FIELDS, FieldSpec
 from .header import detect_header_row
 from .kinds import get as kind_of
@@ -132,6 +132,8 @@ def _scan_sheet(file: str, path: str, sheet: str, hidden: bool,
         "columns": [],
         "rows_head": 0,
         "samples": [],
+        # 表头区里找到的本方账号（列里没有账号时用它）
+        "account": None,
         "group": -1,
         "group_id": "",
         "signature": "",
@@ -179,6 +181,9 @@ def _scan_sheet(file: str, path: str, sheet: str, hidden: bool,
             for row in body[:2]
         ],
     })
+    # 表头上面那段（「查询账号」「银行账号」→ 右边一格）：列里没有账号时用它
+    if int(index) > 0:
+        item["account"] = find_preamble_account(raw[:int(index)])
     if not body:
         item["reason"] = "表头下面没有数据行"
     return item
@@ -234,6 +239,9 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 "columns": list(columns),
                 "sheets": [],
                 "files": [],
+                # 表头区找到的账号（同一组可能对应多个账号，比如两家银行同一个模板）
+                "accounts": [],
+                "account_conflict": False,
                 "count": 0,
                 "hidden": 0,
                 "confident": 0,
@@ -253,6 +261,18 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             group["hidden"] += 1
         if item["confident"]:
             group["confident"] += 1
+        hint = item.get("account") or {}
+        for entry in [hint, *list(hint.get("conflicts") or [])]:
+            value = str(entry.get("value") or "")
+            if not value:
+                continue
+            if any(str(existing.get("value") or "") == value
+                   for existing in group["accounts"]):
+                continue
+            group["accounts"].append({
+                key: entry.get(key) for key in ("value", "label", "raw", "where", "problem")
+            })
+        group["account_conflict"] = len(group["accounts"]) > 1
     return groups
 
 

@@ -62,9 +62,9 @@ const kinds = [
   },
   {
     id: 'bank', label: '银行流水', reader: 'bank', many: true,
-    required: ['tx_date', 'account', 'counterparty', 'income', 'expense'],
+    required: ['tx_date', 'account', 'income', 'expense'],
     optional: ['summary', 'serial_no', 'balance'], features: ['bank_merge', 'bank_match'],
-    hint: '交易日期 / 银行账号 / 交易方 / 收入 / 支出',
+    hint: '交易日期 / 银行账号 / 收入 / 支出（交易方可选）',
   },
   {
     id: 'purchase', label: '采购明细', reader: 'journal', many: true,
@@ -458,8 +458,10 @@ const sheetOf = (name, columns, extra = {}) => ({
   reason: '', read_row: 3, ...extra,
 })
 const groupOf = ({ id, kind, columns, sheets, mapping, required,
-                   requiredLabels, optional = [], optionalLabels = [] }) => ({
+                   requiredLabels, optional = [], optionalLabels = [],
+                   accounts = [], accountConflict = false }) => ({
   id, group: 0, signature: `sig-${id}`, columns, sheets, kind, mapping,
+  accounts, account_conflict: accountConflict,
   required, required_labels: requiredLabels,
   optional, optional_labels: optionalLabels, expanded: true, error: '',
 })
@@ -474,8 +476,9 @@ const bankGroup = groupOf({
   id: 'g-bank', kind: 'bank', columns: BANK_COLS,
   sheets: [sheetOf('流水', BANK_COLS)],
   mapping: BANK_MAP,
+  accounts: [{ value: '755918593110000', label: '银行账号' }],
   required: kinds[1].required,
-  requiredLabels: ['交易日期', '银行账号', '交易方', '收入', '支出'],
+  requiredLabels: ['交易日期', '银行账号', '收入', '支出'],
 })
 const noteGroup = groupOf({
   id: 'g-note', kind: '', columns: ['本文件说明'],
@@ -492,12 +495,16 @@ const addProps = (extra = {}) => ({
 
 // 还没传文件：先给上传区，不先问类型
 const addForm = render(React.createElement(I.DatasetAdd, addProps()))
-check(addForm.includes('先传文件；类型等扫完再选'), '加资料页没先让人上传')
+check(addForm.includes('点击选择文件，或把文件拖到这里'), '上传卡片没写清"点这里选文件"')
 check(addForm.includes('选择文件夹'), '上传入口缺了"选文件夹"')
+check(addForm.includes('选择文件'), '上传入口缺了"选文件"按钮')
 check(addForm.includes('webkitdirectory'), '选文件夹的输入框没有 webkitdirectory（等于只能选文件）')
 check((addForm.match(/type="file"/g) || []).length >= 2, '上传入口的 file input 不够两处')
-check(/<label class="jw-drop[^"]*"><input[^>]*type="file"/.test(addForm),
-  '点上传块不能弹选择框（file input 不在 label 里）')
+check(/<div class="jw-drop[^"]*"/.test(addForm),
+  '上传块不是 label 了（改成 div + 隐藏 input，点卡片用 ref 弹框）')
+check(addForm.includes('jw-drop-actions'), '上传块里没有"选择文件"按钮')
+check(!addForm.includes('jw-pickfolder'),
+  '文件夹按钮不该再是嵌在文件块里的 label（嵌套 label 会同时弹两个框）')
 check(!addForm.includes('序时账'), '还没扫出结构就把类型列表摆出来了')
 check(addForm.includes('识别结构'), '加资料页没把"先识别结构"这一步摆出来')
 check(addForm.includes('加入工作区'), '加资料页没有提交按钮')
@@ -512,6 +519,8 @@ check((scannedForm.match(/class="jw-filecard"/g) || []).length === 3,
 check(scannedForm.includes('按列名自动分组'), '没提示"按列名分组"')
 check(scannedForm.includes('3 组'), '进度线没写扫出几组')
 check(scannedForm.includes('已选 1 份文件'), '没显示已上传的文件')
+check(scannedForm.includes('表头区账号：755918593110000'),
+  '组卡片没显示表头区找到的账号')
 check(scannedForm.includes('序时账') && scannedForm.includes('银行流水'),
   '组里没有类型选择')
 check(scannedForm.includes('不加入（忽略）'), '没有"忽略这一组"的选项')

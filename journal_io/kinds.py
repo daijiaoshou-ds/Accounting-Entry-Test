@@ -71,7 +71,7 @@ KINDS: Tuple[KindSpec, ...] = (
         label="银行流水",
         reader="bank",
         many=True,
-        hint="交易日期 / 银行账号（本方）/ 交易方 / 收入金额 / 支出金额；"
+        hint="交易日期 / 银行账号（本方）/ 收入金额 / 支出金额（交易方可选）；"
              "多银行、多月、多 sheet 一次传齐，合并功能会把它们接起来",
     ),
     KindSpec(

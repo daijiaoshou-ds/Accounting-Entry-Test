@@ -28,6 +28,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import time
@@ -450,15 +451,48 @@ def cmd_map(args) -> Dict[str, Any]:
         raw = _read_json(args.required)
         required = tuple(raw) if isinstance(raw, list) else (str(raw),)
     value = journal_io.mapping_for(columns, kind, required)
+    # 列里没有账号、但扫描在表头区找到了：映射落到保留列名，读表时兑现。
+    # 不这么做的话，工作区门槛会先把这一组拒掉（"缺必需字段：银行账号"）。
+    hint = _account_hint(getattr(args, "account", ""))
+    source = None
+    if hint and journal_io.kinds.reader_of(kind) == "bank" \
+            and not value["mapping"].get("account"):
+        value["mapping"]["account"] = journal_io.PREAMBLE_ACCOUNT
+        value["missing"] = [key for key in required
+                            if not value["mapping"].get(key)]
+        source = {"column": journal_io.PREAMBLE_ACCOUNT, **hint}
     label_of = (journal_io.bank_labels
                 if journal_io.kinds.reader_of(kind) == "bank"
                 else journal_io.labels)
-    return {"ok": True, **value,
-            "required": list(required),
-            "required_labels": label_of(required),
-            "optional": list(optional),
-            "optional_labels": label_of(optional),
-            "missing_labels": label_of(value.get("missing") or [])}
+    out = {"ok": True, **value,
+           "required": list(required),
+           "required_labels": label_of(required),
+           "optional": list(optional),
+           "optional_labels": label_of(optional),
+           "missing_labels": label_of(value.get("missing") or [])}
+    if source:
+        out["account_source"] = source
+    return out
+
+
+def _account_hint(raw: Any) -> Dict[str, Any]:
+    """`--account` 的两种写法：JSON `{value,label}`（页面）或纯账号数字（人）。"""
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        return {}
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        value = text
+    if isinstance(value, dict):
+        digits = re.sub(r"\D", "", str(value.get("value") or ""))
+        if not digits:
+            return {}
+        out = {str(key): item for key, item in value.items()}
+        out["value"] = digits
+        return out
+    digits = re.sub(r"\D", "", str(value))
+    return {"value": digits} if digits else {}
 
 
 def _subject_report(j, out_dir: Path) -> Dict[str, Any]:
@@ -963,6 +997,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="列名清单，JSON 数组或 @文件")
     mp.add_argument("--required", default="",
                     help="必须字段清单（默认取该资料的门槛）")
+    mp.add_argument("--account", default="",
+                    help="表头区找到的本方账号（JSON {value,label} 或纯数字）："
+                         "列里没有账号时，映射落到保留列名 账号(标题区)")
     mp.add_argument("--pretty", action="store_true")
 
     c = sub.add_parser("create", help="只建任务，不跑（后台起任务时先拿 job_id）")

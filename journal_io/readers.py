@@ -22,7 +22,7 @@ calamine 缺装或解析失败 → 自动回退 openpyxl；两个都失败才抛
 from __future__ import annotations
 
 import io
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Tuple, Union
 
@@ -52,6 +52,9 @@ class FrameMeta:
     header_rows: int = 1
     confident: bool = True
     engine: str = ""
+    # 表头**上方**那段（标题 / 账号 / 户名 / 期间）。银行流水常把本方账号写在
+    # 这里而不是列里，认列之后要能回来找它。只留表头行之前的那几行。
+    preamble: List[List[Any]] = field(default_factory=list)
 
 
 # ── 表头切分 ────────────────────────────────────────────────────────────────
@@ -113,6 +116,26 @@ def _frame_head(df: pd.DataFrame) -> List[List[Any]]:
     return df.head(SCAN_ROWS).values.tolist()
 
 
+def _preamble_rows(df: pd.DataFrame, index: int) -> List[List[Any]]:
+    """表头行之前的那几行（原样，NaN 转 None）。
+
+    账号行 / 户名行都在这里。只取表头之前，不把表头行本身算进来——
+    表头是列名，不是账号信息。
+    """
+    if index <= 0 or df.empty:
+        return []
+    rows: List[List[Any]] = []
+    for row in df.iloc[:index].values.tolist():
+        cells: List[Any] = []
+        for value in row:
+            try:
+                cells.append(None if pd.isna(value) else value)
+            except (TypeError, ValueError):
+                cells.append(value)
+        rows.append(cells)
+    return rows
+
+
 # ── CSV ─────────────────────────────────────────────────────────────────────
 
 def _decode_csv(source: Source) -> str:
@@ -168,6 +191,7 @@ def _read_csv(source: Source, *, header_row: Optional[int] = None,
             index, meta.confident = detect_header_row(_frame_head(df), words or ())
         meta.header_row = int(index)
         meta.header_rows = max(int(header_rows), 1)
+        meta.preamble = _preamble_rows(df, int(index))
         df = _apply_header(df, index, meta.header_rows)
     return df, meta
 
@@ -281,6 +305,7 @@ def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
             index, meta.confident = detect_header_row(_frame_head(df), words or ())
         meta.header_row = int(index)
         meta.header_rows = max(int(header_rows), 1)
+        meta.preamble = _preamble_rows(df, int(index))
         df = _apply_header(df, index, meta.header_rows)
     return df, engine, meta
 

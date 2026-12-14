@@ -34,6 +34,23 @@ from .schema import detect_with
 DERIVED_INCOME = "收入金额(折算)"
 DERIVED_EXPENSE = "支出金额(折算)"
 
+# 账号不在列里时用的保留列名：值来自表头区（「查询账号」「银行账号」右边那格）。
+# 与「收入金额(折算)」同一套做法——映射先指向一个合成列，读表时兑现。
+PREAMBLE_ACCOUNT = "账号(标题区)"
+
+# 表头区里"账号"标签的写法 / 不能算账号的写法。
+# 「账号名称」「户名」「对方账号」「付款人账号」都在排除里：它们带的是名字或别人的账号。
+_ACCOUNT_LABELS: Tuple[str, ...] = (
+    "查询账号", "本方账号", "银行账号", "银行帐号", "交易账号",
+    "账号", "帐号", "账户", "卡号",
+)
+_ACCOUNT_LABEL_EXCLUDES: Tuple[str, ...] = (
+    "对方", "收方", "付方", "收款方", "付款方", "付款人", "收款人",
+    "子账号", "归集", "商户", "客户", "名称", "户名", "开户行",
+    # 「账户余额」「账户流水号」也带"账户"两个字，右边的数字不是账号
+    "余额", "流水",
+)
+
 
 BANK_FIELDS: Tuple[FieldSpec, ...] = (
     FieldSpec(
@@ -45,7 +62,11 @@ BANK_FIELDS: Tuple[FieldSpec, ...] = (
         key="counterparty", label="交易方",
         # 「对方账户」常在流水里和「对方户名」并存：先认户名，认不到再退回账户
         aliases=("交易方", "对方户名", "对方单位", "对方名称", "交易对手", "对手方",
-                 "对方账户", "对方帐号", "counter_party", "counterparty"),
+                 "对方账户", "对方帐号",
+                 # 招行/建行的对账单把对方写成一列「收(付)方名称」：来账是付款人、
+                 # 往账是收款人，但列的语义就是"对方"，方向由借贷两列自己区分。
+                 "收(付)方名称", "收付方名称", "收(付)方户名",
+                 "counter_party", "counterparty"),
     ),
     FieldSpec(
         key="income", label="收入金额", kind="money",
@@ -104,8 +125,10 @@ BANK_HEADER_WORDS: Tuple[str, ...] = tuple(BANK_WORDS) + tuple(
 
 # 一份流水要能被下游用，至少得认到这几个。**账号是必需**：合并少一列账号也能
 # 拼出一张表，但核对要靠它去找银行明细科目——链条断在这里，合并"成功"也没用。
-BANK_REQUIRED: Tuple[str, ...] = ("tx_date", "account", "counterparty", "income", "expense")
-BANK_OPTIONAL: Tuple[str, ...] = ("summary", "serial_no", "balance")
+# **交易方不是必需**：有些银行导出根本没有对方名称；核对里它只参与相似度择优，
+# 缺了照样按金额+日期配。少一个交易方不该让整份流水进不了工作区。
+BANK_REQUIRED: Tuple[str, ...] = ("tx_date", "account", "income", "expense")
+BANK_OPTIONAL: Tuple[str, ...] = ("counterparty", "summary", "serial_no", "balance")
 
 
 def label_of(key: str) -> str:
@@ -252,6 +275,122 @@ def account_problems(bank: "Bank") -> List[Dict[str, Any]]:
     return sorted(buckets.values(), key=lambda item: order.get(item["kind"], 9))
 
 
+# ============================================================================
+# 表头区的账号：列里没有时去表头上面找
+# ============================================================================
+
+def _cell_text(value: Any) -> str:
+    """单元格 → 字符串（空 / NaN / "nan" 都归空串）。"""
+    if value is None:
+        return ""
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    text = str(value).strip()
+    return "" if text.lower() in ("nan", "none", "nat") else text
+
+
+def _account_label(text: str) -> bool:
+    """这一格像不像"账号"标签（而不是户名 / 对方账号 / 账号名称）。"""
+    cleaned = re.sub(r"[\s:：]+", "", str(text or ""))
+    if not cleaned:
+        return False
+    if any(word in cleaned for word in _ACCOUNT_LABEL_EXCLUDES):
+        return False
+    return any(word in cleaned for word in _ACCOUNT_LABELS)
+
+
+def _after_colon(text: str) -> str:
+    """「账号：7559…」同一格里冒号后面的部分。"""
+    hit = re.search(r"[:：]\s*(\S.*)$", str(text or ""))
+    return hit.group(1).strip() if hit else ""
+
+
+def _account_candidates(rows: Sequence[Sequence[Any]], row_index: int,
+                        col_index: int, label: str) -> List[Tuple[str, str]]:
+    """标签格的候选值：同格冒号后 → 右边 1~2 格 → 下面一格。"""
+    out: List[Tuple[str, str]] = []
+    same = _after_colon(label)
+    if same:
+        out.append((same, "同格"))
+    row = list(rows[row_index])
+    for step in (1, 2):
+        position = col_index + step
+        if position >= len(row):
+            break
+        text = _cell_text(row[position])
+        if text:
+            out.append((text, "右邻"))
+    if row_index + 1 < len(rows):
+        below = list(rows[row_index + 1])
+        if col_index < len(below):
+            text = _cell_text(below[col_index])
+            if text:
+                out.append((text, "下方"))
+    return out
+
+
+def find_preamble_account(rows: Sequence[Sequence[Any]],
+                          max_rows: int = 60) -> Optional[Dict[str, Any]]:
+    """表头**上方**那几行里找本方账号。
+
+    真实导出的流水常把账号写成标题区的一行键值（「查询账号」「银行账号」→ 右边
+    一格），而不是一列。列里认不到账号时按这里兜底：
+
+        标签格（账号 / 查询账号 / 银行账号…，排除户名 / 对方账号 / 账号名称）
+        → 同格冒号后的部分 → 右边 1~2 格 → 下面一格
+        → `clean_account` 归一成纯数字，至少 8 位才算
+
+    返回值：`{value, raw, label, row, col, where, problem}`；
+    找到多个**不同**的账号时，第一个带 `conflicts`（调用方决定报错还是问人）。
+    一个都没有 → `None`。
+    """
+    candidates: List[Dict[str, Any]] = []
+    seen: Dict[str, Dict[str, Any]] = {}
+    for row_index, row in enumerate(list(rows or [])[:max_rows]):
+        cells = list(row or [])
+        for col_index, value in enumerate(cells):
+            label = _cell_text(value)
+            if not label or not _account_label(label):
+                continue
+            for raw, where in _account_candidates(rows, row_index, col_index, label):
+                digits, problem = clean_account(raw)
+                if not digits or len(digits) < ACCOUNT_MIN_DIGITS:
+                    continue
+                if digits in seen:
+                    continue
+                entry = {
+                    "value": digits,
+                    "raw": _cell_text(raw),
+                    "label": label,
+                    "row": int(row_index),
+                    "col": int(col_index),
+                    "where": where,
+                    "problem": problem,
+                }
+                seen[digits] = entry
+                candidates.append(entry)
+    if not candidates:
+        return None
+    found = dict(candidates[0])
+    if len(candidates) > 1:
+        found["conflicts"] = [dict(item) for item in candidates[1:]]
+    return found
+
+
+def preamble_preview(rows: Sequence[Sequence[Any]], limit: int = 4) -> str:
+    """表头区长什么样（报错时贴给人看，比"找不到"有用）。"""
+    lines: List[str] = []
+    for row in list(rows or [])[:limit]:
+        cells = [_cell_text(value) for value in (row or [])]
+        text = " | ".join(cell for cell in cells if cell)
+        if text:
+            lines.append(text[:120])
+    return "；".join(lines) if lines else "表头上面是空的"
+
+
 def fix_date_mapping(df: pd.DataFrame, mapping: Dict[str, str]) -> Dict[str, str]:
     """「交易时间」只有时分秒，真正的日期在「交易日」——认列只看列名，会认反。
 
@@ -327,10 +466,15 @@ def describe_missing(requires: Iterable[str], mapping: Dict[str, str],
 class Bank:
     """一份银行流水 + 字段映射 + 几个访问器（对齐 `Journal` 的用法）。"""
 
-    def __init__(self, df: pd.DataFrame, schema: BankSchema, source: str = ""):
+    def __init__(self, df: pd.DataFrame, schema: BankSchema, source: str = "",
+                 preamble: Optional[Sequence[Sequence[Any]]] = None):
         self.df = df
         self.schema = schema
         self.source = source
+        # 表头行上方那段（账号 / 户名 / 期间）：列里没有账号时从这里取
+        self.preamble = list(preamble or [])
+        # 账号是从表头区取的话，把出处留在报告里
+        self.account_source: Dict[str, Any] = {}
 
     def __len__(self) -> int:
         return len(self.df)
@@ -405,7 +549,7 @@ def read_bank(source: Source, *, filename: str = "",
     if derive:
         df, schema = _derive_income_expense(df, schema)
 
-    bank = Bank(df, schema, source=src)
+    bank = Bank(df, schema, source=src, preamble=meta.preamble)
     if requires:
         bank.require(requires)
     return bank
@@ -461,16 +605,48 @@ MERGED_COLUMNS: Tuple[str, ...] = (
 def apply_mapping(bank: Bank, mapping: Dict[str, str]) -> None:
     """把人工确认的映射盖到自动识别结果上，再按值纠正日期列。
 
+    `账号` 可以被映射到保留列名 `账号(标题区)`：值不在列里，在表头区
+    （「查询账号」「银行账号」右边那格）。这里把它兑现成一列，后面的
+    `normalize()` / 检查都当普通列用，不另开一条读法。
+
     日期列要重过一遍 `fix_date_mapping`：老任务里可能存着 `tx_date=交易时间`
     （只有时分秒），那是列名认反，值上根本对不上账。
     """
     if not mapping:
         return
     for key, column in mapping.items():
+        column = str(column if column is not None else "").strip()
+        if not column:
+            continue
+        if column == PREAMBLE_ACCOUNT:
+            _fill_preamble_account(bank)
+            bank.schema.mapping[str(key)] = PREAMBLE_ACCOUNT
+            continue
         if column not in bank.df.columns:
             raise ValueError(f"bank_mapping {key}={column!r}：流水表里没有这一列")
-        bank.schema.mapping[str(key)] = str(column)
+        bank.schema.mapping[str(key)] = column
     bank.schema.mapping = fix_date_mapping(bank.df, bank.schema.mapping)
+
+
+def _fill_preamble_account(bank: Bank) -> Dict[str, Any]:
+    """把表头区找到的账号兑现成 `账号(标题区)` 这一列（每行同值）。"""
+    found = find_preamble_account(bank.preamble)
+    name = Path(bank.source).name if bank.source else "这份流水"
+    if not found:
+        raise ValueError(
+            f"{name}：没有账号列，表头上面也没找到「账号」标签"
+            f"（看到的是：{preamble_preview(bank.preamble)}）。"
+            "把账号列映射上，或人工指定这一组的账号。")
+    if found.get("conflicts"):
+        values = "、".join(item["value"] for item in [found, *found["conflicts"]])
+        labels = "、".join(item["label"] for item in [found, *found["conflicts"]])
+        raise ValueError(
+            f"{name}：表头上面有多个不同的账号（{values}，来自 {labels}），"
+            "不猜——请人工指定这一组的账号。")
+    bank.df[PREAMBLE_ACCOUNT] = found["value"]
+    bank.schema.derived = tuple(bank.schema.derived) + (PREAMBLE_ACCOUNT,)
+    bank.account_source = dict(found)
+    return found
 
 
 def normalize(bank: Bank, ordinal: int = 0, source: str = "") -> pd.DataFrame:
@@ -614,6 +790,7 @@ def load_bank_files(specs: Sequence[Dict[str, Any]], *,
             "header_confident": bool(bank.schema.header_confident),
             "engine": bank.schema.engine,
             "mapping": dict(bank.schema.mapping),
+            "account_source": dict(bank.account_source) or None,
             "account_problems": account_problems(bank),
         })
     table, report = merge_banks(frames, dedupe=dedupe)
@@ -705,6 +882,7 @@ def load_bank_plan(plan: Dict[str, Any], *, dedupe: bool = False
             "header_confident": bool(bank.schema.header_confident),
             "engine": bank.schema.engine,
             "mapping": dict(bank.schema.mapping),
+            "account_source": dict(bank.account_source) or None,
             "account_problems": account_problems(bank),
             "_file": ordinal,
         })

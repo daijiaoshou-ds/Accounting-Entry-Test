@@ -107,12 +107,16 @@ def check_twelve_months():
         check(group["columns"] == BANK_HEADER,
               f"组的列名该按第一张表保留原序：{group['columns']}")
         check(len(group["sheets"]) == 12, f"sheet 清单不对：{group['sheets']}")
+        check([item["value"] for item in group["accounts"]] == ["442501000056"],
+              f"组里该带表头区找到的账号：{group['accounts']}")
         check(result["files"][0]["groups"] == 1,
               f"文件级组数不对：{result['files'][0]}")
 
         for item in result["sheets"]:
             check(item["header_row"] == 3,
                   f"{item['sheet']} 表头行不对：{item['header_row']}")
+            check((item.get("account") or {}).get("value") == "442501000056",
+                  f"{item['sheet']} 表头区账号没认出来：{item.get('account')}")
             check(item["columns"] == BANK_HEADER,
                   f"{item['sheet']} 列名不对：{item['columns']}")
             check(item["confident"], f"{item['sheet']} 表头该是有把握的")
@@ -248,6 +252,8 @@ def check_csv_preamble():
         check(item["confident"], "CSV 表头该是有把握的")
         check(len(result["groups"]) == 1, "CSV 该只有 1 组")
         check(len(item["samples"]) == 2, f"CSV 样例行不对：{item['samples']}")
+        check((item.get("account") or {}).get("value") == "6222020000000000",
+              f"CSV 表头区的账号没认出来：{item.get('account')}")
 
 
 # ============================================================================

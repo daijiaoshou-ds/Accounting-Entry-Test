@@ -702,12 +702,21 @@ export function createOps(settings, runner, notifier, tasks) {
     return call(ctx, args, 300_000)
   }
 
-  /** 加资料第二步：列名 + 类型 → 映射（纯函数，不读文件）。 */
-  async function mapRaw({ kind, columns, required }, agent) {
+  /** 加资料第二步：列名 + 类型 → 映射（纯函数，不读文件）。
+   *
+   * `account` 是扫描在表头区找到的账号（`{value, label}`）：列里没有账号时，
+   * 后端把映射落到保留列名 `账号(标题区)`，读表时兑现——否则门槛先把这组拒掉。
+   */
+  async function mapRaw({ kind, columns, required, account }, agent) {
     const ctx = await ctxFor(agent)
     const args = ['map', '--kind', String(kind || ''),
                   '--columns', JSON.stringify(Array.isArray(columns) ? columns : [])]
     if (required) args.push('--required', JSON.stringify(required))
+    if (account && typeof account === 'object' && account.value) {
+      args.push('--account', JSON.stringify(account))
+    } else if (typeof account === 'string' && account.trim()) {
+      args.push('--account', account.trim())
+    }
     return call(ctx, args, 60_000)
   }
 

@@ -434,7 +434,7 @@ def check_bank():
             J.read_bank(broken, requires=J.BANK_REQUIRED)
         except ValueError as exc:
             text = str(exc)
-            check("交易方" in text and "必需字段缺失" in text,
+            check("银行账号" in text and "必需字段缺失" in text,
                   f"缺字段的报错该点名缺哪个：{text}")
         else:
             check(False, "缺必需字段却没报错")
@@ -649,6 +649,69 @@ def check_bank_preamble():
               f"抬头块被拼进列名了：{item['mapping']}")
         check(item["confident"], "这张表表头该是有把握的")
 
+        # 抬头里的账号：列里也有账号时以列为准，但扫描要把它找出来（没有列时用它）
+        scanned = J.scan([{"path": str(book), "name": book.name}])["sheets"][0]
+        check((scanned.get("account") or {}).get("value") == "755918593110503",
+              f"表头区的账号没认出来：{scanned.get('account')}")
+
+
+def check_preamble_account_plan():
+    """列里没有账号、表头上面有：扫描找到 → 映射落到保留列名 → 读表时兑现。"""
+    print("\n=== 表头区账号（列里没有账号列）===")
+    with tempfile.TemporaryDirectory() as tmp:
+        book = Path(tmp) / "无账号列.xlsx"
+        pd.DataFrame([
+            ["某银行流水", None, None, None],
+            ["查询账号", "755918593110000", None, None],
+            [None, None, None, None],
+            ["交易日期", "交易方", "收入金额", "支出金额"],
+            ["2025-01-03", "甲", 100, 0],
+            ["2025-01-04", "乙", 0, 200],
+        ]).to_excel(book, index=False, header=False)
+
+        scanned = J.scan([{"path": str(book), "name": book.name}])
+        sheet = scanned["sheets"][0]
+        check((sheet.get("account") or {}).get("value") == "755918593110000",
+              f"扫描该在表头区找到账号：{sheet.get('account')}")
+        group = scanned["groups"][0]
+        check([item["value"] for item in group["accounts"]] == ["755918593110000"],
+              f"组里该带这个账号：{group.get('accounts')}")
+
+        specs = [{"path": str(book), "name": book.name}]
+        groups = [{
+            "mapping": {"tx_date": "交易日期", "counterparty": "交易方",
+                        "income": "收入金额", "expense": "支出金额",
+                        "account": J.PREAMBLE_ACCOUNT},
+            "sheets": [{"file": book.name, "sheet": "Sheet1", "header_row": 3,
+                        "header_rows": 1, "include": True}],
+        }]
+        table, report = J.load_bank_plan(J.plan_from_groups(specs, groups))
+        check(list(table["account"]) == ["755918593110000", "755918593110000"],
+              f"账号该填进每一行：{list(table['account'])}")
+        meta = report["sheets"][0]
+        check((meta.get("account_source") or {}).get("value") == "755918593110000",
+              f"报告要记账号从哪来：{meta.get('account_source')}")
+
+        # 表头区也没有 → 报错要点名"表头上面也没找到"，不能静默读出空账号
+        missing = Path(tmp) / "没账号.xlsx"
+        pd.DataFrame([
+            ["标题"],
+            ["交易日期", "收入金额", "支出金额"],
+            ["2025-01-03", 100, 0],
+        ]).to_excel(missing, index=False, header=False)
+        try:
+            J.load_bank_plan(J.plan_from_groups(
+                [{"path": str(missing), "name": missing.name}],
+                [{"mapping": {"tx_date": "交易日期", "income": "收入金额",
+                              "expense": "支出金额",
+                              "account": J.PREAMBLE_ACCOUNT},
+                  "sheets": [{"file": missing.name, "sheet": "Sheet1",
+                              "header_row": 1, "header_rows": 1, "include": True}]}]))
+        except ValueError as exc:
+            check("没找到「账号」" in str(exc), f"找不到账号要报清楚：{exc}")
+        else:
+            check(False, "表头区没账号却没报错")
+
 
 def check_journal_header():
     """账的表头不在第一行：读表层自己找，列名照常认出来。
@@ -775,6 +838,7 @@ def main() -> int:
     check_bank_layout()
     check_bank_probe()
     check_bank_preamble()
+    check_preamble_account_plan()
     check_journal_header()
     check_bank_plan_from_options()
     check_real_file()
