@@ -25,7 +25,9 @@
     插件那半边的链路另有 JS 测试：`node _dev/tests/test_bank_plugin.mjs`、
     `node _dev/tests/test_bank_sheets.mjs`（多文件多 sheet 的逐张确认）、
     `node _dev/tests/test_format_next.mjs` 与 `node _dev/tests/test_preview_cap.mjs`
-    （不进这个 runner，需要 node）。
+    （不进这个 runner，需要 node）。上传中转的生命周期（保存/清空/删工作区/超时兜底）
+    在 `node _dev/tests/test_upload_cleanup.mjs`，改了 `src/http.js` 的上传或
+    `tasks.remove` 就顺手跑一下。
     `bank_matcher/` 是匹配算法的旧单测，需要 pytest，默认 runner 不收集。
 （接口层的 test_flow_api 与真 HTTP 的 e2e_flow_http 依赖旧 api/，已随旧界面归档。）
 

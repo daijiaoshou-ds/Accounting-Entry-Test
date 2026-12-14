@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 
 /** 页面用的一条 JSON 路由。前缀取长一点的固定串，撞不上 SPA 的 fallback。 */
@@ -6,6 +6,17 @@ const ROUTE = '/plugin/journal'
 
 /** 上传上限：一份全年序时账也就 50~80MB，128MB 够用。 */
 const MAX_UPLOAD = 128 * 1024 * 1024
+
+/**
+ * 上传批次的保质期。
+ *
+ * 正常路径是「传完 → 保存工作区」，`/tasks` 保存成功后按路径把批次删掉（见
+ * `cleanupUpload`）；删工作区也会连 `<ws>/uploads/` 一起删。剩下一类没人负责：
+ * 传了文件却没保存就关页面 / 换工作区 / 点「清空」——同一个工作区反复试几轮
+ * 就会攒下几十份原件的副本（2026-12-14 实测：一个工作区 4 轮 × 21 份）。
+ * 所以上传、清空、删除三处都主动收一遍，另外给个 24 小时的兜底。
+ */
+const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000
 
 const MIME = {
   '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
@@ -250,6 +261,9 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
       if (route === '/tasks/delete') {
         return json({ ok: true, removed: await tasks.remove(who, payload.id) })
       }
+      if (route === '/uploads/clear') {
+        return json({ ok: true, removed: await clearUploads(settings, who, payload.id) })
+      }
       if (route === '/tasks/trash/purge') {
         return json({ ok: true, purged: await tasks.purgeTrash(who) })
       }
@@ -283,6 +297,8 @@ async function upload(request, settings, url, agent) {
   if (!existsSync(join(workspace, 'task.json'))) {
     throw new Error(`工作区 ${taskId} 不存在`)
   }
+  // 这一步之前试过又放弃的批次，先扫掉再落新文件
+  sweepUploads(workspace)
 
   // 每份上传一个子目录，**文件名保持原样**：保存工作区时按原名复制进 files/，
   // 导出产物也叫 `<原名>_业务分类.xlsx`。这里不能加时间戳前缀，否则下载到的
@@ -295,8 +311,50 @@ async function upload(request, settings, url, agent) {
   return { ok: true, path: target, name, bytes: data.length }
 }
 
+/**
+ * 清掉 `<ws>/uploads/` 下过期的批次（超时没人保存的）。
+ *
+ * 只按 mtime 判断，不读内容：目录名是上传时刻的 `Date.now()`，mtime 就是最后
+ * 一次写它的时间。整批删，不删到单个文件——一个批次目录就是一次上传动作。
+ */
+export function sweepUploads(workspace, ttl = UPLOAD_TTL_MS) {
+  const root = join(String(workspace || ''), 'uploads')
+  if (!workspace || !existsSync(root)) return 0
+  let removed = 0
+  const now = Date.now()
+  try {
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue
+      const dir = join(root, entry.name)
+      try {
+        if (now - statSync(dir).mtimeMs < ttl) continue
+        rmSync(dir, { recursive: true, force: true })
+        removed += 1
+      } catch {
+        // 正在写 / 刚被删：下一轮再说
+      }
+    }
+    if (readdirSync(root).length === 0) rmSync(root, { recursive: true, force: true })
+  } catch {
+    // uploads/ 不存在或不给读，没什么可扫的
+  }
+  return removed
+}
+
+/** 清掉某个工作区**全部**临时上传（页面点「清空」/ 放弃这次加资料）。 */
+export async function clearUploads(settings, agent, taskId) {
+  const id = String(taskId || '').trim()
+  if (!/^task_[a-z0-9_]+$/.test(id)) throw new Error('工作区 id 不合法')
+  const repo = await settings.repoFor(agent)
+  const dir = join(settings.jobsFor(repo), '.tasks', id, 'uploads')
+  if (!existsSync(dir)) return 0
+  const count = readdirSync(dir).length
+  rmSync(dir, { recursive: true, force: true })
+  return count
+}
+
 /** 上传落在 `<ws>/uploads/`；保存成功或起跑后把整个上传批次删掉。 */
-async function cleanupUpload(file, settings, agent) {
+export async function cleanupUpload(file, settings, agent) {
   const path = String(file || '')
   if (!path) return
   try {
@@ -316,12 +374,19 @@ async function cleanupUpload(file, settings, agent) {
   }
 }
 
-/** 一个请求里出现的全部上传路径（老形态 file + 新形态 files[]）。 */
-function inputPaths(payload) {
+/** 一个请求里出现的全部上传路径（老形态 file + files[] + v8 的 groups[].sheets[].file）。 */
+export function inputPaths(payload) {
   const paths = []
   if (payload?.file) paths.push(payload.file)
   for (const item of Array.isArray(payload?.files) ? payload.files : []) {
     if (item?.file) paths.push(item.file)
+  }
+  // v8 保存/起跑：只有 groups，文件的落地路径在 group.sheets[].file 里。
+  // 少了这一段，保存成功后临时上传就永远留在 <ws>/uploads/ 下（2026-12-14 的漏）。
+  for (const group of Array.isArray(payload?.groups) ? payload.groups : []) {
+    for (const sheet of Array.isArray(group?.sheets) ? group.sheets : []) {
+      if (sheet?.file) paths.push(sheet.file)
+    }
   }
   // 新模型：资料清单，一份资料可以有多个文件
   for (const dataset of Array.isArray(payload?.datasets) ? payload.datasets : []) {

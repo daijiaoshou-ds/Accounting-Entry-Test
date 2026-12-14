@@ -3145,6 +3145,16 @@ window.__ModuleLoader__.load({
         }
       }, [api, groups, onError, scanFiles, t])
 
+      /**
+       * 放弃这次加资料：把已经传到服务端的临时批次一起删掉。
+       * 不删的话 `_storage_jobs/.tasks/<ws>/uploads/` 会一直留着原件副本，
+       * 反复试几轮就攒成几十份（保存成功 / 删工作区本来就会清，只有"放弃"这条路漏）。
+       */
+      const dropUploads = useCallback(() => {
+        if (!task?.id) return
+        api.post("/uploads/clear", { id: task.id }).catch(() => {})
+      }, [api, task])
+
       /** 一组选类型：类型定了才出映射；纯函数，不再读文件。 */
       const chooseKind = useCallback(async (id, kind) => {
         if (!kind) {
@@ -3692,7 +3702,8 @@ window.__ModuleLoader__.load({
             h("h3", null, fill(t("addDataset"), { name: task.name })),
             h("span", { className: "jw-spacer" }),
             onCancel && h("button", {
-              className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onCancel,
+              className: "jw-btn jw-btn-ghost jw-btn-tiny",
+              onClick: () => { dropUploads(); onCancel() },
             }, t("back"))),
           h("div", { className: "jw-banner err" },
             h(Icon, { name: "alert", size: 15 }),
@@ -3721,7 +3732,8 @@ window.__ModuleLoader__.load({
           h("span", { className: "jw-muted jw-small" }, t("addDatasetHint")),
           h("span", { className: "jw-spacer" }),
           onCancel && h("button", {
-            className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onCancel,
+            className: "jw-btn jw-btn-ghost jw-btn-tiny",
+            onClick: () => { dropUploads(); onCancel() },
           }, h(Icon, { name: "arrow-left", size: 14 }), t("back"))),
 
         flow(),
@@ -3746,7 +3758,9 @@ window.__ModuleLoader__.load({
           h("button", {
             className: "jw-btn jw-btn-ghost jw-btn-tiny",
             disabled: !!working,
-            onClick: () => { setStaged(null); setScan(null); setGroups([]) },
+            onClick: () => {
+              setStaged(null); setScan(null); setGroups([]); dropUploads()
+            },
           }, t("removeFile"))),
 
         groups.length > 0
