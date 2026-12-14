@@ -210,7 +210,7 @@ const panelRich = renderToStaticMarkup(React.createElement(I.DatasetPanel, {
   t, task: richTask, kinds, busy: false, onAdd() {},
 }))
 const out6 = join(process.env.TEMP || '/tmp', `jw_preview_data${SUFFIX}.html`)
-writeFileSync(out6, shell(panelRich), 'utf8')
+writeFileSync(out6, shell(`${envc}${panelRich}${gridOf(features, richTask)}`), 'utf8')
 console.log(out6)
 
 const STAGES = [

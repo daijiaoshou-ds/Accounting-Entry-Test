@@ -1060,26 +1060,33 @@ window.__ModuleLoader__.load({
 .jw-datarow-name{font-weight:640;white-space:nowrap}
 .jw-datarow-files{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .jw-datacard{margin-top:14px}
-.jw-datacard-hint{margin-top:9px}
+.jw-datacard-hint{margin:0;line-height:1.6}
+/* 格子靠左、说明靠右。用 grid 而不是 flex：auto-fill 的格子列数要有确定的宽度
+   才算得出来，放在 flex 项里（宽度 auto）会塌成一列。 */
+.jw-databody{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:20px;
+  align-items:start}
+@media (max-width:900px){.jw-databody{grid-template-columns:minmax(0,1fr)}}
 /* 资料卡：一份一格。横着铺成长条会把两三条资料拉成满屏的细线；
    资料本来就只有账 / 流水 / 采购这几种，并排的方块才读得出「有哪几样」。 */
-.jw-datagrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));
-  gap:10px}
-.jw-datatile{display:flex;flex-direction:column;gap:5px;padding:12px 13px;min-width:0;
-  border:1px solid var(--jw-line);border-radius:12px;background:var(--jw-sunken)}
-.jw-datatile-head{display:flex;align-items:center;gap:9px;min-width:0}
-.jw-datatile-icon{width:30px;height:30px;flex:none;border-radius:10px;display:flex;
+/* 一格只装三行短字：给多了就成了一张空卡片。宽度按内容收（168–196），
+   高度让内容自己撑——把统计推到格底会在格子中间留一块空白，看起来更胖。 */
+.jw-datagrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,196px));
+  gap:8px;justify-content:start}
+.jw-datatile{display:flex;flex-direction:column;gap:3px;padding:10px 12px;min-width:0;
+  border:1px solid var(--jw-line);border-radius:11px;background:var(--jw-sunken)}
+.jw-datatile-head{display:flex;align-items:center;gap:8px;min-width:0}
+.jw-datatile-icon{width:24px;height:24px;flex:none;border-radius:8px;display:flex;
   align-items:center;justify-content:center;background:var(--jw-surface);
   border:1px solid var(--jw-line);color:var(--jw-brand)}
-.jw-datatile-name{font-size:13.5px;font-weight:640;white-space:nowrap;
+.jw-datatile-name{font-size:13px;font-weight:640;white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis}
-.jw-datatile-files{font-size:12px;color:var(--jw-dim);white-space:nowrap;
+.jw-datatile-stats{font-size:12px;color:var(--jw-ink);font-variant-numeric:tabular-nums;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.jw-datatile-files{font-size:11.5px;color:var(--jw-dim);white-space:nowrap;
   overflow:hidden;text-overflow:ellipsis;min-width:0}
-.jw-datatile-stats{margin-top:auto;padding-top:3px;font-size:12px;color:var(--jw-dim);
-  font-variant-numeric:tabular-nums}
 .jw-datatile-add{flex-direction:row;align-items:center;justify-content:center;gap:6px;
-  min-height:88px;border:1px dashed var(--jw-line-strong);background:transparent;
-  color:var(--jw-dim);font:inherit;font-size:13px;cursor:pointer;
+  min-height:72px;border:1px dashed var(--jw-line-strong);background:transparent;
+  color:var(--jw-dim);font:inherit;font-size:12.5px;cursor:pointer;
   transition:border-color .18s var(--jw-ease),color .18s var(--jw-ease),
     background .18s var(--jw-ease)}
 .jw-datatile-add:hover:enabled{border-color:var(--jw-brand);color:var(--jw-brand);
@@ -3655,30 +3662,34 @@ window.__ModuleLoader__.load({
               }, h(Icon, { name: "plus", size: 14 }), t("addFirstDataset")))
             // 一份一格：资料只有账 / 流水 / 采购这几种，横着铺成长条会把两三条拉成
             // 满屏的细线，读不出「有哪几样」。多出来的那一格正好是「加资料」。
-            : h("div", { className: "jw-datagrid" },
+            : h("div", { className: "jw-databody" },
+              h("div", { className: "jw-datagrid" },
               datasets.map((item) => {
                 const files = (item.files || []).map((file) => file.filename)
                 const fields = Object.keys(item.mapping || {}).length
                 const rows = Number(item.combo?.rows || 0)
-                return h("div", { key: item.kind, className: "jw-datatile" },
+                return h("div", {
+                  key: item.kind, className: "jw-datatile", title: files.join(" · "),
+                },
                   h("div", { className: "jw-datatile-head" },
                     h("span", { className: "jw-datatile-icon" },
-                      h(Icon, { name: KIND_ICON[item.kind] || "table", size: 16 })),
+                      h(Icon, { name: KIND_ICON[item.kind] || "table", size: 14 })),
                     h("span", { className: "jw-datatile-name" }, labelOf(item.kind))),
-                  h("div", { className: "jw-datatile-files", title: files.join(" · ") },
-                    files.length > 1 ? fill(t("filesCount"), { n: files.length }) : (files[0] || "")),
+                  // 先说这份资料有多大、字段配没配全，再说它是哪个文件：后者是佐证
                   h("div", { className: "jw-datatile-stats" }, [
                     rows ? `${fmtNumber(rows)} ${t("rows")}` : "",
                     fields ? `${fields} ${t("fieldsDone")}` : t("fieldsAuto"),
-                  ].filter(Boolean).join(" · ")))
+                  ].filter(Boolean).join(" · ")),
+                  h("div", { className: "jw-datatile-files" },
+                    files.length > 1 ? fill(t("filesCount"), { n: files.length }) : (files[0] || "")))
               }),
               !allTaken && h("button", {
                 className: "jw-datatile jw-datatile-add", disabled: !!busy,
                 onClick: () => onAdd(),
               }, h(Icon, { name: "plus", size: 15 }), h("span", null, t("addDatasetBtn")))),
-
-        task && datasets.length > 0 && h("div", { className: "jw-muted jw-small jw-datacard-hint" },
-          t("datasetHint")))
+                // 说明放在格子右边而不是底下：格子只有两三张时右边正好空着，
+                // 放在底下会让卡片多出一整行字的高度
+                h("div", { className: "jw-muted jw-small jw-datacard-hint" }, t("datasetHint"))))
     }
 
     /**
