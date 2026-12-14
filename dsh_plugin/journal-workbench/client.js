@@ -3627,6 +3627,10 @@ window.__ModuleLoader__.load({
     function DatasetPanel({ t, task, kinds, busy, onAdd }) {
       const datasets = task?.datasets || []
       const labelOf = (id) => (kinds || []).find((item) => item.id === id)?.label || id
+      // 每类资料只能有一份：全都加过了就不再摆「加资料」——点进去是个所有类型
+      // 都禁用的页面，等于让人对着一扇打不开的门站一会儿
+      const allTaken = (kinds || []).length > 0
+        && (kinds || []).every((item) => datasets.some((one) => one.kind === item.id))
       return h("section", { className: "jw-card jw-datacard" },
         h("header", null,
           h("h3", null, t("datasetTitle")),
@@ -3668,7 +3672,7 @@ window.__ModuleLoader__.load({
                     fields ? `${fields} ${t("fieldsDone")}` : t("fieldsAuto"),
                   ].filter(Boolean).join(" · ")))
               }),
-              h("button", {
+              !allTaken && h("button", {
                 className: "jw-datatile jw-datatile-add", disabled: !!busy,
                 onClick: () => onAdd(),
               }, h(Icon, { name: "plus", size: 15 }), h("span", null, t("addDatasetBtn")))),
