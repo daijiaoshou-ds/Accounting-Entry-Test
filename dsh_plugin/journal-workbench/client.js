@@ -104,6 +104,8 @@ window.__ModuleLoader__.load({
         addDataset: '给「{name}」加资料',
         addDatasetBtn: '加资料',
         addFirstDataset: '加第一份资料',
+        datasetCount: '{n} 份',
+        filesCount: '{n} 份文件',
         datasetTitle: '资料',
         datasetNoTask: '还没有工作区',
         datasetNoTaskHint: '先在右上角新建一个工作区，再往里加资料。',
@@ -384,6 +386,8 @@ window.__ModuleLoader__.load({
         addDataset: 'Add data to “{name}”',
         addDatasetBtn: 'Add data',
         addFirstDataset: 'Add the first dataset',
+        datasetCount: '{n} dataset(s)',
+        filesCount: '{n} files',
         datasetTitle: 'Datasets',
         datasetNoTask: 'No workspace yet',
         datasetNoTaskHint: 'Create a workspace first, then add datasets to it.',
@@ -1057,6 +1061,29 @@ window.__ModuleLoader__.load({
 .jw-datarow-files{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
 .jw-datacard{margin-top:14px}
 .jw-datacard-hint{margin-top:9px}
+/* 资料卡：一份一格。横着铺成长条会把两三条资料拉成满屏的细线；
+   资料本来就只有账 / 流水 / 采购这几种，并排的方块才读得出「有哪几样」。 */
+.jw-datagrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));
+  gap:10px}
+.jw-datatile{display:flex;flex-direction:column;gap:5px;padding:12px 13px;min-width:0;
+  border:1px solid var(--jw-line);border-radius:12px;background:var(--jw-sunken)}
+.jw-datatile-head{display:flex;align-items:center;gap:9px;min-width:0}
+.jw-datatile-icon{width:30px;height:30px;flex:none;border-radius:10px;display:flex;
+  align-items:center;justify-content:center;background:var(--jw-surface);
+  border:1px solid var(--jw-line);color:var(--jw-brand)}
+.jw-datatile-name{font-size:13.5px;font-weight:640;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.jw-datatile-files{font-size:12px;color:var(--jw-dim);white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis;min-width:0}
+.jw-datatile-stats{margin-top:auto;padding-top:3px;font-size:12px;color:var(--jw-dim);
+  font-variant-numeric:tabular-nums}
+.jw-datatile-add{flex-direction:row;align-items:center;justify-content:center;gap:6px;
+  min-height:88px;border:1px dashed var(--jw-line-strong);background:transparent;
+  color:var(--jw-dim);font:inherit;font-size:13px;cursor:pointer;
+  transition:border-color .18s var(--jw-ease),color .18s var(--jw-ease),
+    background .18s var(--jw-ease)}
+.jw-datatile-add:hover:enabled{border-color:var(--jw-brand);color:var(--jw-brand);
+  background:var(--jw-brand-soft)}
 .jw-datalist-empty{padding:14px 12px;border:1px dashed var(--jw-line-strong);
   border-radius:10px;color:var(--jw-dim);font-size:12.5px;text-align:center}
 /* 新建工作区：名字和按钮同一行 */
@@ -3606,11 +3633,9 @@ window.__ModuleLoader__.load({
           h("span", { className: "jw-muted jw-small" },
             task ? task.name : t("datasetNoTask")),
           h("span", { className: "jw-spacer" }),
-          // 空工作区时入口在下面那个空态里（主按钮），这里不再摆一个一样的
-          task && datasets.length > 0 && h("button", {
-            className: "jw-btn jw-btn-ghost jw-btn-tiny", disabled: !!busy,
-            onClick: () => onAdd(),
-          }, h(Icon, { name: "plus", size: 13 }), t("addDatasetBtn"))),
+          // 入口在网格里那一格「加资料」，页头只报个数
+          datasets.length > 0 && h("span", { className: "jw-muted jw-small" },
+            fill(t("datasetCount"), { n: datasets.length }))),
 
 
         !task
@@ -3624,20 +3649,29 @@ window.__ModuleLoader__.load({
               h("button", {
                 className: "jw-btn jw-btn-primary", disabled: !!busy, onClick: () => onAdd(),
               }, h(Icon, { name: "plus", size: 14 }), t("addFirstDataset")))
-            : h("div", { className: "jw-datalist" }, datasets.map((item) => {
-              const fields = Object.keys(item.mapping || {}).length
-              const rows = Number(item.combo?.rows || 0)
-              return h("div", { key: item.kind, className: "jw-datarow" },
-                h(Icon, { name: KIND_ICON[item.kind] || "table", size: 16 }),
-                h("span", { className: "jw-datarow-name" }, labelOf(item.kind)),
-                h("span", { className: "jw-muted jw-small jw-datarow-files" },
-                  (item.files || []).map((file) => file.filename).join(" · ")),
-                h("span", { className: "jw-spacer" }),
-                h("span", { className: "jw-muted jw-small" }, [
-                  rows ? `${fmtNumber(rows)} ${t("rows")}` : "",
-                  fields ? `${fields} ${t("fieldsDone")}` : t("fieldsAuto"),
-                ].filter(Boolean).join(" · ")))
-            })),
+            // 一份一格：资料只有账 / 流水 / 采购这几种，横着铺成长条会把两三条拉成
+            // 满屏的细线，读不出「有哪几样」。多出来的那一格正好是「加资料」。
+            : h("div", { className: "jw-datagrid" },
+              datasets.map((item) => {
+                const files = (item.files || []).map((file) => file.filename)
+                const fields = Object.keys(item.mapping || {}).length
+                const rows = Number(item.combo?.rows || 0)
+                return h("div", { key: item.kind, className: "jw-datatile" },
+                  h("div", { className: "jw-datatile-head" },
+                    h("span", { className: "jw-datatile-icon" },
+                      h(Icon, { name: KIND_ICON[item.kind] || "table", size: 16 })),
+                    h("span", { className: "jw-datatile-name" }, labelOf(item.kind))),
+                  h("div", { className: "jw-datatile-files", title: files.join(" · ") },
+                    files.length > 1 ? fill(t("filesCount"), { n: files.length }) : (files[0] || "")),
+                  h("div", { className: "jw-datatile-stats" }, [
+                    rows ? `${fmtNumber(rows)} ${t("rows")}` : "",
+                    fields ? `${fields} ${t("fieldsDone")}` : t("fieldsAuto"),
+                  ].filter(Boolean).join(" · ")))
+              }),
+              h("button", {
+                className: "jw-datatile jw-datatile-add", disabled: !!busy,
+                onClick: () => onAdd(),
+              }, h(Icon, { name: "plus", size: 15 }), h("span", null, t("addDatasetBtn")))),
 
         task && datasets.length > 0 && h("div", { className: "jw-muted jw-small jw-datacard-hint" },
           t("datasetHint")))
