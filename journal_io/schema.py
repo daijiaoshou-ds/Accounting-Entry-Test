@@ -129,6 +129,21 @@ def detect_with(columns: Sequence[str],
                 mapping[spec.key] = col
                 taken[col] = spec.key
 
+    # ①.5 别名整字相等：列名整字等于某个别名时先认它，再走子串。
+    # 例：流水表同时有「交易日」和「交易时间」，按子串是"别名越长越优先"，
+    # 「交易时间」会把日期字段抢走（它只有时分秒）；整字相等这一层让
+    # 「交易日」先落位。子串匹配的"越长越可信"仍然保留在 ②。
+    for spec in fields:
+        if not free_field(spec):
+            continue
+        for alias in spec.aliases:
+            hit = next((col for col in cols
+                        if col == alias and col not in taken), "")
+            if hit:
+                mapping[spec.key] = hit
+                taken[hit] = spec.key
+                break
+
     # ② 子串匹配：别名越长越可信；同长度按别名列表顺序；再按列顺序
     cands: List[Tuple[int, int, int, FieldSpec, str]] = []
     for spec in fields:

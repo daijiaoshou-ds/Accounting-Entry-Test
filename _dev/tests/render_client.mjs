@@ -459,9 +459,13 @@ const sheetOf = (name, columns, extra = {}) => ({
 })
 const groupOf = ({ id, kind, columns, sheets, mapping, required,
                    requiredLabels, optional = [], optionalLabels = [],
-                   accounts = [], accountConflict = false }) => ({
+                   accounts = [], accountConflict = false,
+                   direction = null, directionConflict = false,
+                   party = null, partyConflict = false, sources = {} }) => ({
   id, group: 0, signature: `sig-${id}`, columns, sheets, kind, mapping,
   accounts, account_conflict: accountConflict,
+  direction, direction_conflict: directionConflict,
+  party, party_conflict: partyConflict, sources,
   required, required_labels: requiredLabels,
   optional, optional_labels: optionalLabels, expanded: true, error: '',
 })
@@ -477,6 +481,8 @@ const bankGroup = groupOf({
   sheets: [sheetOf('流水', BANK_COLS)],
   mapping: BANK_MAP,
   accounts: [{ value: '755918593110000', label: '银行账号' }],
+  direction: { column: '交易类型', income: ['来账'], expense: ['往账'] },
+  party: { by: '交易类型', income: '付款人名称', expense: '收款人名称' },
   required: kinds[1].required,
   requiredLabels: ['交易日期', '银行账号', '收入', '支出'],
 })
@@ -521,6 +527,12 @@ check(scannedForm.includes('3 组'), '进度线没写扫出几组')
 check(scannedForm.includes('已选 1 份文件'), '没显示已上传的文件')
 check(scannedForm.includes('表头区账号：755918593110000'),
   '组卡片没显示表头区找到的账号')
+check(scannedForm.includes('收支方向：交易类型（来账/往账）'),
+  '组卡片没显示按值认出的收支方向列')
+check(scannedForm.includes('交易方：按方向取（来账→付款人名称 / 往账→收款人名称）'),
+  '组卡片没显示按方向取交易方')
+check(scannedForm.includes('混排.xlsx · 流水'),
+  '组里的表清单没显示文件名')
 check(scannedForm.includes('序时账') && scannedForm.includes('银行流水'),
   '组里没有类型选择')
 check(scannedForm.includes('不加入（忽略）'), '没有"忽略这一组"的选项')

@@ -31,7 +31,13 @@ from typing import Any, Dict, List, Mapping, Sequence, Tuple, Union
 
 import pandas as pd
 
-from .bank import BANK_FIELDS, BANK_HEADER_WORDS, find_preamble_account
+from .bank import (
+    BANK_FIELDS,
+    BANK_HEADER_WORDS,
+    find_direction_column,
+    find_directional_party,
+    find_preamble_account,
+)
 from .fields import FIELDS, FieldSpec
 from .header import detect_header_row
 from .kinds import get as kind_of
@@ -134,6 +140,9 @@ def _scan_sheet(file: str, path: str, sheet: str, hidden: bool,
         "samples": [],
         # 表头区里找到的本方账号（列里没有账号时用它）
         "account": None,
+        # 按值认出来的收支方向列 / 按方向取交易方的两列
+        "direction": None,
+        "party": None,
         "group": -1,
         "group_id": "",
         "signature": "",
@@ -184,6 +193,12 @@ def _scan_sheet(file: str, path: str, sheet: str, hidden: bool,
     # 表头上面那段（「查询账号」「银行账号」→ 右边一格）：列里没有账号时用它
     if int(index) > 0:
         item["account"] = find_preamble_account(raw[:int(index)])
+    # 方向列按**值**认：来账/往账、借/贷、收/付。用户没上传账时也要能折算收支
+    direction = find_direction_column(columns, body)
+    item["direction"] = direction
+    if direction:
+        party = find_directional_party(columns, str(direction.get("column") or ""))
+        item["party"] = party
     if not body:
         item["reason"] = "表头下面没有数据行"
     return item
@@ -242,6 +257,11 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 # 表头区找到的账号（同一组可能对应多个账号，比如两家银行同一个模板）
                 "accounts": [],
                 "account_conflict": False,
+                # 收支方向列 / 按方向取交易方（组内一致才用）
+                "direction": None,
+                "direction_conflict": False,
+                "party": None,
+                "party_conflict": False,
                 "count": 0,
                 "hidden": 0,
                 "confident": 0,
@@ -273,6 +293,24 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 key: entry.get(key) for key in ("value", "label", "raw", "where", "problem")
             })
         group["account_conflict"] = len(group["accounts"]) > 1
+        direction = item.get("direction")
+        if direction:
+            current = group["direction"]
+            if current is None:
+                group["direction"] = {
+                    key: direction.get(key)
+                    for key in ("column", "income", "expense", "coverage")
+                }
+            elif str(current.get("column") or "") != str(direction.get("column") or ""):
+                group["direction_conflict"] = True
+        party = item.get("party")
+        if party:
+            current = group["party"]
+            if current is None:
+                group["party"] = dict(party)
+            elif (str(current.get("income") or "") != str(party.get("income") or "")
+                  or str(current.get("expense") or "") != str(party.get("expense") or "")):
+                group["party_conflict"] = True
     return groups
 
 

@@ -451,18 +451,43 @@ def cmd_map(args) -> Dict[str, Any]:
         raw = _read_json(args.required)
         required = tuple(raw) if isinstance(raw, list) else (str(raw),)
     value = journal_io.mapping_for(columns, kind, required)
+    bank_kind = journal_io.kinds.reader_of(kind) == "bank"
+    sources: Dict[str, Any] = {}
+
     # 列里没有账号、但扫描在表头区找到了：映射落到保留列名，读表时兑现。
     # 不这么做的话，工作区门槛会先把这一组拒掉（"缺必需字段：银行账号"）。
     hint = _account_hint(getattr(args, "account", ""))
-    source = None
-    if hint and journal_io.kinds.reader_of(kind) == "bank" \
-            and not value["mapping"].get("account"):
+    if bank_kind and hint and not value["mapping"].get("account"):
         value["mapping"]["account"] = journal_io.PREAMBLE_ACCOUNT
+        sources["account"] = {"column": journal_io.PREAMBLE_ACCOUNT, **hint}
+
+    # 只有「金额 + 方向」时：把收入/支出指到折算列，读表时按方向拆
+    direction = _json_arg(getattr(args, "direction", ""))
+    if (bank_kind and direction and direction.get("column") in columns
+            and not value["mapping"].get("income")
+            and not value["mapping"].get("expense")):
+        value["mapping"]["dc_flag"] = str(direction["column"])
+        value["mapping"]["income"] = journal_io.DERIVED_INCOME
+        value["mapping"]["expense"] = journal_io.DERIVED_EXPENSE
+        for key, values in (("income", direction.get("income")),
+                            ("expense", direction.get("expense"))):
+            sources[key] = {
+                "column": getattr(journal_io, f"DERIVED_{key.upper()}"),
+                "by": str(direction["column"]),
+                "values": values,
+            }
+
+    # 付款人/收款人两列 + 方向：交易方按方向取一边（来账取付款人、往账取收款人）
+    party = _json_arg(getattr(args, "party", ""))
+    if bank_kind and party and not value["mapping"].get("counterparty"):
+        value["mapping"]["counterparty"] = journal_io.PARTY_BY_DIRECTION
+        sources["counterparty"] = {"column": journal_io.PARTY_BY_DIRECTION, **party}
+
+    if sources:
         value["missing"] = [key for key in required
                             if not value["mapping"].get(key)]
-        source = {"column": journal_io.PREAMBLE_ACCOUNT, **hint}
     label_of = (journal_io.bank_labels
-                if journal_io.kinds.reader_of(kind) == "bank"
+                if bank_kind
                 else journal_io.labels)
     out = {"ok": True, **value,
            "required": list(required),
@@ -470,8 +495,11 @@ def cmd_map(args) -> Dict[str, Any]:
            "optional": list(optional),
            "optional_labels": label_of(optional),
            "missing_labels": label_of(value.get("missing") or [])}
-    if source:
-        out["account_source"] = source
+    if sources:
+        out["sources"] = sources
+        # 老页面（没刷新的）还读这个键
+        if "account" in sources:
+            out["account_source"] = sources["account"]
     return out
 
 
@@ -493,6 +521,18 @@ def _account_hint(raw: Any) -> Dict[str, Any]:
         return out
     digits = re.sub(r"\D", "", str(value))
     return {"value": digits} if digits else {}
+
+
+def _json_arg(raw: Any) -> Dict[str, Any]:
+    """`--direction` / `--party`：JSON 对象；不是对象就当没给。"""
+    text = str(raw if raw is not None else "").strip()
+    if not text:
+        return {}
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def _subject_report(j, out_dir: Path) -> Dict[str, Any]:
@@ -1000,6 +1040,12 @@ def build_parser() -> argparse.ArgumentParser:
     mp.add_argument("--account", default="",
                     help="表头区找到的本方账号（JSON {value,label} 或纯数字）："
                          "列里没有账号时，映射落到保留列名 账号(标题区)")
+    mp.add_argument("--direction", default="",
+                    help="按值认出的收支方向列（JSON {column,income,expense}）："
+                         "收入/支出指到折算列，读表时按方向拆")
+    mp.add_argument("--party", default="",
+                    help="按方向取交易方的两列（JSON {by,income,expense}）："
+                         "映射落到保留列名 对方名称(按方向)")
     mp.add_argument("--pretty", action="store_true")
 
     c = sub.add_parser("create", help="只建任务，不跑（后台起任务时先拿 job_id）")

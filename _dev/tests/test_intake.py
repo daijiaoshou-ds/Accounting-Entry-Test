@@ -485,6 +485,36 @@ def check_bad_files():
 # ⑪ 列名归一化：全半角不同、内容相同 → 同组
 # ============================================================================
 
+def check_direction_hints():
+    """没有收入/支出两列时：扫描要按值认出方向列，并给出付款人/收款人两列。"""
+    print("\n=== 收支方向 / 按方向取交易方 ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        book = Path(tmp) / "来账往账.xlsx"
+        _write(book, {"流水": [
+            ["某银行流水"],
+            ["查询账号", "621700001"],
+            [],
+            ["交易日期", "交易类型", "交易金额", "付款人名称", "收款人名称"],
+            ["2025-01-03", "来账", 1000, "甲公司", "本公司"],
+            ["2025-01-04", "往账", 200, "本公司", "乙公司"],
+            ["2025-01-05", "往账", 50, "本公司", ""],
+        ]})
+
+        result = J.scan([book])
+        item = result["sheets"][0]
+        check((item.get("direction") or {}).get("column") == "交易类型",
+              f"方向列没按值认出来：{item.get('direction')}")
+        party = item.get("party") or {}
+        check(party.get("income") == "付款人名称"
+              and party.get("expense") == "收款人名称",
+              f"付款人/收款人两列没认出来：{party}")
+        group = result["groups"][0]
+        check((group.get("direction") or {}).get("column") == "交易类型",
+              f"组级方向提示没汇总：{group.get('direction')}")
+        check((group.get("party") or {}).get("income") == "付款人名称",
+              f"组级交易方提示没汇总：{group.get('party')}")
+
+
 def check_nfkc_grouping():
     print("\n=== 全半角不同的同名列该并成一组 ===")
     with tempfile.TemporaryDirectory() as tmp:
@@ -515,6 +545,7 @@ def main() -> int:
     check_groups_plan()
     check_probe_parity()
     check_bad_files()
+    check_direction_hints()
     check_nfkc_grouping()
     print("\n" + "=" * 70)
     if fails:

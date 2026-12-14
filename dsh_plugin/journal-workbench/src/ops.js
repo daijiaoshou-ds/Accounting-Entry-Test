@@ -707,7 +707,7 @@ export function createOps(settings, runner, notifier, tasks) {
    * `account` 是扫描在表头区找到的账号（`{value, label}`）：列里没有账号时，
    * 后端把映射落到保留列名 `账号(标题区)`，读表时兑现——否则门槛先把这组拒掉。
    */
-  async function mapRaw({ kind, columns, required, account }, agent) {
+  async function mapRaw({ kind, columns, required, account, direction, party }, agent) {
     const ctx = await ctxFor(agent)
     const args = ['map', '--kind', String(kind || ''),
                   '--columns', JSON.stringify(Array.isArray(columns) ? columns : [])]
@@ -716,6 +716,13 @@ export function createOps(settings, runner, notifier, tasks) {
       args.push('--account', JSON.stringify(account))
     } else if (typeof account === 'string' && account.trim()) {
       args.push('--account', account.trim())
+    }
+    // 按值认出的收支方向列 / 按方向取交易方的两列（页面从扫描结果里带过来）
+    if (direction && typeof direction === 'object' && direction.column) {
+      args.push('--direction', JSON.stringify(direction))
+    }
+    if (party && typeof party === 'object' && party.income && party.expense) {
+      args.push('--party', JSON.stringify(party))
     }
     return call(ctx, args, 60_000)
   }

@@ -713,6 +713,60 @@ def check_preamble_account_plan():
             check(False, "表头区没账号却没报错")
 
 
+def check_direction_and_party():
+    """「交易金额 + 来账/往账」折算收支；交易方按方向取付款人/收款人。
+
+    有些银行不导收入/支出两列，只给一个金额和「交易类型」，金额还都是正数：
+    按符号折会把整月都算成收入——方向列必须按**值**认出来。付款人/收款人是
+    两列，谁算"对方"取决于方向。
+    """
+    print("\n=== 收支方向与按方向取交易方 ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        book = Path(tmp) / "来账往账.xlsx"
+        pd.DataFrame([
+            ["某银行流水", None, None, None, None, None],
+            ["查询账号", "621700001", None, None, None, None],
+            [None, None, None, None, None, None],
+            ["交易日期", "交易类型", "交易金额", "付款人名称", "收款人名称", "摘要"],
+            ["2025-01-03", "来账", 1000, "甲公司", "本公司", "收款"],
+            ["2025-01-04", "往账", 200, "本公司", "乙公司", "付款"],
+            ["2025-01-05", "往账", 50, "本公司", "", "手续费"],
+        ]).to_excel(book, index=False, header=False)
+
+        found = J.direction_column_of(pd.read_excel(book, header=3))
+        check(bool(found) and found["column"] == "交易类型",
+              f"方向列该按值认出来：{found}")
+        check(found["income"] == ["来账"] and found["expense"] == ["往账"],
+              f"方向取值不对：{found}")
+
+        bank = J.read_bank(book, header_row=3)
+        check(list(bank.money("income")) == [1000.0, 0.0, 0.0],
+              f"来账该算收入：{list(bank.money('income'))}")
+        check(list(bank.money("expense")) == [0.0, 200.0, 50.0],
+              f"往账该算支出：{list(bank.money('expense'))}")
+        check(list(bank.keys("counterparty")) == ["甲公司", "乙公司", ""],
+              f"交易方该按方向取：{list(bank.keys('counterparty'))}")
+        check((bank.party_source or {}).get("by") == "交易类型",
+              f"交易方来源要记方向列：{bank.party_source}")
+
+        # 映射明确指到保留列名时走同一条路；账号仍从表头区取
+        bank2 = J.read_bank(book, header_row=3)
+        J.apply_bank_mapping(bank2, {
+            "account": J.PREAMBLE_ACCOUNT,
+            "amount": "交易金额",
+            "dc_flag": "交易类型",
+            "income": J.DERIVED_INCOME,
+            "expense": J.DERIVED_EXPENSE,
+            "counterparty": J.PARTY_BY_DIRECTION,
+        })
+        check(list(bank2.money("income")) == [1000.0, 0.0, 0.0],
+              "折算收入不对")
+        check(list(bank2.money("expense")) == [0.0, 200.0, 50.0],
+              "折算支出不对")
+        check(list(bank2.keys("account")) == ["621700001"] * 3,
+              "标题区账号没兑现")
+
+
 def check_journal_header():
     """账的表头不在第一行：读表层自己找，列名照常认出来。
 
@@ -839,6 +893,7 @@ def main() -> int:
     check_bank_probe()
     check_bank_preamble()
     check_preamble_account_plan()
+    check_direction_and_party()
     check_journal_header()
     check_bank_plan_from_options()
     check_real_file()

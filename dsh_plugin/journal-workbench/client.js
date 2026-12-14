@@ -140,6 +140,11 @@ window.__ModuleLoader__.load({
         hiddenSheet: '隐藏表',
         uploadFirst: '先传文件；类型等扫完再选',
         dropTitle: '点击选择文件，或把文件拖到这里',
+        directionHint: '收支方向：{col}（{values}）',
+        partyHint: '交易方：按方向取（来账→{payer} / 往账→{payee}）',
+        preambleSource: '标题区「{label}」{value}',
+        derivedBy: '按「{col}」折算',
+        partyByDirection: '按「{col}」取：来账→{payer} / 往账→{payee}',
         scanning: '正在识别表头…',
         needOneGroup: '至少给一组选类型、配齐字段，才能加进这个工作区',
         oneLedgerGroup: '账只支持同表头：一个工作区只能选一组序时账；列名不同的账请分开建工作区',
@@ -423,6 +428,11 @@ window.__ModuleLoader__.load({
         hiddenSheet: 'hidden',
         uploadFirst: 'Upload first; pick the kind after the scan',
         dropTitle: 'Click to pick files, or drop them here',
+        directionHint: 'Direction column: {col} ({values})',
+        partyHint: 'Counterparty by direction: incoming→{payer} / outgoing→{payee}',
+        preambleSource: 'From header block "{label}": {value}',
+        derivedBy: 'Split by "{col}"',
+        partyByDirection: 'Pick by "{col}": incoming→{payer} / outgoing→{payee}',
         scanning: 'Detecting headers…',
         needOneGroup: 'Give at least one group a kind and a complete mapping to add it here',
         oneLedgerGroup: 'A ledger has one header structure per workspace; different headers need separate workspaces',
@@ -2997,6 +3007,9 @@ window.__ModuleLoader__.load({
               samples: item.samples || [],
               // 表头区找到的本方账号（列里没有账号时后端会给）
               account: item.account || null,
+              // 按值认出的收支方向列 / 按方向取交易方（值级识别，另有映射）
+              direction: item.direction || null,
+              party: item.party || null,
               confident: item.confident !== false,
               reason: item.reason || "",
               read_row: item.header_row === undefined ? 0 : item.header_row,
@@ -3005,10 +3018,11 @@ window.__ModuleLoader__.load({
             || (sheets.length ? oldBySheet.get(keyOf(sheets[0])) : null)
           const columns = new Set(group.columns || [])
           const mapping = {}
-          // 保留列名（如「账号(标题区)」）不是真列，重扫时不能被过滤掉
-          const reserved = carry?.account_source?.column || ""
+          // 保留列名（账号(标题区) / 对方名称(按方向)）不是真列，重扫时不能被过滤掉
+          const reserved = new Set(Object.values(carry?.sources || {})
+            .map((item) => item && item.column).filter(Boolean))
           for (const [key, column] of Object.entries(carry?.mapping || {})) {
-            if (columns.has(column) || (reserved && column === reserved)) {
+            if (columns.has(column) || reserved.has(column)) {
               mapping[key] = column
             }
           }
@@ -3020,9 +3034,13 @@ window.__ModuleLoader__.load({
             sheets,
             accounts: group.accounts || [],
             account_conflict: !!group.account_conflict,
+            direction: group.direction || null,
+            direction_conflict: !!group.direction_conflict,
+            party: group.party || null,
+            party_conflict: !!group.party_conflict,
             kind: carry?.kind || "",
             mapping,
-            account_source: carry?.account_source || null,
+            sources: carry?.sources || {},
             required: carry?.required || [],
             required_labels: carry?.required_labels || [],
             optional: carry?.optional || [],
@@ -3103,7 +3121,7 @@ window.__ModuleLoader__.load({
         if (!kind) {
           patchGroup(id, {
             kind: "", mapping: {}, required: [], required_labels: [],
-            optional: [], optional_labels: [], account_source: null, error: "",
+            optional: [], optional_labels: [], sources: {}, error: "",
           })
           return
         }
@@ -3119,13 +3137,18 @@ window.__ModuleLoader__.load({
         try {
           // 列里没有账号、但扫描在表头区找到唯一一个：交给后端落到保留列名
           const account = (group.accounts || []).length === 1 ? group.accounts[0] : ""
-          const data = await api.post("/map", { kind, columns: group.columns, account })
+          const direction = group.direction && !group.direction_conflict
+            ? group.direction : null
+          const party = group.party && !group.party_conflict ? group.party : null
+          const data = await api.post("/map", {
+            kind, columns: group.columns, account, direction, party,
+          })
           const value = data.map || {}
           if (value.ok === false) throw new Error(value.error || "映射失败")
           patchGroup(id, {
             kind,
             mapping: { ...(value.mapping || {}) },
-            account_source: value.account_source || null,
+            sources: value.sources || {},
             required: value.required || [],
             required_labels: value.required_labels || [],
             optional: value.optional || [],
@@ -3231,16 +3254,34 @@ window.__ModuleLoader__.load({
           h("span", { className: "jw-muted jw-small" }, t("folderHint"))))
 
       /** 组里的字段映射：一个组一套，改一次全组生效。 */
+      /** 保留列名的人话：账号来自标题区 / 收支按方向折算 / 交易方按方向取。 */
+      const sourceText = (key, src) => {
+        if (!src || !src.column) return ""
+        if (key === "account") {
+          return fill(t("preambleSource"),
+            { label: src.label || "", value: src.value || "" })
+        }
+        if (key === "income" || key === "expense") {
+          const values = (src.values || []).join(" / ")
+          const base = fill(t("derivedBy"), { col: src.by || "" })
+          return values ? `${base}：${values}` : base
+        }
+        if (key === "counterparty") {
+          return fill(t("partyByDirection"), {
+            col: src.by || "", payer: src.income || "", payee: src.expense || "",
+          })
+        }
+        return ""
+      }
+
       const fieldRow = (group, field) => {
         const current = group.mapping[field.key] || ""
+        const src = (group.sources || {})[field.key]
+        const fromRule = !!src && current === src.column
+        const note = fromRule ? sourceText(field.key, src) : ""
         // 保留列名（如「账号(标题区)」）不是真列：已经选上了，也要能出现在下拉里
         const columns = (group.columns || []).slice()
         if (current && !columns.includes(current)) columns.unshift(current)
-        const fromPreamble = field.key === "account" && group.account_source
-          && current === group.account_source.column
-        const labelOf = (column) => (fromPreamble && column === current
-          ? `${column}（标题区「${group.account_source.label}」${group.account_source.value}）`
-          : column)
         return h(React.Fragment, { key: field.key },
           h("span", { className: "jw-muted jw-small" }, field.label),
           h("select", {
@@ -3251,11 +3292,8 @@ window.__ModuleLoader__.load({
           h("option", { value: "" }, "—"),
           columns.map((column) => h("option", {
             key: column, value: column,
-          }, labelOf(column)))),
-          h("span", { className: "jw-muted jw-small" },
-            fromPreamble
-              ? `标题区 ${group.account_source.value}`
-              : current))
+          }, fromRule && column === current ? `${column}（${note}）` : column))),
+          h("span", { className: "jw-muted jw-small" }, fromRule ? note : current))
       }
 
       const mappingBlock = (group) => {
@@ -3312,7 +3350,9 @@ window.__ModuleLoader__.load({
                   include: event.target.checked,
                 }),
               }),
-              h("span", null, sheet.name || t("sheetName"))),
+              h("span", null, sheet.name
+                ? `${sheet.file || ""} · ${sheet.name}`
+                : (sheet.file || t("sheetName")))),
             h("span", { className: "jw-muted jw-small" }, `${t("headerRow")} `),
             h("input", {
               className: "jw-input", type: "number", min: 0,
@@ -3368,6 +3408,18 @@ window.__ModuleLoader__.load({
               + group.accounts.map((item) => `${item.value}（${item.label}）`).join("、")
               + "；列里有账号时以列为准"
             : `表头区账号：${group.accounts[0].value}（${group.accounts[0].label}）`),
+          group.direction && !group.direction_conflict && h("div", {
+            className: "jw-muted jw-small", style: { marginTop: 4 },
+          }, fill(t("directionHint"), {
+            col: group.direction.column,
+            values: [...(group.direction.income || []),
+              ...(group.direction.expense || [])].join("/"),
+          })),
+          group.party && !group.party_conflict && h("div", {
+            className: "jw-muted jw-small", style: { marginTop: 4 },
+          }, fill(t("partyHint"), {
+            payer: group.party.income, payee: group.party.expense,
+          })),
           sheetsBlock(group),
           mappingBlock(group),
           group.kind && included === 0
