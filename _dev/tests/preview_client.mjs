@@ -181,6 +181,38 @@ const outEmpty = join(process.env.TEMP || '/tmp', `jw_preview_empty${SUFFIX}.htm
 writeFileSync(outEmpty, shell(`${envc}${panelEmpty}${gridOf(features, emptyTask)}`), 'utf8')
 console.log(outEmpty)
 
+// ── 资料卡：三种资料并排（真实情况也就这几种），多出来的一格是「加资料」──
+const richTask = {
+  id: 'task_rich', name: '11', kinds: ['ledger', 'bank', 'purchase'],
+  datasets: [
+    {
+      kind: 'ledger', files: [{ filename: '0.序时账.xlsx', file: '/tmp/a.xlsx' }],
+      mapping: { voucher_id: '凭证号', date: '日期', subject_l1: '一级科目', subject_l2: '明细科目',
+        summary: '摘要', debit: '借方', credit: '贷方', maker: '制单人' },
+      combo: { ok: true, rows: 64255, l1_patterns: 214, l1l2_patterns: 880 },
+    },
+    {
+      kind: 'bank',
+      files: Array.from({ length: 12 }, (_, i) => ({
+        filename: `${i + 1}月流水.xlsx`, file: `/tmp/b${i}.xlsx`,
+      })),
+      mapping: { tx_date: '交易日期', account: '账号', counterparty: '交易方',
+        income: '收入', expense: '支出' },
+    },
+    {
+      kind: 'purchase', files: [{ filename: '采购明细.xlsx', file: '/tmp/c.xlsx' }],
+      mapping: { item: '物料', qty: '数量', price: '单价' },
+    },
+  ],
+  runs: {},
+}
+const panelRich = renderToStaticMarkup(React.createElement(I.DatasetPanel, {
+  t, task: richTask, kinds, busy: false, onAdd() {},
+}))
+const out6 = join(process.env.TEMP || '/tmp', `jw_preview_data${SUFFIX}.html`)
+writeFileSync(out6, shell(panelRich), 'utf8')
+console.log(out6)
+
 const STAGES = [
   { id: 'read', title: '读表与字段识别', status: 'done', elapsed: 0.7 },
   { id: 'clean', title: '业务分类', status: 'done', elapsed: 9.74 },
