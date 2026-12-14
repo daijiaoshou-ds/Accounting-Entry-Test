@@ -511,6 +511,15 @@ check(/<div class="jw-drop[^"]*"/.test(addForm),
 check(addForm.includes('jw-drop-actions'), '上传块里没有"选择文件"按钮')
 check(!addForm.includes('jw-pickfolder'),
   '文件夹按钮不该再是嵌在文件块里的 label（嵌套 label 会同时弹两个框）')
+// 两个隐藏 input 必须是卡片的**兄弟**。挂在卡片里时 `input.click()` 派发的 click
+// 会冒泡回卡片、卡片再点一次"选文件"——真机上点「选择文件夹」弹出来的是文件框
+// （浏览器里抓到的点击链：BUTTON → 文件夹 input → 文件 input，默认动作在事件
+// 派发之后执行，所以文件框先弹）。
+check(addForm.includes('<div class="jw-dropzone"><input type="file"'),
+  '选文件的 input 不在上传区开头（应与卡片平级，放进卡片里会被卡片点击连带触发）')
+const dropZone = addForm.slice(addForm.indexOf('<div class="jw-dropzone">'))
+check(/<input type="file"[^>]*webkitdirectory[^>]*\/><\/div>/.test(dropZone),
+  '选文件夹的 input 不在上传区末尾（应与卡片平级，同上）')
 check(!addForm.includes('序时账'), '还没扫出结构就把类型列表摆出来了')
 check(addForm.includes('识别结构'), '加资料页没把"先识别结构"这一步摆出来')
 check(addForm.includes('加入工作区'), '加资料页没有提交按钮')

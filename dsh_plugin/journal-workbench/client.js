@@ -3231,8 +3231,21 @@ window.__ModuleLoader__.load({
       }, [groups, scanFiles, staged])
 
       const dropZone = () => h("div", { className: "jw-dropzone" },
+        // 两个隐藏 input 是卡片的**兄弟**，不是子元素——别挪进去。
+        // `input.click()` 派发的 click 会冒泡：input 挂在卡片里时，点「选择文件夹」
+        // → 程序化 click 冒回卡片 → 卡片 onClick 又点了「选文件」，最后弹出来的是
+        // 文件框，看着就像"文件夹按钮只能选文件"。
+        h("input", {
+          ref: fileInput,
+          type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
+          disabled: !!working, style: { display: "none" },
+          onChange: (event) => {
+            stageFiles(event.target.files)
+            event.target.value = ""
+          },
+        }),
         // 整张卡片点一下就选文件。两个动作（文件 / 文件夹）各有一个显式按钮：
-        // 以前文件夹按钮是嵌在文件 label 里的 <label>，点它可能同时弹两个框。
+        // 按钮自己 stopPropagation，点按钮不会再连带卡片的点击。
         h("div", {
           className: `jw-drop${drag ? " drag" : ""}${working ? " busy" : ""}`,
           onClick: () => { if (!working) fileInput.current?.click() },
@@ -3245,15 +3258,6 @@ window.__ModuleLoader__.load({
             stageFiles(files)
           },
         },
-        h("input", {
-          ref: fileInput,
-          type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
-          disabled: !!working, style: { display: "none" },
-          onChange: (event) => {
-            stageFiles(event.target.files)
-            event.target.value = ""
-          },
-        }),
         h("span", { className: "jw-drop-mark" },
           h(Icon, { name: working ? "loader" : "upload", size: 18,
             className: working ? "spin" : "" })),
@@ -3282,17 +3286,17 @@ window.__ModuleLoader__.load({
                 event.stopPropagation()
                 folderInput.current?.click()
               },
-            }, h(Icon, { name: "folder", size: 13 }), t("chooseFolder")),
-            h("input", {
-              ref: folderInput,
-              type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
-              disabled: !!working,
-              webkitdirectory: "", directory: "", style: { display: "none" },
-              onChange: (event) => {
-                stageFiles(event.target.files)
-                event.target.value = ""
-              },
-            })))))
+            }, h(Icon, { name: "folder", size: 13 }), t("chooseFolder"))))),
+        h("input", {
+          ref: folderInput,
+          type: "file", accept: ".xlsx,.xls,.xlsm,.csv", multiple: true,
+          disabled: !!working,
+          webkitdirectory: "", directory: "", style: { display: "none" },
+          onChange: (event) => {
+            stageFiles(event.target.files)
+            event.target.value = ""
+          },
+        }))
 
       /** 组里的字段映射：一个组一套，改一次全组生效。 */
       /** 保留列名的人话：账号来自标题区 / 收支按方向折算 / 交易方按方向取。 */
