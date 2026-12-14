@@ -84,18 +84,21 @@
 
 ## ③ review/ —— review 文档（不进 git）
 
-历轮复核与实测。**按轮次分子目录**，每轮一个目录，README 里有阅读顺序；
-被新轮次取代的整轮挪进 `cleaner/archive/`，不删（留痕）。详见 `docs/review/README.md`。
+历轮复核与实测。**按轮次分子目录**，每轮一个目录，README 里有阅读顺序。
+被新轮次取代的整轮**直接移进 `_trash/docs/review/`**（确认不要就连 `_trash` 一起删），
+不再在 `docs/` 里堆 archive 层。详见 `docs/review/README.md`。
 
 | 子目录 | 内容 |
 |---|---|
 | `review/cleaner/v10_retrain/` | **本轮（11-05）重训前的完整复核链**：一轮复核结论 → 错因报告 → 金标准修正 → 全局复核 → 二次复核 → 补样本 → 重训自检 → 运输类清理，共 13 份 |
-| `review/cleaner/archive/` | 7 月那批 cleaner 代码复核（优化报告、pattern 设计、详细复核、修后复核、完整复核、4 轮汇总），已消化 |
-| `review/skill/` | `review-1/3/4.md`（AI 照当时的部署指南完整跑一遍的执行反馈）、`skill-defects.md`（缺陷裁定与处置）、`序时账清洗3.0-skill实测问题清单.md` |
 | `review/bank/` | `Modify_audit.md`（Modify.md 实现审查）、`matching_logic_audit.md`（文字说明 vs 代码自查） |
 
 > 规则：**新开一轮复核就新建一个 `cleaner/<轮次>/` 目录**，别再往 `cleaner/` 根目录堆文件。
-> 一轮结束、结论已落进 `design/` 后，把该目录整体移到 `archive/`。
+> 一轮结束、结论已落进 `design/` 后，把该目录整体移到 `_trash/docs/review/`。
+>
+> 2026-12-14 已移走（`_trash`）：`review/skill/`（3.0 skill 的实测与缺陷清单，
+> 那个 skill 已不存在）、`review/cleaner/archive/`（7 月那批 `summary_cleaner` 代码复核，
+> 被复核的包已拆掉）。
 
 ## ④ reports/ —— 结果文档
 
@@ -104,11 +107,15 @@
 | `dsh-auditor_框架报告.md` | **现行框架报告**：File → Sheet → Group → Dataset → Feature 的资料接入、工作区与 jobflow 的编排、`_storage_jobs` 逐目录、账务/银行两条管线，以及为什么硬分组、不猜列名语义 | ✅ 进 |
 | `technical_report4.0.md` | **系统唯一的现行完整技术报告**：业务桶设计与现金流映射、V2.1 规则引擎、NN V3.0、融合与校准、历轮训练数据、架构改造、已知风险 | ✅ 进 |
 | `v10_training_journal.md` | **v10 训练线合订本**：v10（30 桶）→ v10.2（29 桶）→ 摘要丢弃实验。实验结论在第一屏 | ✅ 进 |
-| `history/` | 各轮训练的原始单篇（已并入上面那份）、技术报告 3.0 / 2.1、架构梳理等 | ❌ 历史 |
+| `bench_large_20261111.md` / `bucket_audit_20261110.md` / `entry_test_technical_report.md` / `nn_inference_walkthrough.html` | 大账实测、桶训练体检、分录测试技术报告、推理流程讲解 | ✅ 进 |
 
 > **只保留一份现行技术报告 + 一份现行训练线。** 新的训练结果先并入
 > `v10_training_journal.md`（或在它后面开新章），别再单开一个 `v11_result.md`；
-> 整轮淘汰后把旧章移进 `history/`。
+> 整轮淘汰后把旧章移进 `_trash/docs/reports/`。
+>
+> 2026-12-14 已移走（`_trash/docs/reports/history/`）：技术报告 2.1 / 3.0、
+> v10 / v10.2 单篇结果、摘要丢弃实验、迁移功能测试报告、对方科目实现报告 v3、
+> 旧架构梳理报告——结论都已并入上面两份现行文档。
 
 ## 别再建第二个 docs 目录
 
@@ -119,5 +126,5 @@
 | 根目录 `README.md` / `INSTALL.md` | 项目级使用说明 | 给使用者看的入口，跟着代码走 |
 
 **新增文档时的规则**：先问「这是披露稿、设计稿、review 还是结果文档」，放进对应目录；
-结果文档只在 `reports/` 根目录留一份现行版，旧版进 `history/`；任何含客户专名、真账数据的内容
+结果文档只在 `reports/` 根目录留一份现行版，旧版进 `_trash/docs/`；任何含客户专名、真账数据的内容
 一律放 `review/`（已被忽略），永远不要提交。
