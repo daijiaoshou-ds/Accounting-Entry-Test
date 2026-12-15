@@ -1136,13 +1136,17 @@ window.__ModuleLoader__.load({
 .jw-newrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 10px}
 .jw-newrow-label{display:flex;align-items:center;gap:8px;flex:1;min-width:0;max-width:520px}
 .jw-newrow-label .jw-input{flex:1;min-width:180px}
-/* 资料卡空态：一张纸、一句话、一个明确的动作 */
-.jw-dataempty{display:flex;flex-direction:column;align-items:center;gap:9px;
-  padding:22px 14px 20px;border:1px dashed var(--jw-line-strong);border-radius:12px;
-  background:var(--jw-sunken);text-align:center}
+/* 资料卡空态：一条状态 + 一个动作。原来竖着摆三行、撑到 370px 高，把下面的
+   功能区整个挤出首屏——而空工作区恰恰是功能都还不能跑的时候，更该一眼看到。 */
+.jw-dataempty{display:flex;align-items:center;gap:14px;padding:12px 14px;
+  border:1px dashed var(--jw-line-strong);border-radius:12px;background:var(--jw-sunken)}
+.jw-dataempty-text{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 .jw-dataempty-title{color:var(--jw-ink);font-size:13.5px;font-weight:600}
-.jw-dataempty-hint{color:var(--jw-dim);font-size:12.5px;line-height:1.6;max-width:68ch}
-.jw-dataempty .jw-btn{margin-top:3px}
+.jw-dataempty-hint{color:var(--jw-dim);font-size:12.5px;line-height:1.5}
+.jw-dataempty .jw-btn{flex:none}
+@media (max-width:720px){
+  .jw-dataempty{flex-wrap:wrap}
+  .jw-dataempty .jw-btn{width:100%}}
 .jw-section-label{font-size:12px;font-weight:600;color:var(--jw-dim);
   margin:2px 0 8px;letter-spacing:.01em}
 .jw-dropzone{margin-top:10px}
@@ -3876,9 +3880,10 @@ window.__ModuleLoader__.load({
           : datasets.length === 0
             // 空工作区：这一页唯一该做的事就是加第一份资料，按钮要给足分量
             ? h("div", { className: "jw-dataempty" },
-              h(Icon, { name: "sheet", size: 30, className: "jw-empty-art" }),
-              h("div", { className: "jw-dataempty-title" }, t("datasetEmpty")),
-              h("div", { className: "jw-dataempty-hint" }, t("datasetEmptyHint")),
+              h(Icon, { name: "sheet", size: 26, className: "jw-empty-art" }),
+              h("div", { className: "jw-dataempty-text" },
+                h("div", { className: "jw-dataempty-title" }, t("datasetEmpty")),
+                h("div", { className: "jw-dataempty-hint" }, t("datasetEmptyHint"))),
               h("button", {
                 className: "jw-btn jw-btn-primary", disabled: !!busy, onClick: () => onAdd(),
               }, h(Icon, { name: "plus", size: 14 }), t("addFirstDataset")))
