@@ -69,7 +69,13 @@ from .probe import (  # noqa: F401
     probe_bank,
     sheet_heads,
 )
-from .intake import mapping_for, scan  # noqa: F401
+from .intake import mapping_for, mapping_with_hints, scan  # noqa: F401
+from .intake_library import (  # noqa: F401
+    IntakeLibrary,
+    intake_library_root,
+)
+from .intake_brief import build_brief  # noqa: F401
+from .verify import TRIAL_ROWS, TRIAL_SHEETS  # noqa: F401
 from .library import (  # noqa: F401
     AccountBook,
     HeaderLibrary,
@@ -139,7 +145,9 @@ __all__ = [
     "plan_warnings", "plan_groups",
     "SheetProbe", "sheet_heads",
     # 资料接入 v8 · P0：扫描全部 Sheet / 按完整列名分组 / 列名 → 字段映射
-    "scan", "mapping_for",
+    "scan", "mapping_for", "mapping_with_hints",
+    "IntakeLibrary", "intake_library_root", "build_brief",
+    "TRIAL_ROWS", "TRIAL_SHEETS",
     "load_bank_plan",
     "HeaderLibrary", "AccountBook", "learn_bank_plan", "bank_library_root",
     "DERIVED_INCOME", "DERIVED_EXPENSE",

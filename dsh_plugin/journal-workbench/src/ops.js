@@ -297,6 +297,12 @@ export function createOps(settings, runner, notifier, tasks) {
     if (up) args.push('--option', `upstream=${up}`)
     // 归属哪个任务：只用来把运行记录归到任务的账下面，不影响阶段哈希
     if (taskId) args.push('--option', `task=${taskId}`)
+    // 配置版本：改过字段配置（config_rev 变了）之后不能并入旧 Run，
+    // 旧 rev 的完成结果按过期处理（见 jobflow/run.py 的 _options_compatible）。
+    if (taskId) {
+      const rev = tasks?.configRevOf?.(ctx.repo, taskId) ?? 0
+      args.push('--option', `config_rev=${rev}`)
+    }
     // 已解析的账：配账阶段解析过一次，这里直接载入，不再各自读 xlsx。
     // 没有账的工作区（只跑银行流水合并）没有 prepared，别传一个空路径。
     if (taskId && tasks?.ensure) {
@@ -560,6 +566,7 @@ export function createOps(settings, runner, notifier, tasks) {
       updated_at: state.updated_at || '',
       input: state.input || {},
       options: state.options || {},
+      config_rev: Number(state.options?.config_rev ?? 0) || 0,
       stages: stageRows(state),
       running: runner.snapshot(jobId),
       // 状态说还在跑、后台却没有这个进程：进程被杀了，或者插件重启过。

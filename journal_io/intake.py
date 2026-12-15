@@ -25,9 +25,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import unicodedata
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import pandas as pd
 
@@ -36,6 +37,8 @@ from .bank import (
     BANK_HEADER_WORDS,
     DERIVED_EXPENSE,
     DERIVED_INCOME,
+    PARTY_BY_DIRECTION,
+    PREAMBLE_ACCOUNT,
     amount_series,
     find_direction_column,
     find_directional_party,
@@ -44,6 +47,7 @@ from .bank import (
 from .fields import FIELDS, FieldSpec
 from .header import detect_header_row
 from .kinds import get as kind_of
+from .kinds import reader_of
 from .probe import option_for, sheet_heads
 from .readers import header_names
 from .schema import HEADER_WORDS, detect_with
@@ -464,4 +468,100 @@ def mapping_for(columns: Sequence[str], kind: str,
         "mapping": dict(mapping),
         "missing": [key for key in needed if not mapping.get(key)],
         "unmapped": [column for column in clean if column not in used],
+    }
+
+
+def _account_hint(raw: Any) -> Dict[str, Any]:
+    """`account` 提示：`{value, label}` / 纯数字串 / 空 → 规范化成带 value 的字典。"""
+    if not raw:
+        return {}
+    if isinstance(raw, Mapping):
+        out = {str(key): item for key, item in raw.items()}
+        digits = re.sub(r"\D", "", str(out.get("value") or ""))
+        if not digits:
+            return {}
+        out["value"] = digits
+        return out
+    digits = re.sub(r"\D", "", str(raw))
+    return {"value": digits} if digits else {}
+
+
+def mapping_with_hints(columns: Sequence[str], kind: str,
+                       required: Sequence[str] = (), *,
+                       account: Any = None,
+                       direction: Optional[Mapping[str, Any]] = None,
+                       party: Optional[Mapping[str, Any]] = None
+                       ) -> Dict[str, Any]:
+    """`mapping_for` + 扫描提示（表头区账号 / 按值认出的方向列 / 付款人收款人）。
+
+    与 `journal map` 共用同一套提示落地规则：账号落 `账号(标题区)`、单金额
+    落到折算列、交易方按方向取；返回 `sources` 供页面/AI 解释合成列的依据。
+    不读文件：提示来自 `scan`，列名来自表头。
+    """
+    if isinstance(columns, str):
+        columns = [columns]
+    clean = [str(column).strip() for column in columns]
+    value = mapping_for(clean, kind, required)
+    bank_kind = reader_of(kind) == "bank"
+    mapping: Dict[str, str] = dict(value["mapping"])
+    sources: Dict[str, Any] = {}
+
+    hint = _account_hint(account)
+    if bank_kind and hint and not mapping.get("account"):
+        mapping["account"] = PREAMBLE_ACCOUNT
+        sources["account"] = {"column": PREAMBLE_ACCOUNT, **hint}
+
+    direction = direction if isinstance(direction, Mapping) else {}
+    amount_col = str(mapping.get("amount") or "")
+    if (bank_kind and mapping.get("income") == DERIVED_INCOME
+            and mapping.get("expense") == DERIVED_EXPENSE):
+        basis = str(direction.get("basis") or "")
+        flag_col = str(direction.get("column") or "")
+        if basis == "column" and flag_col and flag_col in clean:
+            mapping["dc_flag"] = flag_col
+            for key in ("income", "expense"):
+                sources[key] = {
+                    "column": DERIVED_INCOME if key == "income" else DERIVED_EXPENSE,
+                    "basis": "column",
+                    "by": flag_col,
+                    "values": list(direction.get(key) or []),
+                }
+        else:
+            source = {
+                "basis": "sign",
+                "by": amount_col or flag_col,
+                "values": ["正数", "负数"],
+            }
+            if direction.get("assumed"):
+                source["assumed"] = True
+            for key in ("income", "expense"):
+                sources[key] = {
+                    "column": DERIVED_INCOME if key == "income" else DERIVED_EXPENSE,
+                    **source,
+                }
+
+    party = party if isinstance(party, Mapping) else {}
+    if bank_kind and party and party.get("income") and party.get("expense") \
+            and not mapping.get("counterparty"):
+        mapping["counterparty"] = PARTY_BY_DIRECTION
+        source = {"column": PARTY_BY_DIRECTION, **party}
+        if not source.get("basis"):
+            if mapping.get("dc_flag"):
+                source["basis"] = "column"
+            elif (mapping.get("income") not in (None, "", DERIVED_INCOME)
+                  or mapping.get("expense") not in (None, "", DERIVED_EXPENSE)):
+                source["basis"] = "columns"
+            else:
+                source["basis"] = "sign"
+        if not source.get("by"):
+            source["by"] = str(mapping.get("dc_flag") or amount_col or "")
+        sources["counterparty"] = source
+
+    used = set(mapping.values())
+    return {
+        "kind": value["kind"],
+        "mapping": mapping,
+        "missing": [key for key in (required or ()) if not mapping.get(key)],
+        "unmapped": [column for column in clean if column not in used],
+        "sources": sources,
     }

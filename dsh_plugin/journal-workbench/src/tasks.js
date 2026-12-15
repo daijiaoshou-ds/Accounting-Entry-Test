@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, renameSync, writeFileSync, copyFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { basename, join, sep } from 'node:path'
@@ -217,6 +217,10 @@ function datasetsOf(doc) {
     const saved = (doc.prepared || {})[entry.kind] || {}
     // 起跑要的组级读法：组映射 + 每张表（文件用显示名，Python 按 basename 对 job 输入）
     const groupDetails = entry.groups.map((group) => ({
+      id: group.id,
+      kind: group.kind,
+      signature: group.signature || '',
+      columns: group.columns || [],
       mapping: { ...(group.mapping || {}) },
       sheets: (group.sheets || []).map((sid) => {
         const sheet = sheets.get(sid)
@@ -264,12 +268,43 @@ function summary(doc, runs) {
     filename: head.filename || '',
     bytes: head.bytes || 0,
     sha256: target.sha256 || '',
+    config_rev: Number(target.config_rev) || 0,
+    modified_at: target.modified_at || '',
     prepared: ledger ? ledger.prepared : null,
     unknown: ledger ? ledger.unknown : [],
     combo: ledger ? ledger.combo : null,
     standard: ledger ? ledger.standard : [],
     runs,
   }
+}
+
+/** 配置版本 +1 并追加审计（只留最近 20 条；不参与任何逻辑）。 */
+function bumpConfig(doc, { action, by = 'manual', changed = [] } = {}) {
+  const rev = (Number(doc.config_rev) || 0) + 1
+  doc.config_rev = rev
+  const history = Array.isArray(doc.config_history) ? doc.config_history.slice() : []
+  history.push({
+    at: new Date().toISOString(),
+    action: String(action || 'add'),
+    rev,
+    by: by === 'ai-confirmed' ? 'ai-confirmed' : 'manual',
+    changed: Array.isArray(changed) ? changed : [],
+  })
+  doc.config_history = history.slice(-20)
+  return rev
+}
+
+const BUSY_STATUS = new Set(['created', 'running', 'awaiting_review'])
+
+/** 当前工作区有没有未结束的运行（created / running / awaiting_review）。 */
+function activeJobOf(jobsDir, taskId) {
+  if (!taskId) return null
+  return scanJobs(jobsDir).find((job) => {
+    if (job.task !== taskId) return false
+    if (BUSY_STATUS.has(String(job.status || ''))) return true
+    return (Array.isArray(job.features) ? job.features : [])
+      .some((item) => BUSY_STATUS.has(String(item?.status || '')))
+  }) || null
 }
 
 
@@ -516,12 +551,19 @@ export function createTasks({ settings }) {
 
     const list = Array.isArray(groups) ? groups : []
     // 已存在类型不能重复加入（新页面 / 旧路径都受这一条约束；整批拒绝）
-    if (mode === 'save') {
+    if (mode === 'save' || mode === 'submit') {
       for (const group of list) {
         const kind = String(group?.kind || '').trim()
         if (kind && taken.has(kind)) {
           add(group, 'kind_exists',
             `这个工作区已经有一份「${kind}」资料了。同一类资料每个工作区只能有一份；要换数据请新建工作区。`)
+        }
+      }
+    }
+    if (mode === 'submit') {
+      for (const group of list) {
+        if (!String(group?.kind || '').trim()) {
+          add(group, 'missing_kind', '每组要给 kind（ledger / bank / purchase / ignore）')
         }
       }
     }
@@ -680,7 +722,8 @@ export function createTasks({ settings }) {
       })
       if (!result.ok) throw new Error(result.error || '字段配置校验失败')
       const value = result.value || {}
-      if (typeof value.ok !== 'boolean') {
+      if (typeof value.ok !== 'boolean'
+          || !Array.isArray(value.errors) || !Array.isArray(value.groups)) {
         throw new Error(value.error || '校验命令没有返回结果')
       }
       return value
@@ -726,7 +769,14 @@ export function createTasks({ settings }) {
     doc.files = Array.isArray(doc.files) ? doc.files : []
     doc.sheets = Array.isArray(doc.sheets) ? doc.sheets : []
     doc.groups = Array.isArray(doc.groups) ? doc.groups : []
+    if (existingId) {
+      const busy = activeJobOf(jobsDir, existingId)
+      if (busy) {
+        throw new Error('这个工作区有运行还没结束（正在跑或等复核），等它跑完再加资料。')
+      }
+    }
     let copied = []
+    const changed = []
     try {
       const groups = mergeGroups(incoming.groups, incoming.legacy)
       const verdict = await validateIntake(agent, {
@@ -780,6 +830,13 @@ export function createTasks({ settings }) {
           if (group.legacy) target.legacy = true
           doc.groups.push(target)
         }
+        if (!changed.some((item) => item.group === target.id)) {
+          changed.push({
+            group: target.id,
+            kind: target.kind,
+            fields: Object.keys(group.mapping || target.mapping || {}),
+          })
+        }
         for (const sid of group._sheetIds || []) {
           if (!target.sheets.includes(sid)) target.sheets.push(sid)
         }
@@ -801,13 +858,209 @@ export function createTasks({ settings }) {
       if (saved && saved.combo && saved.combo.ok === false) {
         throw new Error(`这份账还不能用：${saved.combo.error}`)
       }
+      // 配置版本 +1、写审计；智能上传由页面在「未改动 AI 方案」时带 ai-confirmed
+      const source = payload?.source === 'ai-confirmed' ? 'ai-confirmed' : 'manual'
+      bumpConfig(doc, { action: 'add', by: source, changed })
+      doc.modified_at = new Date().toISOString()
       writeFileSync(join(folder, 'task.json'), JSON.stringify(doc, null, 2), 'utf8')
-      return { ...summary(doc, {}), standard: ledgerStandard(doc) }
+      // 成功加入之后才学：只学人确认后的最终配置；库写失败不挡保存
+      const warnings = []
+      if (!incoming.legacy) {
+        const learnedGroups = changed
+          .map((item) => (doc.groups || []).find((group) => group.id === item.group))
+          .filter(Boolean)
+        try {
+          await learnIntake(agent, learnedGroups, source)
+        } catch (error) {
+          warnings.push(`映射沉淀未写入：${error?.message || error}`)
+        }
+      }
+      return {
+        ...summary(doc, {}), standard: ledgerStandard(doc),
+        ...(warnings.length ? { warnings } : {}),
+      }
     } catch (error) {
       // 失败不留半批：这次复制进来的文件删掉；新工作区连目录一起删。
       for (const path of copied) rmSync(path, { force: true })
       if (fresh) rmSync(folder, { recursive: true, force: true })
       throw error
+    }
+  }
+
+  /**
+   * 改已加入工作区的字段配置（v1 只改已有组的 kind + mapping）。
+   *
+   * 不能增删组/sheet/文件，不能把组改成 ignore；数据本身不可变。成功则
+   * `config_rev + 1`、追加 config_history、重算序时账 prepared，并写沉淀库
+   *（库写失败不影响配置保存，只在返回里带 warnings）。任何一步失败都还原
+   * `task.json` 字节与 `ledger/`，不留半改。
+   */
+  async function configure(agent, payload) {
+    const id = String(payload?.id || '').trim()
+    if (!/^task_[a-z0-9_]+$/.test(id)) throw new Error('工作区 id 不合法')
+    const patch = Array.isArray(payload?.groups) ? payload.groups : null
+    if (!patch) throw new Error('要给 groups：[{id, kind, mapping}]')
+    const { repo, jobs: jobsDir } = await root(agent)
+    const folder = join(jobsDir, TASKS_DIR, id)
+    const meta = join(folder, 'task.json')
+    if (!existsSync(meta)) throw new Error('工作区不存在')
+
+    const oldText = readFileSync(meta, 'utf8')
+    let rawDoc
+    try {
+      rawDoc = JSON.parse(oldText)
+    } catch {
+      throw new Error('task.json 不是合法 JSON')
+    }
+    const doc = fromLegacy(rawDoc)
+    const groups = Array.isArray(doc.groups) ? doc.groups : []
+    if (!groups.length) throw new Error('这个工作区还没有资料，没有字段配置可改')
+
+    const busy = activeJobOf(jobsDir, id)
+    if (busy) {
+      throw new Error('这个工作区有运行还没结束（正在跑或等复核），等它跑完再改字段配置。')
+    }
+    if (!patch.length) throw new Error('没有要修改的组')
+
+    const byId = new Map(groups.map((group) => [group.id, group]))
+    const seen = new Set()
+    const patches = new Map()
+    for (const item of patch) {
+      const gid = String(item?.id ?? item?.group_id ?? '').trim()
+      if (!gid) throw new Error('每组要给 id')
+      if (!byId.has(gid)) throw new Error(`组 ${gid} 不存在：只能改已有组的类型与映射`)
+      if (seen.has(gid)) throw new Error(`组 ${gid} 重复提交`)
+      seen.add(gid)
+      const kind = String(item?.kind || '').trim()
+      if (!kind) throw new Error(`组 ${gid} 没给 kind`)
+      if (kind === 'ignore') throw new Error('不能把已加入的组改为「忽略」')
+      const mapping = (item?.mapping && typeof item.mapping === 'object' && !Array.isArray(item.mapping))
+        ? { ...item.mapping } : {}
+      patches.set(gid, { kind, mapping })
+    }
+    for (const group of groups) {
+      if (!seen.has(group.id)) {
+        throw new Error(`缺少组 ${group.id} 的配置（要一次提交全部组的 kind/mapping）`)
+      }
+    }
+
+    const changed = []
+    const nextGroups = groups.map((group) => {
+      const next = patches.get(group.id)
+      const oldKind = String(group.kind || '').trim()
+      const oldMapping = group.mapping || {}
+      const kindChanged = oldKind !== String(next.kind || '').trim()
+      const fields = []
+      const keys = new Set([...Object.keys(oldMapping), ...Object.keys(next.mapping)])
+      for (const key of keys) {
+        if (oldMapping[key] !== next.mapping[key]) fields.push(key)
+      }
+      if (kindChanged || fields.length) {
+        changed.push({
+          group: group.id,
+          kind: next.kind,
+          ...(kindChanged ? { previous_kind: oldKind } : {}),
+          fields,
+        })
+      }
+      return { ...group, kind: next.kind, mapping: next.mapping }
+    })
+
+    const verdict = await validateIntake(agent, {
+      mode: 'edit', groups: nextGroups, doc, legacy: false,
+    })
+    if (!verdict.ok) throw new Error(summarizeErrors(verdict.errors))
+
+    // 备份派生目录（账解析结果 / prepare.json）；task.json 原文已在内存
+    const ledgerDir = join(folder, 'ledger')
+    const backupDir = join(folder, `.ledger-backup-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+    let backedUp = false
+    if (existsSync(ledgerDir)) {
+      renameSync(ledgerDir, backupDir)
+      backedUp = true
+    }
+    const writeMeta = () => writeFileSync(meta, JSON.stringify(doc, null, 2), 'utf8')
+    try {
+      doc.groups = nextGroups
+      bumpConfig(doc, { action: 'edit', by: 'manual', changed })
+      doc.modified_at = new Date().toISOString()
+      // 先落新 task.json，再重算派生；提前写是为了中途失败也能由备份还原
+      writeMeta()
+      const hasLedger = nextGroups.some((group) => group.kind === 'ledger')
+      if (hasLedger) {
+        await refreshLedger(agent, doc)
+        const saved = (doc.prepared || {}).ledger
+        if (saved && saved.combo && saved.combo.ok === false) {
+          throw new Error(`这份账还不能用：${saved.combo.error || '配账失败'}`)
+        }
+      } else {
+        // 没有账了：清掉账的派生缓存，别让页面还显示旧组合
+        if (doc.prepared) delete doc.prepared.ledger
+      }
+      writeMeta()
+      if (backedUp) rmSync(backupDir, { recursive: true, force: true })
+    } catch (error) {
+      // 还原 task.json 与账派生目录
+      try { writeFileSync(meta, oldText, 'utf8') } catch { /* 尽力还原 */ }
+      try { rmSync(ledgerDir, { recursive: true, force: true }) } catch { /* 新目录可能没建 */ }
+      if (backedUp && existsSync(backupDir)) {
+        try { renameSync(backupDir, ledgerDir) } catch { /* 保留备份比丢了好 */ }
+      }
+      throw error
+    }
+
+    const warnings = []
+    try {
+      await learnIntake(agent, nextGroups, 'manual')
+    } catch (error) {
+      warnings.push(`映射沉淀未写入：${error?.message || error}`)
+    }
+    return { ...summary(doc, {}), standard: ledgerStandard(doc), warnings }
+  }
+
+  /** 把已确认的最终配置写进沉淀库（只对非 ignore、有列名和映射的组）。 */
+  async function learnIntake(agent, groups, source) {
+    const entries = (Array.isArray(groups) ? groups : [])
+      .filter((group) => group && group.kind && group.kind !== 'ignore'
+        && Array.isArray(group.columns) && group.columns.length
+        && group.mapping && Object.keys(group.mapping).length)
+      .map((group) => ({
+        kind: String(group.kind),
+        columns: group.columns.map(String),
+        mapping: { ...group.mapping },
+      }))
+    if (!entries.length) return { learned: { signatures: 0, words: 0 } }
+    const { repo, jobs: jobsDir } = await root(agent)
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-journal-learn-'))
+    const file = join(dir, 'plan.json')
+    try {
+      writeFileSync(file, JSON.stringify({
+        source: source === 'ai-confirmed' ? 'ai-confirmed' : 'manual',
+        groups: entries,
+      }), 'utf8')
+      const result = await runJournal({
+        python: settings.pythonFor(repo),
+        repo,
+        args: ['intake-learn', file],
+        timeoutMs: 60_000,
+        env: { JOURNAL_JOBS_DIR: jobsDir },
+      })
+      if (!result.ok) throw new Error(result.error || '写沉淀库失败')
+      const value = result.value || {}
+      if (value.ok === false) throw new Error(value.error || '写沉淀库失败')
+      return value
+    } finally {
+      try { rmSync(dir, { recursive: true, force: true }) } catch { /* 临时目录 */ }
+    }
+  }
+
+  /** 工作区当前的配置版本（起跑时带进 `--option config_rev=`）。 */
+  function configRevOf(repo, id) {
+    try {
+      const doc = JSON.parse(readFileSync(metaPath(repo, id), 'utf8'))
+      return Number(doc.config_rev) || 0
+    } catch {
+      return 0
     }
   }
 
@@ -1109,8 +1362,8 @@ export function createTasks({ settings }) {
     }
   }
 
-  return { list, save, prepare, mapSubjects, ensure, remove, purgeTrash,
-           sessionOf, presetOf, setSession, validateIntake }
+  return { list, save, configure, prepare, mapSubjects, ensure, remove, purgeTrash,
+           sessionOf, presetOf, setSession, validateIntake, configRevOf }
 }
 
 

@@ -205,7 +205,29 @@ export function createNotifier(ctx, settings, tasks) {
     }
   }
 
-  return { remember, notify, touch }
+  /**
+   * 资料接入：叫醒这个工作区绑定的会话（复用复核会话的获取/恢复/新建）。
+   *
+   * 取不到/发不出去都返回 false，由页面给可复制的指令兜底；不写 job 状态。
+   */
+  async function wakeTask(taskId, repo, text) {
+    if (!taskId || !text) return false
+    let agent = null
+    try {
+      agent = await reviewSession(taskId, repo)
+    } catch {
+      agent = null
+    }
+    if (!agent) return false
+    try {
+      agent.followup(message(text))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  return { remember, notify, touch, wakeTask }
 }
 
 /** agent 正在开车的窗口：一次提交 → 后台重跑 → 重新停位，通常几秒内完成。 */

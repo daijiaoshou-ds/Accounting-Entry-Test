@@ -300,6 +300,21 @@ journal export  <run_id> --dest 输出目录
 账务四功能共用同一份账，按 对方科目 → 清洗 → 现金流 / 分录测试 的顺序接上游结果；
 银行流水核对在同一个工作区里加两份资料（账 + 流水）。
 
+**AI 上传**：工作区「资料」区另有一个「AI 上传」入口：整批上传文件（不用先选类型）→
+页面扫描结构 → 让 AI 配置 → AI 会话用 `journal_intake_brief` 拿字段组/契约/建议映射，
+用 `journal_intake_submit` 交草稿（只写上传目录里的 `.intake.json`，不写工作区）→
+页面按草稿预填，人在组卡里确认/调整后点「加入工作区」才走正常的保存。AI 读文件不强制
+用我们的工具；校验仍走同一套门槛与试读（`journal verify`），草稿、被驳回提交、忽略组都不进
+沉淀库。
+
+**改字段配置**：已加入工作区后，在「资料」卡上点「改字段配置」可以改已有组的 `kind` 与
+`mapping`（数据、文件、表头行不可改；有运行在跑/等复核时禁用）。保存成功会重算已解析账、
+`config_rev` +1 并把这次配置写进 `<jobs>/.intake/library.json`；旧配置跑完的结果显示「需重跑」，
+不再满足下游依赖，重新起跑会用新配置新建运行。命令行/agent 侧对应：
+`journal verify <plan.json>`、`journal intake-brief <plan.json>`、
+`journal intake-lib [--forget-header …] [--forget-word bank:列名]`；
+agent 工具为 `journal_intake_brief` / `journal_intake_submit`（与 `journal_submit` 无关）。
+
 ### 序时账清洗
 
 1. **数据上传**：在侧边栏上传 Excel/CSV 格式的序时账数据
@@ -439,7 +454,7 @@ journal report <run_id>         # 匹配数、AI 指认、两侧未匹配、产�
 ├── case/ training_case/        # 样例账 / 训练样例
 │
 ├── _dev/tests/                 # 回归测试（渲染、jobflow、各功能）
-├── _storage_jobs/              # .tasks/<ws>/jobs/<run>、.bank 全局库、.lessons（本地，不入 git）
+├── _storage_jobs/              # .tasks/<ws>/jobs/<run>、.bank/.intake 全局库、.lessons（本地，不入 git）
 ├── _archive/                   # 旧框架（本地，不入 git，见 _archive/README.md）
 │
 └── docs/                       # 文档（按性质分四类，见 docs/README.md）

@@ -25,6 +25,7 @@ os.environ["JOURNAL_JOBS_DIR"] = str(TMP)
 sys.path.insert(0, str(ROOT))
 
 from jobflow import Job, Run, scan_jobs  # noqa: E402
+from jobflow.run import _options_compatible  # noqa: E402
 
 SOURCE = ROOT / "case" / "序时账1.xlsx"
 fails: list[str] = []
@@ -134,10 +135,49 @@ def test_extension_and_source_filter() -> None:
           f"匹配没拿到账映射：{match.state['options']}")
 
 
+def test_config_rev_run_compat() -> None:
+    """配置版本变了：旧 Run 不能被并入/延伸；缺省按 0 兼容老工作区。"""
+    check(_options_compatible({"config_rev": "1"}, {"config_rev": 1}),
+          "字符串/数字同版本应兼容")
+    check(_options_compatible({}, {"config_rev": "0"}),
+          "缺省 config_rev 与 0 应兼容")
+    check(not _options_compatible({}, {"config_rev": "1"}),
+          "缺省 config_rev 与 1 不该兼容")
+    check(not _options_compatible({"config_rev": "1"}, {"config_rev": "2"}),
+          "不同 config_rev 不该兼容")
+    check("config_rev" not in Job._HASH_IGNORED_OPTIONS,
+          "config_rev 不该进 _HASH_IGNORED_OPTIONS（阶段哈希要随配置变化）")
+
+    tmp = TMP / "config-rev"
+    tmp.mkdir()
+    bank = tmp / "流水.csv"
+    bank.write_text("交易日期,交易方,收入金额,支出金额,摘要,流水号,账号\n"
+                    "2025-01-01,甲,100,0,货款,S1,6222\n", encoding="utf-8")
+    ledger = tmp / "账.csv"
+    ledger.write_text("凭证号,制单日期,摘要,一级科目,明细科目,借方金额,贷方金额,制单人\n"
+                      "记-1,2025-01-01,收款,银行存款,银行存款-建行,100,0,张三\n",
+                      encoding="utf-8")
+    mapping = {"tx_date": "交易日期", "counterparty": "交易方",
+               "income": "收入金额", "expense": "支出金额", "account": "账号"}
+    first = Run.create("bank_merge", inputs={"bank": bank},
+                       options={"bank_mapping": mapping, "config_rev": "1"})
+    same = Run.create("bank_match", inputs={"ledger": ledger, "bank": bank},
+                      options={"bank_mapping": mapping, "mapping": mapping,
+                               "config_rev": "1"})
+    check(same.id == first.id, "同 config_rev 的新功能应并进已有 Run")
+    newer = Run.create("bank_match", inputs={"ledger": ledger, "bank": bank},
+                       options={"bank_mapping": mapping, "mapping": mapping,
+                                "config_rev": "2"})
+    check(newer.id != first.id, "config_rev 变了不该并进旧 Run")
+    check(newer.plan == ["bank_merge", "bank_match"],
+          f"新 config_rev 应新建完整 Run：{newer.plan}")
+
+
 def main() -> int:
     try:
         test_cleaning_chain()
         test_extension_and_source_filter()
+        test_config_rev_run_compat()
     except Exception as exc:  # noqa: BLE001
         import traceback
         traceback.print_exc()

@@ -44,10 +44,10 @@ const MIME = {
  * 安全边界只有一条：**不信任浏览器传来的路径**。下载只认 `state.json` 里登记过的
  * 产物（`resolveDownload`），上传只写进当前工作区的 `<ws>/uploads/`。
  */
-export function registerRoutes(ctx, { ops, settings, env, tasks, preview }) {
+export function registerRoutes(ctx, { ops, settings, env, tasks, preview, intake }) {
   const server = ctx.get('webServer')
   if (!server || typeof server.register !== 'function') return () => {}
-  const deps = { ops, settings, env, tasks, preview }
+  const deps = { ops, settings, env, tasks, preview, intake }
   return server.register({
     kind: 'prefix',
     path: ROUTE,
@@ -95,7 +95,7 @@ async function toNode(res, response) {
   res.end(body)
 }
 
-async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
+async function handle(ctx, { ops, settings, env, tasks, preview, intake }, request) {
   const url = new URL(request.url, 'http://dsh.local')
   const route = url.pathname.slice(ROUTE.length).replace(/\/+$/, '') || '/'
   const method = (request.method || 'GET').toUpperCase()
@@ -155,6 +155,18 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
       return json({ ok: true, task })
     }
 
+    // ── AI 上传批次（草稿只写 uploads/<batch>/.intake.json）──
+    if (method === 'GET' && route === '/intake/state') {
+      const state = await intake.state(agent, {
+        task: param(url, 'task'), batch: param(url, 'batch'),
+      })
+      return json({ ok: true, state })
+    }
+    if (method === 'GET' && route === '/intake/pending') {
+      const list = await intake.pending(agent, { task: param(url, 'task') })
+      return json({ ok: true, pending: list })
+    }
+
     if (method === 'GET' && route === '/download') {
       const hit = await ops.resolveDownload(
         { job_id: param(url, 'id'), key: param(url, 'key') },
@@ -191,7 +203,7 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
 
     // 上传的 body 是文件字节，不能当 JSON 解析：先分流再读体
     if (method === 'POST' && route === '/upload') {
-      return json(await upload(request, settings, url, agent))
+      return json(await upload(request, settings, url, agent, intake))
     }
 
     if (method === 'POST') {
@@ -263,6 +275,22 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
         }
         return json({ ok: true, task })
       }
+      if (route === '/tasks/config') {
+        // 改已加入资料的字段配置（只改已有的 kind/mapping；失败回滚，不写半改）
+        return json({ ok: true, task: await tasks.configure(who, payload) })
+      }
+      if (route === '/intake/open') {
+        return json({ ok: true, ...(await intake.open(who, payload)) })
+      }
+      if (route === '/intake/scan') {
+        return json({ ok: true, state: await intake.scan(who, payload) })
+      }
+      if (route === '/intake/ask') {
+        return json({ ok: true, ...(await intake.ask(who, payload)) })
+      }
+      if (route === '/intake/cancel') {
+        return json({ ok: true, ...(await intake.cancel(who, payload)) })
+      }
       if (route === '/tasks/delete') {
         return json({ ok: true, removed: await tasks.remove(who, payload.id) })
       }
@@ -287,7 +315,7 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
   }
 }
 
-async function upload(request, settings, url, agent) {
+async function upload(request, settings, url, agent, intake) {
   const raw = basename(param(url, 'name') || 'upload.xlsx')
   const taskId = String(param(url, 'task') || '').trim()
   if (!/^task_[a-z0-9_]+$/.test(taskId)) {
@@ -304,6 +332,12 @@ async function upload(request, settings, url, agent) {
   }
   // 这一步之前试过又放弃的批次，先扫掉再落新文件
   sweepUploads(workspace)
+
+  // AI 上传批次：写进 `<ws>/uploads/<batch>/`（带草稿的目录），不走时间戳目录
+  const batch = String(url.searchParams.get('batch') || '').trim()
+  if (batch) {
+    return intake.saveUpload(workspace, batch, raw, data)
+  }
 
   // 每份上传一个子目录，**文件名保持原样**：保存工作区时按原名复制进 files/，
   // 导出产物也叫 `<原名>_业务分类.xlsx`。这里不能加时间戳前缀，否则下载到的
@@ -346,15 +380,27 @@ export function sweepUploads(workspace, ttl = UPLOAD_TTL_MS) {
   return removed
 }
 
-/** 清掉某个工作区**全部**临时上传（页面点「清空」/ 放弃这次加资料）。 */
+/**
+ * 清掉某个工作区**手动上传**留下的临时目录（页面点「清空」/ 放弃这次加资料）。
+ *
+ * 不能整目录删：`b_*` 是 AI 上传批次（带 `.intake.json`），另一个入口可能正在
+ * 等 AI 配置；清空手动上传不该把那些批次一起抹掉。
+ */
 export async function clearUploads(settings, agent, taskId) {
   const id = String(taskId || '').trim()
   if (!/^task_[a-z0-9_]+$/.test(id)) throw new Error('工作区 id 不合法')
   const repo = await settings.repoFor(agent)
   const dir = join(settings.jobsFor(repo), '.tasks', id, 'uploads')
   if (!existsSync(dir)) return 0
-  const count = readdirSync(dir).length
-  rmSync(dir, { recursive: true, force: true })
+  let count = 0
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory() && /^b_/.test(entry.name)) continue
+    rmSync(join(dir, entry.name), { recursive: true, force: true })
+    count += 1
+  }
+  try {
+    if (readdirSync(dir).length === 0) rmSync(dir, { recursive: true, force: true })
+  } catch { /* 已删 */ }
   return count
 }
 

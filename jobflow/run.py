@@ -721,12 +721,31 @@ def _clean_options(options: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in (options or {}).items() if k not in ignore}
 
 
+def _config_rev(options: Dict[str, Any]) -> int:
+    """配置版本：缺失按 0（老工作区/老运行）。`--option config_rev=1` 是字符串。"""
+    raw = (options or {}).get("config_rev", 0)
+    if raw in (None, ""):
+        return 0
+    try:
+        return int(str(raw).strip())
+    except (TypeError, ValueError):
+        return 0
+
+
 def _options_compatible(existing: Dict[str, Any],
                         incoming: Dict[str, Any]) -> bool:
-    """已有 Run 能不能加这个功能：同名选项必须同值；新功能新增的键允许。"""
+    """已有 Run 能不能加这个功能：同名选项必须同值；新功能新增的键允许。
+
+    `config_rev` 不按字面比而是按整数比（缺省 0）：配置改过之后旧 Run 不能
+    被并入/延伸，否则新功能会接着用旧字段映射跑。
+    """
     old = _clean_options(existing)
     new = _clean_options(incoming)
+    if _config_rev(existing) != _config_rev(incoming):
+        return False
     for key, value in new.items():
+        if key == "config_rev":
+            continue
         if key in old and old[key] != value:
             return False
     return True

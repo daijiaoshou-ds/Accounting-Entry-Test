@@ -1,0 +1,505 @@
+import { randomBytes } from 'node:crypto'
+import {
+  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync,
+  statSync, writeFileSync,
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, join } from 'node:path'
+
+import { runJournal } from './cli.js'
+
+/**
+ * AI 资料接入：上传批次 + 草稿（`.intake.json`）的状态机与工具后端。
+ *
+ * 红线（见 docs/design/AI资料接入与可改配置.md）：
+ *   - AI 永远不写 task.json / 不复制文件 / 不提交；这里只写上传目录里的草稿；
+ *   - 草稿停在 `proposed` 等页面人确认；确认走 `tasks.save`；取消删批次目录；
+ *   - 校验走统一 `validateIntake`（Python verify + 任务层约束），库只给建议；
+ *   - 批次只认服务端生成的 `b_` + 8 位 hex，路径不信任外部拼的。
+ */
+export function createIntake({ settings, notify, tasks }) {
+  const ACCEPT = new Set(['.xlsx', '.xls', '.xlsm', '.csv'])
+  const TASK_RE = /^task_[a-z0-9_]+$/
+  const BATCH_RE = /^b_[a-z0-9_]{1,40}$/
+  const DRAFT_FILE = '.intake.json'
+
+  function now() {
+    return new Date().toISOString()
+  }
+
+  async function ctxFor(agent) {
+    const repo = await settings.repoFor(agent)
+    return {
+      repo,
+      jobs: settings.jobsFor(repo),
+      python: settings.pythonFor(repo),
+    }
+  }
+
+  function workspaceOf(jobsDir, taskId) {
+    const id = String(taskId || '').trim()
+    if (!TASK_RE.test(id)) throw new Error('工作区 id 不合法')
+    const folder = join(jobsDir, '.tasks', id)
+    if (!existsSync(join(folder, 'task.json'))) {
+      throw new Error(`工作区 ${id} 不存在`)
+    }
+    return folder
+  }
+
+  function readTaskDoc(folder) {
+    try {
+      return JSON.parse(readFileSync(join(folder, 'task.json'), 'utf8'))
+    } catch {
+      return {}
+    }
+  }
+
+  function taskKinds(doc) {
+    if (Array.isArray(doc?.groups)) {
+      return [...new Set(doc.groups.map((group) => String(group.kind || '').trim())
+        .filter(Boolean))]
+    }
+    if (Array.isArray(doc?.datasets)) {
+      return [...new Set(doc.datasets.map((item) => String(item?.kind || '').trim())
+        .filter(Boolean))]
+    }
+    return []
+  }
+
+  function readDraft(dir) {
+    const path = join(dir, DRAFT_FILE)
+    try {
+      return JSON.parse(readFileSync(path, 'utf8'))
+    } catch {
+      throw new Error('上传批次不存在或已结束')
+    }
+  }
+
+  function writeDraft(dir, draft) {
+    draft.updated_at = now()
+    writeFileSync(join(dir, DRAFT_FILE), JSON.stringify(draft, null, 2), 'utf8')
+  }
+
+  function loadBatch(jobsDir, taskId, batchId) {
+    const task = String(taskId || '').trim()
+    const batch = String(batchId || '').trim()
+    if (!TASK_RE.test(task)) throw new Error('工作区 id 不合法')
+    if (!BATCH_RE.test(batch)) throw new Error('批次 id 不合法')
+    const folder = workspaceOf(jobsDir, task)
+    const dir = join(folder, 'uploads', batch)
+    const draft = readDraft(dir)
+    if (draft.task && String(draft.task) !== task) {
+      throw new Error('批次不属于这个工作区')
+    }
+    return { folder, dir, draft }
+  }
+
+  // ── 批次生命周期 ─────────────────────────────────────────────────────────
+
+  async function open(agent, { task } = {}) {
+    const ctx = await ctxFor(agent)
+    const folder = workspaceOf(ctx.jobs, task)
+    let batch = ''
+    for (let i = 0; i < 32; i += 1) {
+      const candidate = `b_${randomBytes(4).toString('hex')}`
+      if (!existsSync(join(folder, 'uploads', candidate))) {
+        batch = candidate
+        break
+      }
+    }
+    if (!batch) throw new Error('生不出新的批次号')
+    const dir = join(folder, 'uploads', batch)
+    mkdirSync(dir, { recursive: true })
+    const draft = {
+      version: 1,
+      batch,
+      task: String(task),
+      created_at: now(),
+      updated_at: now(),
+      status: 'uploaded',
+      files: [],
+      scan: null,
+      asked_at: '',
+      proposal: null,
+      validation: null,
+      last_errors: [],
+      error: '',
+    }
+    writeDraft(dir, draft)
+    return { batch, dir }
+  }
+
+  /**
+   * 批次里落一份上传文件（供 http 的 /upload?batch= 调用）。
+   * 只认 ACCEPT 后缀；点开头 / ~$ 临时文件忽略；同名二次上传直接拒绝。
+   */
+  function saveUpload(workspace, batchId, rawName, data) {
+    const batch = String(batchId || '').trim()
+    if (!BATCH_RE.test(batch)) throw new Error('批次 id 不合法')
+    const dir = join(workspace, 'uploads', batch)
+    if (!existsSync(join(dir, DRAFT_FILE))) {
+      throw new Error('上传批次不存在或已结束（可能已保存/取消）')
+    }
+    const draft = readDraft(dir)
+    const original = basename(String(rawName || 'upload.xlsx'))
+    const safe = original.replace(/[\\/:*?"<>|]/g, '_')
+    const lower = safe.toLowerCase()
+    const ext = (/\.[^.]+$/.exec(lower) || [''])[0]
+    if (!safe || safe.startsWith('.') || safe.startsWith('~$') || !ACCEPT.has(ext)) {
+      return { ok: true, ignored: true, name: safe, bytes: 0 }
+    }
+    if ((draft.files || []).some((item) => item.name === safe)) {
+      throw new Error(`这批里已经有同名文件「${safe}」：不会覆盖，请改名或分两批上传`)
+    }
+    const target = join(dir, safe)
+    if (existsSync(target)) {
+      throw new Error(`这批里已经有同名文件「${safe}」：不会覆盖，请改名或分两批上传`)
+    }
+    writeFileSync(target, data)
+    draft.files = Array.isArray(draft.files) ? draft.files : []
+    draft.files.push({ name: safe, path: target, bytes: data.length })
+    // 文件集合变了：之前的扫描/方案作废，状态回到 uploaded
+    if (draft.scan || draft.proposal) {
+      draft.scan = null
+      draft.proposal = null
+      draft.validation = null
+      draft.last_errors = []
+      draft.status = 'uploaded'
+    }
+    draft.error = ''
+    writeDraft(dir, draft)
+    return { ok: true, path: target, name: safe, bytes: data.length }
+  }
+
+  async function runScan(ctx, draft) {
+    const files = Array.isArray(draft.files) ? draft.files : []
+    if (!files.length) throw new Error('这批还没有上传文件')
+    const args = ['scan', ...files.map((item) => item.path)]
+    const result = await runJournal({
+      python: ctx.python, repo: ctx.repo, args, timeoutMs: 300_000,
+      env: { JOURNAL_JOBS_DIR: ctx.jobs },
+    })
+    if (!result.ok) throw new Error(result.error || '扫描失败')
+    const value = result.value || {}
+    if (value.ok === false) throw new Error(value.error || '扫描失败')
+    if (!Array.isArray(value.groups) || !Array.isArray(value.sheets)) {
+      throw new Error(value.error || '扫描结果格式不对')
+    }
+    return {
+      files: value.files || [],
+      sheets: value.sheets || [],
+      groups: value.groups || [],
+    }
+  }
+
+  async function scan(agent, { task, batch } = {}) {
+    const ctx = await ctxFor(agent)
+    const { dir, draft } = loadBatch(ctx.jobs, task, batch)
+    const value = await runScan(ctx, draft)
+    draft.scan = value
+    draft.status = 'scanned'
+    draft.proposal = null
+    draft.validation = null
+    draft.last_errors = []
+    draft.error = ''
+    writeDraft(dir, draft)
+    return draft
+  }
+
+  function promptFor({ taskName, taskId, batch, dir }) {
+    return [
+      `工作区「${taskName}」（${taskId}）新上传了一批资料（批次 ${batch}，目录 ${dir}）。`,
+      '请用 journal_intake_brief 拿字段组、字段契约和建议映射；需要时可自己读目录里的原始文件'
+        + '（任何工具都行）。判断每组的 kind（ledger/bank/purchase/ignore）并配好 mapping，'
+        + '再用 journal_intake_submit 提交。',
+      '只提交草稿，不要改工作区/不要调用保存；用户在页面上点「加入工作区」。',
+      '契约表达不了、缺必须字段或表头不自洽的，说明原因并保留问题，不要硬配。',
+    ].join('\n')
+  }
+
+  async function ask(agent, { task, batch } = {}) {
+    const ctx = await ctxFor(agent)
+    const { folder, dir, draft } = loadBatch(ctx.jobs, task, batch)
+    if (!Array.isArray(draft.files) || !draft.files.length) {
+      throw new Error('这批还没有上传文件')
+    }
+    draft.status = 'analyzing'
+    draft.asked_at = now()
+    draft.proposal = null
+    draft.validation = null
+    draft.last_errors = []
+    draft.error = ''
+    writeDraft(dir, draft)
+
+    const doc = readTaskDoc(folder)
+    const prompt = promptFor({
+      taskName: String(doc.name || task),
+      taskId: String(task),
+      batch: String(batch),
+      dir,
+    })
+    let woke = false
+    if (notify && typeof notify.wakeTask === 'function') {
+      try {
+        woke = await notify.wakeTask(String(task), ctx.repo, prompt)
+      } catch {
+        woke = false
+      }
+    }
+    return woke ? { woke: true } : { woke: false, prompt }
+  }
+
+  function state(agent, { task, batch } = {}) {
+    return (async () => {
+      const ctx = await ctxFor(agent)
+      const { draft } = loadBatch(ctx.jobs, task, batch)
+      return draft
+    })()
+  }
+
+  async function pending(agent, { task } = {}) {
+    const ctx = await ctxFor(agent)
+    const folder = workspaceOf(ctx.jobs, task)
+    const root = join(folder, 'uploads')
+    if (!existsSync(root)) return []
+    const out = []
+    for (const entry of readdirSync(root, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !BATCH_RE.test(entry.name)) continue
+      const dir = join(root, entry.name)
+      try {
+        if (!existsSync(join(dir, DRAFT_FILE))) continue
+        const draft = readDraft(dir)
+        out.push({
+          batch: entry.name,
+          status: String(draft.status || 'uploaded'),
+          files: (draft.files || []).map((item) => item.name),
+          created_at: String(draft.created_at || ''),
+        })
+      } catch {
+        // 半截/损坏的草稿不挡列表
+      }
+    }
+    out.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)))
+    return out
+  }
+
+  async function cancel(agent, { task, batch } = {}) {
+    const ctx = await ctxFor(agent)
+    const taskId = String(task || '').trim()
+    const batchId = String(batch || '').trim()
+    if (!TASK_RE.test(taskId)) throw new Error('工作区 id 不合法')
+    if (!BATCH_RE.test(batchId)) throw new Error('批次 id 不合法')
+    const folder = workspaceOf(ctx.jobs, taskId)
+    const dir = join(folder, 'uploads', batchId)
+    const existed = existsSync(dir)
+    if (existed) rmSync(dir, { recursive: true, force: true })
+    return { cancelled: existed }
+  }
+
+  // ── 工具后端：brief / submit ─────────────────────────────────────────────
+
+  async function runPlanCommand(ctx, command, plan) {
+    const dir = mkdtempSync(join(tmpdir(), `dsh-journal-${command}-`))
+    const file = join(dir, 'plan.json')
+    try {
+      writeFileSync(file, JSON.stringify(plan), 'utf8')
+      const result = await runJournal({
+        python: ctx.python, repo: ctx.repo, args: [command, file],
+        timeoutMs: 300_000, env: { JOURNAL_JOBS_DIR: ctx.jobs },
+      })
+      if (!result.ok) throw new Error(result.error || `${command} 失败`)
+      const value = result.value || {}
+      if (value.ok === false) throw new Error(value.error || `${command} 失败`)
+      return value
+    } finally {
+      try { rmSync(dir, { recursive: true, force: true }) } catch { /* 临时目录 */ }
+    }
+  }
+
+  async function brief(agent, { task, batch } = {}) {
+    const ctx = await ctxFor(agent)
+    const { folder, dir, draft } = loadBatch(ctx.jobs, task, batch)
+    if (!draft.scan) {
+      if (!Array.isArray(draft.files) || !draft.files.length) {
+        throw new Error('这批还没有上传文件')
+      }
+      draft.scan = await runScan(ctx, draft)
+      draft.status = 'scanned'
+      writeDraft(dir, draft)
+    }
+    const doc = readTaskDoc(folder)
+    const plan = {
+      scan: draft.scan,
+      files: (draft.files || []).map((item) => ({
+        name: item.name, path: item.path, bytes: Number(item.bytes) || 0,
+      })),
+      workspace: { kinds: taskKinds(doc) },
+      task: String(task),
+      task_name: String(doc.name || ''),
+      batch: String(batch),
+      dir,
+    }
+    return runPlanCommand(ctx, 'intake-brief', plan)
+  }
+
+  function cleanMapping(raw) {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {}
+    const out = {}
+    for (const [key, value] of Object.entries(raw)) {
+      if (value === undefined || value === null) continue
+      const column = String(value).trim()
+      if (column) out[String(key).trim()] = column
+    }
+    return out
+  }
+
+  function sheetsOfScanGroup(scan, groupId) {
+    const groups = Array.isArray(scan?.groups) ? scan.groups : []
+    const group = groups.find((item) => String(item.id || '') === groupId)
+    if (!group) return []
+    const idx = group.group
+    return (Array.isArray(scan?.sheets) ? scan.sheets : [])
+      .filter((item) => String(item.group_id || '') === groupId
+        || (idx !== undefined && item.group === idx))
+      .filter((item) => Array.isArray(item.columns) && item.columns.length
+        && !item.error)
+      .map((item) => ({
+        path: String(item.path || ''),
+        file: String(item.file || ''),
+        sheet: String(item.sheet || ''),
+        header_row: Number(item.header_row) || 0,
+        header_rows: Math.max(1, Number(item.header_rows) || 1),
+        include: true,
+      }))
+  }
+
+  async function submit(agent, payload = {}) {
+    const task = String(payload?.task || '').trim()
+    const batch = String(payload?.batch || '').trim()
+    const ctx = await ctxFor(agent)
+    const { folder, dir, draft } = loadBatch(ctx.jobs, task, batch)
+    if (!Array.isArray(payload?.groups)) {
+      throw new Error('要给 groups 数组：[{group_id, kind, mapping, note?}]')
+    }
+    if (draft.status === 'proposed') {
+      throw new Error('这一批已经提交过方案（等待用户确认）；要重配请让用户在页面点「重新让 AI 配置」')
+    }
+    if (!draft.scan) {
+      if (!Array.isArray(draft.files) || !draft.files.length) {
+        throw new Error('这批还没有上传文件')
+      }
+      draft.scan = await runScan(ctx, draft)
+      draft.status = 'scanned'
+      writeDraft(dir, draft)
+    }
+    const scan = draft.scan || {}
+    const scanGroups = Array.isArray(scan.groups) ? scan.groups : []
+    if (!scanGroups.length) {
+      throw new Error('扫描没有识别出任何字段组，没法配置；请用户在页面取消或换一批文件')
+    }
+    const byScan = new Map(scanGroups.map((group) => [String(group.id || ''), group]))
+    const ids = scanGroups.map((group) => String(group.id || ''))
+
+    const norm = []
+    for (const raw of payload.groups) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        norm.push({ group_id: '', kind: '', mapping: {}, note: '' })
+        continue
+      }
+      const gid = String(raw.group_id ?? raw.groupId ?? '').trim()
+      const kind = String(raw.kind ?? '').trim()
+      const mapping = cleanMapping(raw.mapping)
+      const note = raw.note === undefined || raw.note === null
+        ? '' : String(raw.note).trim()
+      norm.push({ group_id: gid, kind, mapping, note })
+    }
+
+    const planGroups = norm.map((item) => {
+      const sg = byScan.get(item.group_id)
+      const accounts = Array.isArray(sg?.accounts) ? sg.accounts : []
+      const account = accounts.length === 1 && !sg?.account_conflict
+        ? { value: String(accounts[0]?.value || ''), label: String(accounts[0]?.label || '') }
+        : null
+      return {
+        group_id: item.group_id,
+        kind: item.kind,
+        mapping: item.mapping,
+        columns: Array.isArray(sg?.columns) ? sg.columns.map(String) : [],
+        sheets: sg ? sheetsOfScanGroup(scan, item.group_id) : [],
+        ...(account ? { account } : {}),
+        ...(sg?.direction && !sg?.direction_conflict ? { direction: sg.direction } : {}),
+        ...(sg?.party && !sg?.party_conflict ? { party: sg.party } : {}),
+      }
+    })
+    const doc = readTaskDoc(folder)
+    const verdict = await tasks.validateIntake(agent, {
+      mode: 'submit',
+      groups: planGroups,
+      legacy: false,
+      existingKinds: new Set(taskKinds(doc)),
+      requireCover: { ids },
+    })
+    if (!verdict.ok) {
+      const allowedKinds = ['ledger', 'bank', 'purchase', 'ignore']
+      const rejected = (verdict.errors || []).map((item) => {
+        const gid = String(item.group_id || '')
+        const sg = byScan.get(gid)
+        const row = { group_id: gid }
+        if (item.field) row.field = item.field
+        row.code = item.code
+        row.message = item.message
+        if (sg && ['missing_required', 'unknown_column', 'unknown_field',
+          'column_missing', 'mapping_failed', 'date_parse_fail', 'date_parse_low',
+          'money_parse_fail', 'money_parse_low', 'required_empty',
+          'duplicate_column'].includes(item.code)) {
+          row.columns = (sg.columns || []).map(String)
+        }
+        if (item.code === 'unknown_kind') row.allowed_kinds = allowedKinds
+        return row
+      })
+      draft.last_errors = rejected
+      writeDraft(dir, draft)
+      return { ok: false, rejected }
+    }
+
+    const decided = new Map(norm.map((item) => [item.group_id, item]))
+    const proposalGroups = scanGroups.map((sg) => {
+      const gid = String(sg.id || '')
+      const item = decided.get(gid) || { kind: '', mapping: {}, note: '' }
+      const kind = String(item.kind || '').trim()
+      return {
+        group_id: gid,
+        kind,
+        mapping: kind === 'ignore' ? {} : cleanMapping(item.mapping),
+        note: item.note || '',
+      }
+    })
+    const warnings = verdict.warnings || []
+    const perGroup = new Map((verdict.groups || []).map((group) => [
+      String(group.group_id || ''), Array.isArray(group.warnings) ? group.warnings : [],
+    ]))
+    draft.proposal = { at: now(), by: 'ai', groups: proposalGroups }
+    draft.validation = { ok: true, errors: [], warnings }
+    draft.status = 'proposed'
+    draft.last_errors = []
+    draft.error = ''
+    writeDraft(dir, draft)
+    return {
+      ok: true,
+      accepted: true,
+      groups: proposalGroups.map((group) => ({
+        group_id: group.group_id,
+        kind: group.kind,
+        mapping: group.mapping,
+        warnings: perGroup.get(group.group_id) || [],
+      })),
+      warnings,
+    }
+  }
+
+  return {
+    open, saveUpload, scan, ask, state, pending, cancel, brief, submit,
+    // 测试用
+    _draftFile: DRAFT_FILE,
+  }
+}

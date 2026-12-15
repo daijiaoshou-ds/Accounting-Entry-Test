@@ -335,6 +335,7 @@ function runRow(runDir, run) {
     filename: primary?.filename || '',
     sha256: primary?.sha256 || '',
     task: run.task || '',
+    config_rev: Number(run?.options?.config_rev ?? 0) || 0,
     status: run.status || 'created',
     created_at: run.created_at || '',
     updated_at: run.updated_at || '',
@@ -428,6 +429,7 @@ export function scanJobs(jobsDir) {
       sha256: state?.input?.sha256 || '',
       // 归属哪个任务（账套）。老任务没有这个字段，靠 sha256 兜（见 tasks.js）
       task: state?.options?.task || '',
+      config_rev: Number(state?.options?.config_rev ?? 0) || 0,
       status: state.status || 'created',
       created_at: state.created_at || '',
       updated_at: state.updated_at || '',

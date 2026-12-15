@@ -1,5 +1,6 @@
 import { registerRoutes } from './src/http.js'
 import { createEnv } from './src/env.js'
+import { createIntake } from './src/intake.js'
 import { createNotifier } from './src/notify.js'
 import { createOps } from './src/ops.js'
 import { createPreview } from './src/preview.js'
@@ -40,16 +41,18 @@ export function apply(ctx, config) {
     },
   })
   const ops = createOps(settings, runner, notifier, tasks)
+  // AI 上传：批次/草稿状态机 + 工具后端（只写 uploads/<batch>/.intake.json）
+  const intake = createIntake({ settings, notify: notifier, tasks })
   const env = createEnv({ settings })
   // 结果页的表格预览：产物 → 文字矩阵，按文件缓存；跑完不用下载也能看内容
   const preview = createPreview({ ops, settings })
 
   ctx.effect(() => {
-    const disposers = createTools(ops).map((tool) => ctx.tools.register(tool))
+    const disposers = createTools(ops, intake).map((tool) => ctx.tools.register(tool))
     return () => disposers.forEach((dispose) => dispose())
   }, 'journal-workbench: tools')
 
-  installRoutes(ctx, { ops, settings, env, tasks, preview })
+  installRoutes(ctx, { ops, settings, env, tasks, preview, intake })
 
   ctx.effect(() => () => runner.dispose(), 'journal-workbench: runner')
 }

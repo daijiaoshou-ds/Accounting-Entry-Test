@@ -387,3 +387,77 @@ const alignView = renderToStaticMarkup(React.createElement(I.DatasetAdd, {
 const out5 = join(process.env.TEMP || '/tmp', `jw_preview_align${SUFFIX}.html`)
 writeFileSync(out5, shell(alignView), 'utf8')
 console.log(out5)
+
+// ── 第六张：AI 上传（扫描完 / analyzing / proposed）+ 改字段配置 ──
+const aiScan = {
+  groups: [
+    { id: 'g-ledger', group: 0, signature: 'sig-ledger', columns: LEDGER_COLS, count: 1 },
+    { id: 'g-bank', group: 1, signature: 'sig-bank', columns: BANK_COLS, count: 12 },
+    { id: 'g-note', group: 2, signature: 'sig-note', columns: ['本文件说明'], count: 1 },
+  ],
+  sheets: [
+    { file: '0.序时账.xlsx', sheet: '1月', header_row: 3, header_rows: 1, hidden: false,
+      confident: true, columns: LEDGER_COLS, rows_head: 2, samples: LEDGER_SAMPLES,
+      reason: '', error: '', group: 0, group_id: 'g-ledger' },
+    ...Array.from({ length: 12 }, (_, i) => ({
+      file: '0.招行流水.xlsx', sheet: `${i + 1}月`, header_row: 3, header_rows: 1,
+      hidden: false, confident: i !== 1, columns: BANK_COLS, rows_head: 2,
+      samples: BANK_SAMPLES, reason: '', error: '', group: 1, group_id: 'g-bank',
+    })),
+    { file: '0.序时账.xlsx', sheet: '说明', header_row: 0, header_rows: 1, hidden: false,
+      confident: false, columns: ['本文件说明'], rows_head: 2, samples: [],
+      reason: '', error: '', group: 2, group_id: 'g-note' },
+  ],
+}
+const aiProps = (preset) => ({
+  ai: true, api, t, kinds, features, task: emptyTask, preset,
+  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+})
+const aiScannedView = renderToStaticMarkup(React.createElement(I.DatasetAdd, aiProps({
+  aiBatch: 'b_1234abcd', aiDir: '/tmp/uploads/b_1234abcd', aiStatus: 'scanned',
+  staged: stagedMany, scan: aiScan, groups: [],
+})))
+const aiAnalyzingView = renderToStaticMarkup(React.createElement(I.DatasetAdd, aiProps({
+  aiBatch: 'b_1234abcd', aiDir: '/tmp/uploads/b_1234abcd', aiStatus: 'analyzing',
+  staged: stagedMany, scan: aiScan, aiPrompt: '工作区「11 月账」…（复制给 AI 的指令）',
+})))
+const aiLedger = {
+  ...ledgerGroup, aiNote: '表头第 4 行；建议作为序时账', aiBase: { kind: 'ledger', mapping: ledgerGroup.mapping },
+  history: [{ kind: 'ledger', mapping: ledgerGroup.mapping, source: 'ai-confirmed', hits: 2 }],
+  synthetic: [],
+}
+const aiNote = groupOf({
+  id: 'g-note', kind: '', columns: ['本文件说明'],
+  sheets: [sheetOf('0.序时账.xlsx', '说明', ['本文件说明'], [])],
+})
+const aiProposedView = renderToStaticMarkup(React.createElement(I.DatasetAdd, aiProps({
+  aiBatch: 'b_1234abcd', aiDir: '/tmp/uploads/b_1234abcd', aiStatus: 'proposed',
+  staged: stagedMany, scan: aiScan,
+  groups: [
+    aiLedger,
+    { ...bankGroup, aiNote: '12 个月流水同一组', history: [] },
+    { ...aiNote, aiIgnored: true, aiNote: '说明页，忽略' },
+  ],
+  aiState: {
+    proposal: { groups: [] },
+    validation: { ok: true, warnings: [{ message: '1 张表头置信度低，请核对' }] },
+  },
+})))
+const configView = renderToStaticMarkup(React.createElement(I.ConfigEdit, {
+  api, t, kinds, task: { ...richTask, config_rev: 2 }, busy: false, setBusy() {},
+  onSaved: async () => {}, onCancel() {}, onError() {},
+  preset: {
+    rows: [{
+      key: 'g-ledger', id: 'g-ledger', kind: 'ledger', columns: LEDGER_COLS,
+      mapping: { ...ledgerGroup.mapping },
+      required: ledgerGroup.required, requiredLabels: ledgerGroup.requiredLabels,
+      optional: ledgerGroup.optional || [], optionalLabels: ledgerGroup.optionalLabels || [],
+      autoMapping: { maker: '制单', summary: '摘要' },
+      history: [{ kind: 'ledger', mapping: { maker: '制单' }, source: 'ai-confirmed', hits: 2 }],
+      sources: {}, synthetic: [], loading: false, error: '',
+    }],
+  },
+}))
+const outAi = join(process.env.TEMP || '/tmp', `jw_preview_ai${SUFFIX}.html`)
+writeFileSync(outAi, shell(`<div class="jw-stack">${aiScannedView}${aiAnalyzingView}${aiProposedView}${configView}</div>`), 'utf8')
+console.log(outAi)

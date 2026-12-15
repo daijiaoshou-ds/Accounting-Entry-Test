@@ -688,6 +688,216 @@ const alignForm = render(React.createElement(I.DatasetAdd, {
   onCreated: async () => {}, onError() {}, setBusy() {}, busy: false,
 }))
 check(alignForm.includes('已选 0/1'), '科目对齐页没写出选了几条')
+
+// ── ⑨ 资料面板：上传资料 / AI 上传两个入口 + 改字段配置（有活跃运行禁用）──
+const fullPanelAi = render(React.createElement(I.DatasetPanel, {
+  t, task: tasks[0], kinds, busy: false,
+  onAdd() {}, onAddAi() {}, onEditConfig() {}, configLocked: false,
+}))
+check(fullPanelAi.includes('上传资料'), '资料面板缺「上传资料」入口')
+check(fullPanelAi.includes('AI 上传'), '资料面板缺「AI 上传」入口')
+check(fullPanelAi.includes('改字段配置'), '资料面板缺「改字段配置」入口')
+check(!/jw-datatile-edit[^>]*disabled/.test(fullPanelAi), '没有活跃运行时改配置入口不该禁用')
+const lockedPanel = render(React.createElement(I.DatasetPanel, {
+  t, task: tasks[0], kinds, busy: false,
+  onAdd() {}, onAddAi() {}, onEditConfig() {}, configLocked: true,
+}))
+check(/jw-datatile-edit[^>]*disabled/.test(lockedPanel), '有活跃运行时改配置入口没禁用')
+check(lockedPanel.includes('有运行还没结束'), '改配置禁用时没说明原因')
+const emptyPanelAi = render(React.createElement(I.DatasetPanel, {
+  t, task: emptyTask, kinds, busy: false, onAdd() {}, onAddAi() {},
+}))
+check(emptyPanelAi.includes('AI 上传') && emptyPanelAi.includes('加第一份资料'),
+  '空工作区没有两个入口（上传资料 + AI 上传）')
+
+// ── ⑩ 配置过期：旧 config_rev 的完成运行显示「需重跑」，不满足上游 ──
+const staleTask = {
+  ...tasks[0], config_rev: 2,
+  runs: {
+    ...tasks[0].runs,
+    contra: { job_id: 'j0', feature: 'contra', status: 'done', config_rev: 2, created_at: '0' },
+    cleaning: { job_id: 'j1', feature: 'cleaning', status: 'done', config_rev: 1, created_at: '1' },
+  },
+}
+const staleCleaning = I.featureState(t, byId('cleaning'), { env, task: staleTask, features, kinds })
+check(staleCleaning.chip === '需重跑', `旧配置运行没标需重跑：${staleCleaning.chip}`)
+check(staleCleaning.note.includes('配置已更新'), '需重跑没解释原因')
+check(!staleCleaning.startDisabled && !staleCleaning.disabled, '需重跑时应该还能重新开始')
+const freshCleaningTask = {
+  ...staleTask,
+  runs: {
+    ...staleTask.runs,
+    cleaning: { ...staleTask.runs.cleaning, config_rev: 2 },
+  },
+}
+const freshCleaning = I.featureState(t, byId('cleaning'), { env, task: freshCleaningTask, features, kinds })
+check(freshCleaning.chip === '已完成', `当前 rev 的完成运行不该被标过期：${freshCleaning.chip}`)
+const upstreamStale = {
+  ...tasks[0], config_rev: 2,
+  runs: { contra: { job_id: 'j0', feature: 'contra', status: 'done', config_rev: 1, created_at: '1' } },
+}
+const blockedByStale = I.featureState(t, byId('cleaning'), { env, task: upstreamStale, features, kinds })
+check(blockedByStale.chip === '依赖未完成' && blockedByStale.note.includes('对方科目分析'),
+  `过期上游仍被当成满足依赖：${blockedByStale.chip} / ${blockedByStale.note}`)
+check(I.runIsStale({ config_rev: 1 }, { config_rev: '1' }) === false, '同版本不该算过期')
+check(I.runIsStale({}, {}) === false, '老任务缺省 config_rev 不该算过期')
+check(I.runIsStale({ config_rev: 1 }, {}) === true, '老运行基于旧配置应算过期')
+check(I.hasActiveRun({ id: 't', runs: { cleaning: { status: 'running' } } }, []) === true,
+  '在跑运行没算活跃')
+const staleRail = render(React.createElement(I.TaskRail, {
+  api, t, tasks: [staleTask], features, activeId: staleTask.id,
+  onChanged: async () => {}, onUse() {}, onOpenFeature() {}, onNew() {}, onError() {},
+}))
+check(staleRail.includes('jw-runchip stale'), '任务栏旧配置运行没有过期语气')
+check(staleRail.includes('需重跑'), '任务栏旧配置运行没标需重跑')
+
+// ── ⑪ 改字段配置页（离线渲染 preset；真实数据靠 effect 读取 /map）──
+const cfgRequireLabels = ['凭证号', '日期', '一级科目', '明细科目', '摘要', '借方', '贷方', '制单人']
+const cfgRow = {
+  key: 'g-ledger', id: 'g-ledger', kind: 'ledger', columns: LEDGER_COLS,
+  mapping: { ...LEDGER_MAP },
+  required: kinds[0].required, requiredLabels: cfgRequireLabels,
+  optional: ['period'], optionalLabels: ['会计期间'],
+  autoMapping: { maker: '制单', date: '业务日期' },
+  history: [{ kind: 'ledger', mapping: { maker: '制单' }, source: 'ai-confirmed', hits: 2 }],
+  sources: {}, synthetic: [], loading: false, error: '',
+}
+const configView = render(React.createElement(I.ConfigEdit, {
+  api, t, kinds, task: tasks[0], busy: false, setBusy() {},
+  onSaved: async () => {}, onCancel() {}, onError() {},
+  preset: { rows: [cfgRow] },
+}))
+check(configView.includes('改字段配置') && configView.includes('保存配置'),
+  '改字段配置页缺标题或保存按钮')
+check(configView.includes('只改已有组的类型和字段映射'), '改字段配置页没说明可改范围')
+check(configView.includes('历史命中：ledger') && configView.includes('AI 确认'),
+  '改字段配置页没显示历史命中')
+check(configView.includes('自动建议：制单') && configView.includes('历史建议：制单'),
+  '改字段配置页没有自动/历史建议')
+check(configView.includes('制单人') && configView.includes('会计期间'),
+  '改字段配置页没列出必须/可选字段')
+check(!/<button[^>]*jw-btn-primary[^>]*disabled[^>]*>保存配置/.test(configView),
+  '字段齐全时保存按钮不该禁用')
+const gapConfigView = render(React.createElement(I.ConfigEdit, {
+  api, t, kinds, task: tasks[0], busy: false, setBusy() {},
+  onSaved: async () => {}, onCancel() {}, onError() {},
+  preset: { rows: [{ ...cfgRow, mapping: { ...LEDGER_MAP, maker: '' } }] },
+}))
+check(gapConfigView.includes('还缺：序时账：制单人')
+  && /<button[^>]*jw-btn-primary[^>]*disabled[^>]*>保存配置/.test(gapConfigView),
+  '缺必须字段时改配置页没提示/没禁用保存')
+
+// ── ⑫ AI 上传页：扫描完 / analyzing / 超时 / proposed / error ──
+const aiScan = {
+  groups: [
+    { id: 'g-ledger', group: 0, signature: 'sig-ledger', columns: LEDGER_COLS, count: 2 },
+    { id: 'g-bank', group: 1, signature: 'sig-bank', columns: BANK_COLS, count: 1 },
+    { id: 'g-note', group: 2, signature: 'sig-note', columns: ['本文件说明'], count: 1 },
+  ],
+  sheets: [
+    { file: '混排.xlsx', sheet: '1月', header_row: 3, header_rows: 1, hidden: false,
+      confident: true, columns: LEDGER_COLS, rows_head: 2, samples: [], reason: '', error: '',
+      group: 0, group_id: 'g-ledger' },
+    { file: '混排.xlsx', sheet: '2月', header_row: 3, header_rows: 1, hidden: false,
+      confident: true, columns: LEDGER_COLS, rows_head: 2, samples: [], reason: '', error: '',
+      group: 0, group_id: 'g-ledger' },
+    { file: '混排.xlsx', sheet: '流水', header_row: 3, header_rows: 1, hidden: false,
+      confident: true, columns: BANK_COLS, rows_head: 2, samples: [], reason: '', error: '',
+      group: 1, group_id: 'g-bank' },
+    { file: '混排.xlsx', sheet: '说明', header_row: 0, header_rows: 1, hidden: false,
+      confident: false, columns: ['本文件说明'], rows_head: 2, samples: [], reason: '', error: '',
+      group: 2, group_id: 'g-note' },
+  ],
+}
+const aiProps = (preset) => ({
+  ai: true, api, t, kinds, features, task: emptyTask,
+  preset, onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+})
+const aiIdle = render(React.createElement(I.DatasetAdd, aiProps({})))
+check(aiIdle.includes('AI 上传资料') && aiIdle.includes('整批上传'),
+  'AI 上传页缺标题/说明')
+check(aiIdle.includes('选择文件') && aiIdle.includes('选择文件夹'),
+  'AI 上传页缺文件/文件夹入口')
+check(!aiIdle.includes('jw-filecard'), 'AI 上传还没扫描就摆了组卡')
+
+const aiScanned = render(React.createElement(I.DatasetAdd, aiProps({
+  aiBatch: 'b_abc12345', aiDir: '/tmp/up', aiStatus: 'scanned',
+  staged: stagedFiles, scan: aiScan, groups: [],
+})))
+check(aiScanned.includes('已识别 3 组 / 4 张表'), 'AI 扫描摘要没报组数/表数')
+check(aiScanned.includes('jw-ai-summary') && aiScanned.includes('让 AI 配置'),
+  'AI 扫描完没有组摘要或「让 AI 配置」')
+check(aiScanned.includes('表头置信度低'), 'AI 扫描摘要没提示低置信表头')
+check(aiScanned.includes('取消这次上传'), 'AI 扫描完没有取消入口')
+check(!aiScanned.includes('jw-filecard'), 'AI 还没给方案就摆了可编辑组卡')
+
+const aiAnalyzing = render(React.createElement(I.DatasetAdd, aiProps({
+  aiBatch: 'b_abc12345', aiDir: '/tmp/up', aiStatus: 'analyzing',
+  staged: stagedFiles, scan: aiScan, aiPrompt: '自定义指令文本',
+})))
+check(aiAnalyzing.includes('AI 正在配置') && aiAnalyzing.includes('自动接上'),
+  'analyzing 状态缺进度文案')
+check(aiAnalyzing.includes('自定义指令文本') && aiAnalyzing.includes('复制指令'),
+  '叫醒失败时没展示可复制指令')
+check(aiAnalyzing.includes('重新让 AI 配置') && aiAnalyzing.includes('取消这次上传'),
+  'analyzing 状态缺重试/取消')
+
+const aiTimeout = render(React.createElement(I.DatasetAdd, aiProps({
+  aiBatch: 'b_abc12345', aiDir: '/tmp/up', aiStatus: 'timeout',
+  staged: stagedFiles, scan: aiScan,
+})))
+check(aiTimeout.includes('等待超时') && aiTimeout.includes('还没收到 AI 的结果'),
+  '超时状态没提示')
+check(aiTimeout.includes('journal_intake_submit') && aiTimeout.includes('复制指令'),
+  '超时状态没给可复制的本地指令')
+check(aiTimeout.includes('重新让 AI 配置') && aiTimeout.includes('取消这次上传'),
+  '超时状态缺重新叫 AI / 取消')
+
+const aiLedgerGroup = {
+  ...ledgerGroup,
+  aiNote: '表头第 4 行',
+  aiBase: { kind: 'ledger', mapping: LEDGER_MAP },
+  history: [{ kind: 'ledger', mapping: LEDGER_MAP, source: 'ai-confirmed', hits: 2 }],
+  synthetic: [],
+}
+const aiNoteGroup = {
+  ...noteGroup,
+  id: 'g-note', aiIgnored: true, aiNote: '说明页',
+  sheets: [sheetOf('混排.xlsx', '说明', ['本文件说明'], [], { header_row: 0, read_row: 0, confident: false })],
+}
+const aiProposed = render(React.createElement(I.DatasetAdd, aiProps({
+  aiBatch: 'b_abc12345', aiDir: '/tmp/up', aiStatus: 'proposed',
+  staged: stagedFiles, scan: aiScan, groups: [aiLedgerGroup, aiNoteGroup],
+  aiState: {
+    proposal: { groups: [
+      { group_id: 'g-ledger', kind: 'ledger', mapping: LEDGER_MAP, note: '表头第 4 行' },
+      { group_id: 'g-note', kind: 'ignore', note: '说明页', mapping: {} },
+    ] },
+    validation: { ok: true, warnings: [{ message: '日期列样本全部解析失败' }] },
+  },
+})))
+check(aiProposed.includes('已拿到 AI 方案') && aiProposed.includes('加入工作区'),
+  'proposed 状态缺确认提示/加入按钮')
+check(aiProposed.includes('AI 说明：表头第 4 行'), 'proposed 组卡没显示 AI 说明')
+check(aiProposed.includes('AI 建议忽略') && aiProposed.includes('说明页'),
+  'proposed 组卡没标 AI 建议忽略')
+check(aiProposed.includes('历史命中：ledger') && aiProposed.includes('来自历史配置'),
+  'proposed 组卡没显示历史命中')
+check(aiProposed.includes('日期列样本全部解析失败'), 'proposed 没显示校验警告')
+check(!/<button[^>]*class="jw-btn jw-btn-primary"[^>]*disabled[^>]*>加入工作区/.test(aiProposed),
+  'AI 方案完整时「加入工作区」不该禁用')
+check(aiProposed.includes('重新让 AI 配置') && aiProposed.includes('取消这次上传'),
+  'proposed 状态缺重新配置/取消')
+
+const aiError = render(React.createElement(I.DatasetAdd, aiProps({
+  aiBatch: 'b_abc12345', aiDir: '/tmp/up', aiStatus: 'error',
+  staged: stagedFiles, scan: aiScan, aiState: { error: '扫描没有识别出字段组' },
+})))
+check(aiError.includes('AI 配置失败') && aiError.includes('扫描没有识别出字段组'),
+  'error 状态没显示失败原因')
+check(aiError.includes('重新让 AI 配置') && aiError.includes('取消这次上传'),
+  'error 状态缺重试/取消')
+
 console.log(failures.length
   ? `\n${failures.map((item) => `FAIL ${item}`).join('\n')}`
   : '✅ 离线渲染全部通过')

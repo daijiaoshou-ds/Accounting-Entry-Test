@@ -8,7 +8,7 @@
  * 只剩一行通用错误，而模型需要看到"表里没有这一列""取值不在 value_enum 里"
  * 这种能直接改的具体原因。
  */
-export function createTools(ops) {
+export function createTools(ops, intake) {
   return [
     textTool({
       name: 'journal_features',
@@ -60,6 +60,70 @@ export function createTools(ops) {
         additionalProperties: false,
       },
     }, (args, agent) => ops.inspect(args, agent)),
+
+    textTool({
+      name: 'journal_intake_brief',
+      description: 'AI 上传批次的第一步：拿字段组、资料类型契约、字段目录、建议映射与历史沉淀。'
+        + '返回 JSON：kinds（每类资料要哪些必须/可选字段）、field_catalog、groups（每组的列、'
+        + '来源表、样例、警告、各 kind 的建议、历史命中）。拿到后可自由读批次目录里的原始文件'
+        + '（用任何工具），判断每组 kind 并配 mapping，然后用 journal_intake_submit 提交。'
+        + '只读，不改工作区。',
+      parameters: {
+        type: 'object',
+        properties: {
+          task: { type: 'string', description: '工作区 id（task_…）' },
+          batch: { type: 'string', description: 'AI 上传批次号（b_…）' },
+        },
+        required: ['task', 'batch'],
+        additionalProperties: false,
+      },
+    }, async (args, agent) => {
+      if (!intake) throw new Error('AI 上传模块未加载')
+      const value = await intake.brief(agent, args)
+      return JSON.stringify(value)
+    }),
+
+    textTool({
+      name: 'journal_intake_submit',
+      description: '提交 AI 上传批次的字段配置草稿（不是 journal_submit：不碰复核待办、'
+        + '不推进任何运行、不保存工作区）。groups 必须覆盖扫描出的全部 group_id，每组一条：'
+        + 'kind = ledger / bank / purchase / ignore，非 ignore 必须给 mapping（canonical 字段 → '
+        + '该组真实列名，必须字段来自 brief 的 kinds[].fields.required）；ignore 不需要 mapping。'
+        + '校验通过只写草稿（status=proposed），等用户在页面点「加入工作区」；'
+        + '校验不过返回 {"ok":false,"rejected":[{group_id,field?,code,message,columns?,allowed_kinds?}]}，'
+        + '按错误改完再交。不改工作区、不写文件副本。',
+      parameters: {
+        type: 'object',
+        properties: {
+          task: { type: 'string', description: '工作区 id（task_…）' },
+          batch: { type: 'string', description: 'AI 上传批次号（b_…）' },
+          groups: {
+            type: 'array',
+            description: '每组的决定：必须覆盖扫描出的全部 group_id',
+            items: {
+              type: 'object',
+              properties: {
+                group_id: { type: 'string', description: 'brief 里的 group_id' },
+                kind: { type: 'string', description: 'ledger / bank / purchase / ignore' },
+                mapping: {
+                  type: 'object',
+                  description: 'canonical 字段 key → 该组真实列名（ignore 可省）',
+                },
+                note: { type: 'string', description: '给用户看的一句说明，可选' },
+              },
+              required: ['group_id', 'kind'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['task', 'batch', 'groups'],
+        additionalProperties: false,
+      },
+    }, async (args, agent) => {
+      if (!intake) throw new Error('AI 上传模块未加载')
+      const value = await intake.submit(agent, args)
+      return JSON.stringify(value)
+    }),
 
     textTool({
       name: 'journal_start',

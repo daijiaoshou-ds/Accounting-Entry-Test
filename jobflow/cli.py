@@ -450,74 +450,16 @@ def cmd_map(args) -> Dict[str, Any]:
     if getattr(args, "required", ""):
         raw = _read_json(args.required)
         required = tuple(raw) if isinstance(raw, list) else (str(raw),)
-    value = journal_io.mapping_for(columns, kind, required)
-    bank_kind = journal_io.kinds.reader_of(kind) == "bank"
-    sources: Dict[str, Any] = {}
-
-    # 列里没有账号、但扫描在表头区找到了：映射落到保留列名，读表时兑现。
-    # 不这么做的话，工作区门槛会先把这一组拒掉（"缺必需字段：银行账号"）。
-    hint = _account_hint(getattr(args, "account", ""))
-    if bank_kind and hint and not value["mapping"].get("account"):
-        value["mapping"]["account"] = journal_io.PREAMBLE_ACCOUNT
-        sources["account"] = {"column": journal_io.PREAMBLE_ACCOUNT, **hint}
-
-    # 只有「金额 + 方向」时：把收入/支出指到折算列，读表时按方向拆
-    # 只有一列金额时 mapping_for 已经把收入/支出指到折算列；这里补方向列映射与来源。
-    # 带符号金额（扫描提示 basis=sign）→ 符号为准，不把交易类型映射成 dc_flag；
-    # 金额无符号且认出方向列（basis=column）→ dc_flag 指向该列。
     direction = _json_arg(getattr(args, "direction", ""))
-    amount_col = str(value["mapping"].get("amount") or "")
-    if (bank_kind
-            and value["mapping"].get("income") == journal_io.DERIVED_INCOME
-            and value["mapping"].get("expense") == journal_io.DERIVED_EXPENSE):
-        basis = str(direction.get("basis") or "")
-        flag_col = str(direction.get("column") or "")
-        if basis == "column" and flag_col in columns:
-            value["mapping"]["dc_flag"] = flag_col
-            for key in ("income", "expense"):
-                sources[key] = {
-                    "column": getattr(journal_io, f"DERIVED_{key.upper()}"),
-                    "basis": "column",
-                    "by": flag_col,
-                    "values": list(direction.get(key) or []),
-                }
-        else:
-            source = {
-                "basis": "sign",
-                "by": amount_col or flag_col,
-                "values": ["正数", "负数"],
-            }
-            if direction.get("assumed"):
-                source["assumed"] = True
-            for key in ("income", "expense"):
-                sources[key] = {
-                    "column": getattr(journal_io, f"DERIVED_{key.upper()}"),
-                    **source,
-                }
-
-    # 付款人/收款人两列 + 方向：交易方按方向取一边（来账取付款人、往账取收款人）
     party = _json_arg(getattr(args, "party", ""))
-    if bank_kind and party and not value["mapping"].get("counterparty"):
-        value["mapping"]["counterparty"] = journal_io.PARTY_BY_DIRECTION
-        source = {"column": journal_io.PARTY_BY_DIRECTION, **party}
-        if not source.get("basis"):
-            if value["mapping"].get("dc_flag"):
-                source["basis"] = "column"
-            elif (value["mapping"].get("income")
-                  not in (None, "", journal_io.DERIVED_INCOME)
-                  or value["mapping"].get("expense")
-                  not in (None, "", journal_io.DERIVED_EXPENSE)):
-                source["basis"] = "columns"
-            else:
-                source["basis"] = "sign"
-        if not source.get("by"):
-            source["by"] = str(value["mapping"].get("dc_flag")
-                               or amount_col or "")
-        sources["counterparty"] = source
-
-    if sources:
-        value["missing"] = [key for key in required
-                            if not value["mapping"].get(key)]
+    # 列里没有账号但扫描在表头区找到了 → 落保留列名；单金额列 → 折算列；
+    # 付款人/收款人两列 + 方向 → 按方向取交易方。与 brief 的建议同一套规则。
+    value = journal_io.mapping_with_hints(
+        columns, kind, required,
+        account=_account_hint(getattr(args, "account", "")),
+        direction=direction, party=party)
+    sources = value.pop("sources", {})
+    bank_kind = journal_io.kinds.reader_of(kind) == "bank"
     label_of = (journal_io.bank_labels
                 if bank_kind
                 else journal_io.labels)
@@ -535,6 +477,9 @@ def cmd_map(args) -> Dict[str, Any]:
         # 老页面（没刷新的）还读这个键
         if "account" in sources:
             out["account_source"] = sources["account"]
+    # 历史沉淀（只读展示/预填参考；不改 mapping 本身，也不参与校验）
+    from journal_io.intake_library import IntakeLibrary
+    out["history"] = IntakeLibrary().history(columns)
     return out
 
 
@@ -544,7 +489,7 @@ def cmd_verify(args) -> Dict[str, Any]:
     必须字段门槛在 CLI 注入（`journal_io` 不 import features）。不写任何文件：
     任务层 `validateIntake` 在保存 / 改配置 / AI 提交前都调它。
     """
-    from journal_io import verify as verify_mod
+    from journal_io.verify import verify as verify_plan
     from journal_io import kinds as kind_registry
     from features import declarations
 
@@ -553,7 +498,63 @@ def cmd_verify(args) -> Dict[str, Any]:
         raise SystemExit("verify 的输入必须是对象：{\"groups\": [...]}")
     requirements = {kind.id: tuple(declarations.gate_of(kind.id)["required"])
                     for kind in kind_registry.all()}
-    return verify_mod.verify(plan, requirements=requirements)
+    return verify_plan(plan, requirements=requirements)
+
+
+def cmd_intake_brief(args) -> Dict[str, Any]:
+    """AI 配置资料用的 brief：扫描结果 + kinds/字段契约 + 库建议（不读文件）。"""
+    from journal_io import kinds as kind_registry
+    from journal_io.intake_brief import build_brief
+    from features import declarations
+
+    plan = _read_json(args.plan)
+    if not isinstance(plan, dict):
+        raise SystemExit("intake-brief 的输入必须是对象")
+    gates = {kind.id: declarations.gate_of(kind.id)
+             for kind in kind_registry.all()}
+    return build_brief(plan, gates)
+
+
+def cmd_intake_learn(args) -> Dict[str, Any]:
+    """内部学习命令：只把人确认过的最终配置写进沉淀库。"""
+    from journal_io.intake_library import IntakeLibrary
+
+    plan = _read_json(args.plan)
+    if not isinstance(plan, dict):
+        raise SystemExit("intake-learn 的输入必须是对象：{\"source\", \"groups\"}")
+    groups = plan.get("groups")
+    if not isinstance(groups, list):
+        raise SystemExit("intake-learn 缺 groups 数组")
+    source = str(plan.get("source") or getattr(args, "source", "") or "manual")
+    library = IntakeLibrary()
+    learned = library.learn(groups, source=source)
+    return {"ok": True, "root": str(library.root), "learned": learned}
+
+
+def cmd_intake_lib(args) -> Dict[str, Any]:
+    """看/删资料接入沉淀库：签名映射（按 kind+签名）与按 kind 分桶的词票。"""
+    from journal_io.intake_library import IntakeLibrary
+
+    root = Path(args.root).expanduser() if getattr(args, "root", "") else None
+    library = IntakeLibrary(root)
+    result: Dict[str, Any] = {"ok": True, "root": str(library.root)}
+    entries = library.entries()
+    if getattr(args, "forget_header", ""):
+        value = str(args.forget_header).strip()
+        target = value
+        if value.isdigit() and 1 <= int(value) <= len(entries):
+            target = str(entries[int(value) - 1].get("key") or "")
+        result["forgotten_header"] = library.forget_header(target) if target else 0
+        entries = library.entries()
+    if getattr(args, "forget_word", ""):
+        raw = str(args.forget_word).strip()
+        if ":" not in raw:
+            raise SystemExit("--forget-word 需要 <kind>:<column>")
+        kind, column = raw.split(":", 1)
+        result["forgotten_word"] = library.forget_word(kind.strip(), column.strip())
+    result["signatures"] = entries
+    result["words"] = library.words()
+    return result
 
 
 def _account_hint(raw: Any) -> Dict[str, Any]:
@@ -1105,6 +1106,26 @@ def build_parser() -> argparse.ArgumentParser:
     vv.add_argument("plan", help="计划 JSON（文件路径 / @文件 / JSON 串）")
     vv.add_argument("--pretty", action="store_true")
 
+    ib = sub.add_parser("intake-brief",
+                        help="AI 配置资料用的 brief：扫描 + 字段契约 + 库建议")
+    ib.add_argument("plan", help="批次计划 JSON（文件路径 / @文件 / JSON 串）")
+    ib.add_argument("--pretty", action="store_true")
+
+    il = sub.add_parser("intake-learn",
+                        help="内部：把已确认的最终配置写进资料接入沉淀库")
+    il.add_argument("plan", help="计划 JSON：{\"source\": \"manual|ai-confirmed\", \"groups\": [...]}")
+    il.add_argument("--source", default="", help="manual | ai-confirmed（默认取 plan.source）")
+    il.add_argument("--pretty", action="store_true")
+
+    itl = sub.add_parser("intake-lib",
+                         help="资料接入沉淀库：签名级映射 / 按 kind 的词票（可看可删）")
+    itl.add_argument("--root", default="", help="库目录（默认 <jobs>/.intake/）")
+    itl.add_argument("--forget-header", metavar="序号|key|签名", default="",
+                     help="删一条签名映射（序号从 1 开始，与列表顺序一致）")
+    itl.add_argument("--forget-word", metavar="kind:列名", default="",
+                     help="删一条词票，例如 bank:收入金额")
+    itl.add_argument("--pretty", action="store_true")
+
     c = sub.add_parser("create", help="只建任务，不跑（后台起任务时先拿 job_id）")
     c.add_argument("file", nargs="?",
                    help="序时账文件；用 --option upstream=<job_id> 接着跑时可省略")
@@ -1214,7 +1235,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     handler = {
         "features": cmd_features, "env": cmd_env,
         "inspect": cmd_inspect, "scan": cmd_scan, "map": cmd_map,
-        "verify": cmd_verify,
+        "verify": cmd_verify, "intake-brief": cmd_intake_brief,
+        "intake-learn": cmd_intake_learn, "intake-lib": cmd_intake_lib,
         "prepare": cmd_prepare, "alias": cmd_alias,
         "create": cmd_create,
         "run": cmd_run, "next": cmd_next,

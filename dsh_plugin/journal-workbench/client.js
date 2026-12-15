@@ -36,6 +36,9 @@ window.__ModuleLoader__.load({
     /** 一次最多几份：整本账拆成几百个文件不现实，多半是拖错目录了。 */
     const MAX_FILES = 200
 
+    /** AI 配置等太久就给出口：10 分钟没有结果提示复制指令 / 重新叫 / 取消。 */
+    const AI_TIMEOUT_MS = 10 * 60 * 1000
+
     const readEntries = (reader) => new Promise((resolve, reject) => reader.readEntries(resolve, reject))
 
     /**
@@ -371,6 +374,50 @@ window.__ModuleLoader__.load({
         note: '依据（可选）',
         keep: '不改（按默认走）',
         loadFailed: '读取失败',
+        // ── 资料接入：AI 上传 / 改配置 / 运行过期 ──
+        uploadData: '上传资料',
+        uploadAi: 'AI 上传',
+        aiUploadTitle: 'AI 上传资料',
+        aiUploadHint: '整批上传，不用选类型；AI 会读文件并给出每组类型与字段映射，你确认后才加入工作区。',
+        aiSelectHint: '选择文件或文件夹开始一批上传；AI 只负责定类型和配字段，不会直接写入工作区。',
+        aiUploading: '正在上传整批资料…',
+        aiScanning: '正在识别结构…',
+        aiScanned: '已识别 {groups} 组 / {sheets} 张表',
+        aiScanNone: '没有识别出可用的字段组；换一批文件，或取消这次上传。',
+        aiScanHint: '检查扫描摘要；确认结构没问题后让 AI 配置。',
+        aiAskAi: '让 AI 配置',
+        aiAnalyzing: 'AI 正在配置…',
+        aiAnalyzingHint: '可以先去这个工作区的会话看进度；页面每 2 秒会自动接上。',
+        aiTimeout: '还没收到 AI 的结果。可以复制指令贴进这个工作区的会话，或重新让 AI 配置。',
+        aiTimeoutChip: '等待超时',
+        aiPromptTitle: '把这段指令发给这个工作区的 AI 会话：',
+        aiCopyPrompt: '复制指令',
+        aiCopied: '已复制',
+        aiReask: '重新让 AI 配置',
+        aiProposed: '已拿到 AI 方案，请确认',
+        aiProposedHint: 'AI 只负责定类型和配字段；数据不会在你点「加入工作区」前进入工作区。',
+        aiConfigFailed: 'AI 配置失败',
+        aiCancel: '取消这次上传',
+        aiNote: 'AI 说明',
+        aiHistory: '历史命中：{text}',
+        aiFromHistory: '来自历史配置',
+        aiIgnoreHint: 'AI 建议忽略这一组',
+        aiGroupSummary: '{cols} 列 · {sheets} 张表',
+        editConfig: '改字段配置',
+        configTitle: '改字段配置',
+        configHint: '只改已有组的类型和字段映射；数据、文件与表头行不可改（换数据请新建工作区）。',
+        configSave: '保存配置',
+        configSaved: '配置已更新，已有结果需重新运行',
+        configLocked: '有运行还没结束，先等它跑完或中止再改配置',
+        configKind: '资料类型',
+        configFailed: '配置没保存',
+        configNoGroups: '这个工作区没有可改的字段组',
+        configEmpty: '这个工作区还没有资料',
+        configHistoryHint: '历史建议',
+        configAutoHint: '自动建议',
+        runStale: '需重跑',
+        runStaleHint: '配置已更新，已有结果基于旧配置；重新运行才会用新配置',
+        oldConfig: '旧配置',
       },
       en: {
         tab: 'Journal',
@@ -670,6 +717,49 @@ window.__ModuleLoader__.load({
         note: 'Reason (optional)',
         keep: 'keep default',
         loadFailed: 'Load failed',
+        uploadData: 'Upload data',
+        uploadAi: 'AI upload',
+        aiUploadTitle: 'AI upload',
+        aiUploadHint: 'Upload a whole batch without picking kinds; AI reads the files and proposes kind + mapping per group — you confirm before it joins the workspace.',
+        aiSelectHint: 'Pick files or a folder to start a batch; AI only proposes kind and mapping, it never writes the workspace.',
+        aiUploading: 'Uploading the batch…',
+        aiScanning: 'Scanning structure…',
+        aiScanned: '{groups} group(s) / {sheets} sheet(s) detected',
+        aiScanNone: 'No usable field groups found — pick another batch or cancel.',
+        aiScanHint: 'Review the scan summary, then ask AI to configure.',
+        aiAskAi: 'Ask AI to configure',
+        aiAnalyzing: 'AI is configuring…',
+        aiAnalyzingHint: 'You can watch this workspace’s session; this page polls every 2s and picks up the result.',
+        aiTimeout: 'No AI result yet. Copy the instructions into this workspace’s session, or ask AI again.',
+        aiTimeoutChip: 'Timed out',
+        aiPromptTitle: 'Send these instructions to this workspace’s AI session:',
+        aiCopyPrompt: 'Copy instructions',
+        aiCopied: 'Copied',
+        aiReask: 'Ask AI again',
+        aiProposed: 'AI proposal received — please confirm',
+        aiProposedHint: 'AI only picks kinds and maps fields; data joins the workspace only when you click “Add to workspace”.',
+        aiConfigFailed: 'AI configuration failed',
+        aiCancel: 'Cancel upload',
+        aiNote: 'AI note',
+        aiHistory: 'History: {text}',
+        aiFromHistory: 'from history',
+        aiIgnoreHint: 'AI suggests ignoring this group',
+        aiGroupSummary: '{cols} cols · {sheets} sheets',
+        editConfig: 'Edit fields',
+        configTitle: 'Edit field config',
+        configHint: 'Only kind and field mapping of existing groups can change; data, files and header rows stay fixed (create a new workspace to change data).',
+        configSave: 'Save config',
+        configSaved: 'Config updated — existing results need a rerun',
+        configLocked: 'A run is still active; wait for it to finish or stop it first',
+        configKind: 'Kind',
+        configFailed: 'Could not save config',
+        configNoGroups: 'No field groups to edit in this workspace',
+        configEmpty: 'This workspace has no data yet',
+        configHistoryHint: 'History hint',
+        configAutoHint: 'Auto hint',
+        runStale: 'Rerun needed',
+        runStaleHint: 'Config changed; existing results used the old config and must be rerun',
+        oldConfig: 'old config',
       },
     }
 
@@ -717,8 +807,10 @@ window.__ModuleLoader__.load({
             body: JSON.stringify({ ...payload, sid: getSessionId() }),
           }).then(read)
         },
-        upload(file, taskId) {
-          return fetch(`${API}/upload${qs({ name: file.name, task: taskId, sid: getSessionId() })}`, {
+        upload(file, taskId, batch) {
+          return fetch(`${API}/upload${qs({
+            name: file.name, task: taskId, batch: batch || '', sid: getSessionId(),
+          })}`, {
             method: 'POST',
             headers: { 'content-type': 'application/octet-stream' },
             body: file,
@@ -762,6 +854,26 @@ window.__ModuleLoader__.load({
       if (status === 'running') return 1000
       if (status === 'awaiting_review') return 4000
       return 0
+    }
+
+    /** 运行是不是基于旧配置（老任务缺 config_rev 按 0 比）。 */
+    function runIsStale(task, run) {
+      if (!run) return false
+      const taskRev = Number(task?.config_rev ?? 0) || 0
+      const runRev = Number(run?.config_rev ?? 0) || 0
+      return runRev !== taskRev
+    }
+
+    /** 工作区有没有未结束的运行（created / running / awaiting_review）。 */
+    function hasActiveRun(task, jobs) {
+      const busy = (status) => status === 'created' || status === 'running'
+        || status === 'awaiting_review'
+      if (!task) return false
+      if ((jobs || []).some((job) => job?.task === task.id && (busy(job.status)
+        || (Array.isArray(job.features) && job.features.some((f) => busy(f.status)))))) {
+        return true
+      }
+      return Object.values(task.runs || {}).some((run) => busy(run?.status))
     }
 
     function fmtNumber(value) {
@@ -1337,6 +1449,33 @@ window.__ModuleLoader__.load({
 .jw-runchip.failed{color:var(--jw-bad);font-weight:600;
   border-color:color-mix(in srgb,var(--jw-bad) 30%,transparent);
   background:color-mix(in srgb,var(--jw-bad) 8%,transparent)}
+.jw-runchip.stale{color:var(--jw-warn);font-weight:600;
+  border-color:color-mix(in srgb,var(--jw-warn) 34%,transparent);
+  background:color-mix(in srgb,var(--jw-warn) 10%,transparent)}
+.jw-runchip.stale::before{content:'↻'}
+.jw-datatile-edit{margin-left:auto;flex:none;padding:1px 8px;font-size:11.5px;
+  border-radius:7px;color:var(--jw-dim)}
+.jw-datatile-edit:hover:enabled{color:var(--jw-brand)}
+.jw-ai-panel{margin-top:10px;padding:12px 14px;border:1px solid var(--jw-line);
+  border-radius:12px;background:var(--jw-sunken);display:flex;flex-direction:column;gap:8px}
+.jw-ai-panel-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.jw-ai-summary{margin:0;padding-left:18px;font-size:12.5px;color:var(--jw-dim);
+  display:flex;flex-direction:column;gap:3px}
+.jw-ai-prompt{margin:0;padding:10px 12px;border:1px solid var(--jw-line);border-radius:10px;
+  background:var(--jw-surface);white-space:pre-wrap;word-break:break-word;
+  font-family:var(--ds-font-family-code,ui-monospace,monospace);font-size:12px;
+  line-height:1.55;max-height:240px;overflow:auto}
+.jw-ai-marks{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+.jw-ai-mark{font-size:11.5px;padding:1px 8px;border-radius:999px;
+  border:1px solid color-mix(in srgb,var(--jw-warn) 32%,transparent);
+  background:color-mix(in srgb,var(--jw-warn) 9%,transparent);color:var(--jw-warn)}
+.jw-ai-mark.history{border-color:color-mix(in srgb,var(--jw-brand) 30%,transparent);
+  background:var(--jw-brand-soft);color:var(--jw-brand)}
+.jw-config-fields{display:grid;grid-template-columns:minmax(90px,1fr) minmax(160px,2fr);
+  gap:6px 10px;align-items:center;margin-top:8px}
+.jw-config-fields label{font-size:12.5px;color:var(--jw-dim)}
+.jw-config-fields select{width:100%}
+.jw-config-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:12px}
 
 /* ──  空状态：一张纸、一句话、一个明确的动作  ───────────────────── */
 .jw-empty{display:flex;flex-direction:column;align-items:center;gap:11px;
@@ -3041,7 +3180,7 @@ window.__ModuleLoader__.load({
      * 要换数据就新建工作区，不做替换 / 追加两套分支。
      */
     function DatasetAdd({ api, t, kinds, features, task,
-                          onCreated, onCancel, onError, setBusy, busy, preset }) {
+                          onCreated, onCancel, onError, setBusy, busy, preset, ai }) {
       // 加资料：**先上传，再扫全部 Sheet**，按完整列名分组；每组单独选类型、配映射。
       // 类型贴在组上，不贴文件：一份文件里可以同时有序时账、流水、说明页。
       // 建工作区和加资料是两件事：这里只往已有工作区里加，空工作区由 WorkspaceCreate 建。
@@ -3051,6 +3190,14 @@ window.__ModuleLoader__.load({
       const [working, setWorking] = useState(preset?.working || "")
       const [drag, setDrag] = useState(false)
       const [align, setAlign] = useState(preset?.align || null)
+      const isAi = !!ai
+      const taskIdValue = task?.id || ""
+      const [aiBatch, setAiBatch] = useState(preset?.aiBatch || "")
+      const [aiDir, setAiDir] = useState(preset?.aiDir || "")
+      const [aiStatus, setAiStatus] = useState(preset?.aiStatus || (isAi ? "idle" : ""))
+      const [aiPrompt, setAiPrompt] = useState(preset?.aiPrompt || "")
+      const [aiState, setAiState] = useState(preset?.aiState || null)
+      const [aiCopied, setAiCopied] = useState(false)
       const boot = useRef(false)
       // 两个动作各有一个 input：文件 / 整个文件夹。按钮点它们，卡片点文件那个。
       const fileInput = useRef(null)
@@ -3098,12 +3245,16 @@ window.__ModuleLoader__.load({
             || (sheets.length ? oldBySheet.get(keyOf(sheets[0])) : null)
           const columns = new Set(group.columns || [])
           const mapping = {}
+          const dropped = []
           // 保留列名（账号(标题区) / 对方名称(按方向)）不是真列，重扫时不能被过滤掉
           const reserved = new Set(Object.values(carry?.sources || {})
             .map((item) => item && item.column).filter(Boolean))
+          for (const column of carry?.synthetic || []) reserved.add(String(column))
           for (const [key, column] of Object.entries(carry?.mapping || {})) {
             if (columns.has(column) || reserved.has(column)) {
               mapping[key] = column
+            } else {
+              dropped.push(key)
             }
           }
           return {
@@ -3128,7 +3279,15 @@ window.__ModuleLoader__.load({
             expanded: carry?.expanded !== false,
             sheetsOpen: carry?.sheetsOpen === true,
             optionalOpen: carry?.optionalOpen === true,
-            error: "",
+            synthetic: carry?.synthetic || [],
+            history: carry?.history || [],
+            autoMapping: carry?.autoMapping || {},
+            aiBase: carry?.aiBase || null,
+            aiNote: carry?.aiNote || "",
+            aiIgnored: carry?.aiIgnored === true,
+            error: dropped.length && carry?.kind
+              ? `重扫后这些字段的原映射列已不存在，请重新选择：${dropped.join("、")}`
+              : "",
           }
         })
       }, [])
@@ -3172,6 +3331,34 @@ window.__ModuleLoader__.load({
         }
       }, [api, groupsFromScan, onError, t])
 
+      /** 调 `/map` 拿这个组的字段元数据（必须/可选、合成列、自动建议、历史命中）。 */
+      const fetchMapMeta = useCallback(async (group, kind) => {
+        const account = (group.accounts || []).length === 1 ? group.accounts[0] : ""
+        const direction = group.direction && !group.direction_conflict
+          ? group.direction : null
+        const party = group.party && !group.party_conflict ? group.party : null
+        const data = await api.post("/map", {
+          kind, columns: group.columns, account, direction, party,
+        })
+        const value = data.map || {}
+        if (value.ok === false) throw new Error(value.error || "映射失败")
+        return value
+      }, [api])
+
+      const metaFieldsOf = (value) => ({
+        mapping: { ...(value?.mapping || {}) },
+        sources: value?.sources || {},
+        required: value?.required || [],
+        required_labels: value?.required_labels || [],
+        optional: value?.optional || [],
+        optional_labels: value?.optional_labels || [],
+        synthetic: value?.synthetic || [],
+        history: value?.history || [],
+        autoMapping: value?.mapping || {},
+        expanded: true,
+        error: "",
+      })
+
       const stageFiles = useCallback(async (fileList) => {
         const all = Array.from(fileList || [])
         if (!all.length) return
@@ -3186,6 +3373,52 @@ window.__ModuleLoader__.load({
         }
         setWorking("upload")
         onError("")
+        if (isAi) {
+          let batchId = aiBatch
+          let openedBatch = false
+          try {
+            if (!batchId) {
+              const opened = await api.post("/intake/open", { task: task.id })
+              batchId = opened.batch
+              openedBatch = true
+              setAiBatch(batchId)
+              setAiDir(opened.dir || "")
+            }
+            setAiStatus("uploading")
+            const uploaded = [...(staged?.files || [])]
+            for (const file of list) {
+              const result = await api.upload(file, task.id, batchId)
+              if (result.ignored) continue
+              uploaded.push({ name: result.name, path: result.path, bytes: result.bytes })
+            }
+            if (!uploaded.length) {
+              await api.post("/intake/cancel", { task: task.id, batch: batchId }).catch(() => {})
+              setAiBatch(""); setAiDir(""); setAiStatus("idle"); setStaged(null)
+              onError(t("noUsableFiles"))
+              return
+            }
+            setStaged({ files: uploaded })
+            setWorking("scan")
+            setAiStatus("scanning")
+            const data = await api.post("/intake/scan", { task: task.id, batch: batchId })
+            const stateDoc = data.state || {}
+            setAiState(stateDoc)
+            setScan(stateDoc.scan || null)
+            setGroups(groupsFromScan(stateDoc.scan || { groups: [], sheets: [] }, []))
+            setAiPrompt("")
+            setAiStatus("scanned")
+          } catch (error) {
+            if (openedBatch && batchId) {
+              await api.post("/intake/cancel", { task: task.id, batch: batchId }).catch(() => {})
+              setAiBatch("")
+            }
+            setAiStatus("idle")
+            onError(`${t("loadFailed")}: ${error.message}`)
+          } finally {
+            setWorking("")
+          }
+          return
+        }
         try {
           const uploaded = []
           for (const file of list) uploaded.push(await api.upload(file, task.id))
@@ -3196,7 +3429,7 @@ window.__ModuleLoader__.load({
         } finally {
           setWorking("")
         }
-      }, [api, groups, onError, scanFiles, t])
+      }, [aiBatch, api, groups, isAi, onError, scanFiles, staged, t, task])
 
       /**
        * 放弃这次加资料：把已经传到服务端的临时批次一起删掉。
@@ -3207,6 +3440,146 @@ window.__ModuleLoader__.load({
         if (!task?.id) return
         api.post("/uploads/clear", { id: task.id }).catch(() => {})
       }, [api, task])
+
+      const cancelAi = useCallback(async () => {
+        if (aiBatch && task?.id) {
+          try {
+            await api.post("/intake/cancel", { task: task.id, batch: aiBatch })
+          } catch { /* 批次可能已被清理 */ }
+        }
+        setAiBatch("")
+        setAiDir("")
+        setAiStatus("idle")
+        setAiPrompt("")
+        setAiState(null)
+        setStaged(null)
+        setScan(null)
+        setGroups([])
+      }, [aiBatch, api, task])
+
+      const closeDialog = useCallback(() => {
+        if (isAi) {
+          cancelAi().finally(() => onCancel?.())
+        } else {
+          dropUploads()
+          onCancel?.()
+        }
+      }, [cancelAi, dropUploads, isAi, onCancel])
+
+      const promptTextOf = () => aiPrompt || [
+        `工作区「${task?.name || task?.id}」（${task?.id}）新上传了一批资料（批次 ${aiBatch}，目录 ${aiDir}）。`,
+        "请用 journal_intake_brief 拿字段组、字段契约和建议映射；需要时可自己读目录里的原始文件"
+          + "（任何工具都行）。判断每组的 kind（ledger/bank/purchase/ignore）并配好 mapping，"
+          + "再用 journal_intake_submit 提交。",
+        "只提交草稿，不要改工作区/不要调用保存；用户在页面上点「加入工作区」。",
+        "契约表达不了、缺必须字段或表头不自洽的，说明原因并保留问题，不要硬配。",
+      ].join("\n")
+
+      const askAi = useCallback(async () => {
+        if (!isAi || !aiBatch || !task?.id || working) return
+        setWorking("ask")
+        onError("")
+        setAiStatus("asking")
+        try {
+          const data = await api.post("/intake/ask", { task: task.id, batch: aiBatch })
+          setAiPrompt(data.woke ? "" : (data.prompt || ""))
+          setAiStatus("analyzing")
+        } catch (error) {
+          setAiStatus("scanned")
+          onError(`${t("aiConfigFailed")}: ${error.message}`)
+        } finally {
+          setWorking("")
+        }
+      }, [aiBatch, api, isAi, onError, t, task, working])
+
+      const applyProposal = useCallback(async (stateDoc) => {
+        if (!stateDoc?.scan) return
+        const base = groupsFromScan(stateDoc.scan, [])
+        const proposed = new Map((stateDoc.proposal?.groups || [])
+          .map((item) => [String(item.group_id || ""), item]))
+        const next = await Promise.all(base.map(async (group) => {
+          const prop = proposed.get(String(group.id || ""))
+          if (!prop) return group
+          const kind = String(prop.kind || "").trim() || "ignore"
+          const info = {
+            aiBase: { kind, mapping: { ...(prop.mapping || {}) } },
+            aiNote: prop.note || "",
+            aiIgnored: kind === "ignore",
+          }
+          if (kind === "ignore") {
+            return { ...group, ...info, kind: "", mapping: {} }
+          }
+          try {
+            const value = await fetchMapMeta(group, kind)
+            const meta = metaFieldsOf(value)
+            return {
+              ...group, ...info,
+              kind,
+              mapping: { ...(prop.mapping || {}) },
+              sources: meta.sources || {},
+              required: meta.required || [],
+              required_labels: meta.required_labels || [],
+              optional: meta.optional || [],
+              optional_labels: meta.optional_labels || [],
+              synthetic: meta.synthetic || [],
+              history: meta.history || [],
+              autoMapping: meta.autoMapping || {},
+              expanded: true,
+              error: "",
+            }
+          } catch (error) {
+            return {
+              ...group, ...info, kind, mapping: { ...(prop.mapping || {}) },
+              error: error.message,
+            }
+          }
+        }))
+        setGroups(next)
+      }, [fetchMapMeta, groupsFromScan])
+
+      // 轮询 analyze 状态：每 2 秒问一次草稿；proposed 后停并预填，10 分钟无结果给出口。
+      useEffect(() => {
+        if (!isAi || !aiBatch || aiStatus !== "analyzing" || !taskIdValue) return undefined
+        let stopped = false
+        let timer = null
+        const started = Date.now()
+        const tick = async () => {
+          if (stopped) return
+          try {
+            const data = await api.get("/intake/state", { task: taskIdValue, batch: aiBatch })
+            if (stopped) return
+            const stateDoc = data.state || {}
+            setAiState(stateDoc)
+            if (stateDoc.status === "proposed" && stateDoc.proposal) {
+              setAiStatus("proposed")
+              await applyProposal(stateDoc)
+              return
+            }
+            if (stateDoc.status === "error") {
+              setAiStatus("error")
+              onError(stateDoc.error || t("aiConfigFailed"))
+              return
+            }
+            if (Date.now() - started >= AI_TIMEOUT_MS) {
+              setAiStatus("timeout")
+              return
+            }
+            timer = window.setTimeout(tick, 2000)
+          } catch {
+            if (stopped) return
+            if (Date.now() - started >= AI_TIMEOUT_MS) {
+              setAiStatus("timeout")
+              return
+            }
+            timer = window.setTimeout(tick, 2000)
+          }
+        }
+        tick()
+        return () => {
+          stopped = true
+          if (timer) window.clearTimeout(timer)
+        }
+      }, [aiBatch, aiStatus, applyProposal, api, isAi, onError, t, taskIdValue])
 
       /** 一组选类型：类型定了才出映射；纯函数，不再读文件。 */
       const chooseKind = useCallback(async (id, kind) => {
@@ -3227,16 +3600,7 @@ window.__ModuleLoader__.load({
         setWorking(id)
         onError("")
         try {
-          // 列里没有账号、但扫描在表头区找到唯一一个：交给后端落到保留列名
-          const account = (group.accounts || []).length === 1 ? group.accounts[0] : ""
-          const direction = group.direction && !group.direction_conflict
-            ? group.direction : null
-          const party = group.party && !group.party_conflict ? group.party : null
-          const data = await api.post("/map", {
-            kind, columns: group.columns, account, direction, party,
-          })
-          const value = data.map || {}
-          if (value.ok === false) throw new Error(value.error || "映射失败")
+          const value = await fetchMapMeta(group, kind)
           patchGroup(id, {
             kind,
             mapping: { ...(value.mapping || {}) },
@@ -3245,6 +3609,9 @@ window.__ModuleLoader__.load({
             required_labels: value.required_labels || [],
             optional: value.optional || [],
             optional_labels: value.optional_labels || [],
+            synthetic: value.synthetic || [],
+            history: value.history || [],
+            autoMapping: value.mapping || {},
             expanded: true,
             error: "",
           })
@@ -3257,7 +3624,7 @@ window.__ModuleLoader__.load({
         } finally {
           setWorking("")
         }
-      }, [api, groups, onError, t])
+      }, [fetchMapMeta, groups, onError, t])
 
       const setGroupField = (id, key, column) => setGroups((current) => current.map((group) => {
         if (group.id !== id) return group
@@ -3316,9 +3683,10 @@ window.__ModuleLoader__.load({
             className: working ? "spin" : "" })),
         h("span", { className: "jw-drop-text" },
           h("span", { className: "jw-drop-title" }, working === "upload"
-            ? t("uploading")
-            : working ? t("scanning") : t("dropTitle")),
-          h("span", { className: "jw-muted jw-small" }, t("uploadHintAny")),
+            ? (isAi ? t("aiUploading") : t("uploading"))
+            : working ? (isAi ? t("aiScanning") : t("scanning")) : t("dropTitle")),
+          h("span", { className: "jw-muted jw-small" },
+            isAi ? t("aiSelectHint") : t("uploadHintAny")),
           // 两个动作摆在同一行、分量一样：文件夹以前掉到卡片外面那一行「也可以：…」，
           // 读起来像 afterthought，而它其实是多份流水最常用的入口
           h("span", { className: "jw-drop-actions" },
@@ -3404,7 +3772,10 @@ window.__ModuleLoader__.load({
         const fromRule = !!src && current === src.column
         const note = fromRule ? sourceText(field.key, src) : ""
         // 保留列名（如「账号(标题区)」）不是真列：已经选上了，也要能出现在下拉里
-        const columns = (group.columns || []).slice()
+        const columns = [...(group.columns || [])]
+        for (const extra of group.synthetic || []) {
+          if (!columns.includes(extra)) columns.push(extra)
+        }
         if (current && !columns.includes(current)) columns.unshift(current)
         return h(React.Fragment, { key: field.key },
           h("span", { className: "jw-muted jw-small" }, field.label),
@@ -3572,6 +3943,21 @@ window.__ModuleLoader__.load({
           h("div", { className: "jw-muted jw-small", style: { marginTop: 4 } },
             group.columns.slice(0, 8).join(" · ")
             + (group.columns.length > 8 ? " …" : "")),
+          (group.aiIgnored || group.aiNote) && h("div", {
+            className: "jw-ai-marks",
+          },
+          group.aiIgnored && h("span", { className: "jw-ai-mark" }, t("aiIgnoreHint")),
+          group.aiNote && h("span", { className: "jw-ai-mark history" },
+            `${t("aiNote")}：${group.aiNote}`)),
+          (group.history || []).length > 0 && h("div", { className: "jw-ai-marks" },
+            h("span", { className: "jw-ai-mark history" }, fill(t("aiHistory"), {
+              text: group.history.map((item) => (
+                `${item.kind} · ${item.source === "ai-confirmed" ? "AI 确认" : "人工"} · ×${item.hits || 0}`))
+                .join("；"),
+            })),
+            group.history.some((item) => item.kind === group.kind
+              && JSON.stringify(item.mapping || {}) === JSON.stringify(group.mapping || {}))
+              && h("span", { className: "jw-ai-mark history" }, t("aiFromHistory"))),
           (group.accounts || []).length > 0 && h("div", {
             className: "jw-muted jw-small", style: { marginTop: 4 },
           }, group.account_conflict
@@ -3619,7 +4005,7 @@ window.__ModuleLoader__.load({
       const ledgerCount = selected.filter((group) => group.kind === "ledger").length
       const oneLedger = ledgerCount <= 1
       const canCreate = !!selected.length && gaps.length === 0
-        && oneLedger && !working
+        && oneLedger && !working && (!isAi || aiStatus === "proposed")
 
       const flowAt = working === "upload" || working === "scan" ? 1
         : canCreate ? 3
@@ -3647,6 +4033,56 @@ window.__ModuleLoader__.load({
           h("span", { className: "jw-stepmeta" }, step.meta)),
         index < flowSteps.length - 1 && h("span", { className: "jw-stepconn" }))))
 
+      const cleanMappingOf = (mapping) => {
+        const out = {}
+        for (const [key, value] of Object.entries(mapping || {})) {
+          if (value === undefined || value === null) continue
+          const column = String(value).trim()
+          if (column) out[String(key).trim()] = column
+        }
+        return out
+      }
+      const mapSig = (mapping) => JSON.stringify(
+        Object.keys(cleanMappingOf(mapping)).sort()
+          .map((key) => [key, cleanMappingOf(mapping)[key]]))
+
+      /** 最终提交是否与 AI 方案一致（含忽略组、参与表与表头行）→ source=ai-confirmed。 */
+      const aiUnchanged = () => {
+        if (!isAi) return false
+        const baseScan = aiState?.scan || scan
+        const proposed = aiState?.proposal?.groups || []
+        const scanGroups = baseScan?.groups || []
+        if (!proposed.length || !scanGroups.length) return false
+        const propBy = new Map(proposed.map((item) => [String(item.group_id || ""), item]))
+        const finalBy = new Map(groups.map((group) => [String(group.id || ""), group]))
+        for (const scanGroup of scanGroups) {
+          const sid = String(scanGroup.id || "")
+          const prop = propBy.get(sid)
+          if (!prop) return false
+          const finalGroup = finalBy.get(sid)
+          const propKind = String(prop.kind || "").trim() || "ignore"
+          const finalKind = String(finalGroup?.kind || "").trim() || "ignore"
+          if (propKind !== finalKind) return false
+          if (propKind !== "ignore"
+              && mapSig(prop.mapping) !== mapSig(finalGroup?.mapping)) {
+            return false
+          }
+          const origSheets = (baseScan?.sheets || []).filter((item) => (
+            String(item.group_id || "") === sid || item.group === scanGroup.group))
+          const expected = new Map(origSheets.map((item) => [
+            `${item.file}\u0000${item.sheet || ""}`, item]))
+          if ((finalGroup?.sheets || []).length !== origSheets.length) return false
+          for (const sheet of finalGroup?.sheets || []) {
+            const orig = expected.get(`${sheet.file}\u0000${sheet.name || ""}`)
+            if (!orig) return false
+            if (Number(sheet.header_row ?? 0) !== Number(orig.header_row ?? 0)) return false
+            const origInclude = (orig.columns || []).length > 0 && !orig.error
+            if (!!sheet.include !== !!origInclude) return false
+          }
+        }
+        return true
+      }
+
       const create = async () => {
         if (!canCreate) return
         setBusy(true)
@@ -3667,7 +4103,11 @@ window.__ModuleLoader__.load({
               columns: sheet.columns,
             })),
           }))
-          const data = await api.post("/tasks", { id: task.id, groups: payloadGroups })
+          const data = await api.post("/tasks", {
+            id: task.id,
+            groups: payloadGroups,
+            ...(isAi ? { source: aiUnchanged() ? "ai-confirmed" : "manual" } : {}),
+          })
           setGroups([])
           setScan(null)
           setStaged(null)
@@ -3800,17 +4240,142 @@ window.__ModuleLoader__.load({
           ].filter(Boolean).join(" · ")))
       }
 
+      const scanSummaryOf = (value) => {
+        const groupList = value?.groups || []
+        const sheetList = value?.sheets || []
+        const warnings = []
+        for (const item of sheetList) {
+          const label = item.sheet ? `${item.file} · ${item.sheet}` : (item.file || "")
+          if (item.error) warnings.push(`${label}：${item.error}`)
+          else if (!(item.columns || []).length) warnings.push(`${label}：${item.reason || "没有列名"}`)
+          else if (item.confident === false) {
+            warnings.push(`表头置信度低：${label}（第 ${Number(item.header_row || 0) + 1} 行）`)
+          } else if (item.reason) warnings.push(`${label}：${item.reason}`)
+        }
+        for (const group of groupList) {
+          if (group.account_conflict) {
+            warnings.push(`表头区有多个不同账号：${(group.accounts || []).map((item) => item.value).join("、")}`)
+          }
+          if (group.direction_conflict) warnings.push("组内不同表的收支方向列不一致")
+          if (group.party_conflict) warnings.push("组内不同表的交易方列不一致")
+        }
+        return { groups: groupList.length, sheets: sheetList.length, warnings: [...new Set(warnings)] }
+      }
+
+      const copyAiText = async (text) => {
+        try {
+          await navigator.clipboard.writeText(text)
+          setAiCopied(true)
+          window.setTimeout(() => setAiCopied(false), 2000)
+        } catch {
+          // 剪贴板不可用：文本仍在 pre 里，人可以手动选
+        }
+      }
+
+      const promptBlock = (text) => h("div", { style: { marginTop: 4 } },
+        h("div", { className: "jw-muted jw-small" }, t("aiPromptTitle")),
+        h("pre", { className: "jw-ai-prompt" }, text),
+        h("div", { className: "jw-actions", style: { marginTop: 6 } },
+          h("button", {
+            type: "button", className: "jw-btn jw-btn-tiny",
+            onClick: () => copyAiText(text),
+          }, h(Icon, { name: "link", size: 13 }),
+          aiCopied ? t("aiCopied") : t("aiCopyPrompt"))))
+
+      const aiPanel = () => {
+        if (!isAi || aiStatus === "idle" || aiStatus === "uploading" || aiStatus === "scanning") {
+          return null
+        }
+        const summary = scanSummaryOf(scan)
+        const prompt = promptTextOf()
+        const showPrompt = aiStatus === "timeout"
+          || (["asking", "analyzing", "error", "scanned"].includes(aiStatus) && !!aiPrompt)
+        const warnings = aiStatus === "proposed"
+          ? (aiState?.validation?.warnings || [])
+          : []
+        const chip = (() => {
+          if (aiStatus === "scanned") {
+            return h("span", {
+              className: `jw-chip${summary.groups > 0 ? " on" : " warn"}`,
+            }, fill(t("aiScanned"), { groups: summary.groups, sheets: summary.sheets }))
+          }
+          if (aiStatus === "asking" || aiStatus === "analyzing") {
+            return h("span", { className: "jw-chip warn" },
+              h(Icon, { name: "loader", size: 12, className: "spin" }),
+              ` ${t("aiAnalyzing")}`)
+          }
+          if (aiStatus === "timeout") return h("span", { className: "jw-chip warn" }, t("aiTimeoutChip"))
+          if (aiStatus === "proposed") return h("span", { className: "jw-chip on" }, t("aiProposed"))
+          return h("span", { className: "jw-chip bad" }, t("aiConfigFailed"))
+        })()
+        const actions = []
+        if (aiStatus === "scanned") {
+          actions.push(h("button", {
+            key: "ask", className: "jw-btn jw-btn-primary jw-btn-tiny",
+            disabled: !!working || summary.groups === 0,
+            onClick: askAi,
+          }, h(Icon, { name: "sparkle", size: 13 }), t("aiAskAi")))
+        }
+        if (["timeout", "error", "proposed", "asking", "analyzing"].includes(aiStatus)) {
+          actions.push(h("button", {
+            key: "reask", className: "jw-btn jw-btn-tiny",
+            disabled: !!working, onClick: askAi,
+          }, h(Icon, { name: "rotate-ccw", size: 13 }), t("aiReask")))
+        }
+        actions.push(h("button", {
+          key: "cancel", className: "jw-btn jw-btn-ghost jw-btn-tiny",
+          disabled: !!working && aiStatus !== "asking",
+          onClick: () => { cancelAi().finally(() => onCancel?.()) },
+        }, t("aiCancel")))
+        return h("div", { className: "jw-ai-panel" },
+          h("div", { className: "jw-ai-panel-head" },
+            h(Icon, { name: "sparkle", size: 15 }),
+            chip,
+            h("span", { className: "jw-spacer" }),
+            actions),
+          aiStatus === "scanned" && (summary.groups === 0
+            ? h("div", { className: "jw-muted jw-small" }, t("aiScanNone"))
+            : h("div", null,
+              h("div", { className: "jw-muted jw-small" }, t("aiScanHint")),
+              h("ul", { className: "jw-ai-summary" },
+                (scan?.groups || []).map((groupItem) => h("li", { key: groupItem.id },
+                  `${(groupItem.columns || []).length} ${t("cols")} · `
+                  + `${fill(t("groupSheets"), { n: (groupItem.sheets || []).length })}`
+                  + `${(groupItem.columns || []).length
+                    ? ` · ${groupItem.columns.slice(0, 6).join(" · ")}` : ""}`))),
+              summary.warnings.length > 0 && h("div", { className: "jw-ai-marks" },
+                summary.warnings.slice(0, 6).map((warning, index) => h("span", {
+                  key: `${index}-${warning}`, className: "jw-ai-mark", title: warning,
+                }, warning))))),
+          (aiStatus === "asking" || aiStatus === "analyzing")
+            && h("div", { className: "jw-muted jw-small" }, t("aiAnalyzingHint")),
+          aiStatus === "timeout" && h("div", { className: "jw-banner", style: { margin: 0 } },
+            h(Icon, { name: "clock", size: 14 }), h("span", null, t("aiTimeout"))),
+          aiStatus === "error" && h("div", { className: "jw-banner err", style: { margin: 0 } },
+            h(Icon, { name: "alert", size: 14 }),
+            h("span", null, aiState?.error || t("aiConfigFailed"))),
+          aiStatus === "proposed" && h("div", { className: "jw-muted jw-small" }, t("aiProposedHint")),
+          aiStatus === "proposed" && warnings.length > 0 && h("div", { className: "jw-ai-marks" },
+            warnings.slice(0, 6).map((item, index) => h("span", {
+              key: `${index}-${item.message || item}`,
+              className: "jw-ai-mark",
+            }, String(item.message || item)))),
+          showPrompt && promptBlock(aiPrompt || prompt))
+      }
+
+      const showAiGroups = !isAi || aiStatus === "proposed"
+
       return h("div", { className: "jw-card" },
         h("header", null,
-          h("h3", null, fill(t("addDataset"), { name: task.name })),
-          h("span", { className: "jw-muted jw-small" }, t("addDatasetHint")),
+          h("h3", null, isAi ? t("aiUploadTitle") : fill(t("addDataset"), { name: task.name })),
+          h("span", { className: "jw-muted jw-small" }, isAi ? t("aiUploadHint") : t("addDatasetHint")),
           h("span", { className: "jw-spacer" }),
           onCancel && h("button", {
             className: "jw-btn jw-btn-ghost jw-btn-tiny",
-            onClick: () => { dropUploads(); onCancel() },
+            onClick: closeDialog,
           }, h(Icon, { name: "arrow-left", size: 14 }), t("back"))),
 
-        flow(),
+        !isAi && flow(),
 
         // 工作区里已经有的资料：一眼看到还缺什么
         (task.datasets || []).length > 0 && h("div", { className: "jw-datalist" },
@@ -3839,27 +4404,30 @@ window.__ModuleLoader__.load({
             className: "jw-btn jw-btn-ghost jw-btn-tiny",
             disabled: !!working,
             onClick: () => {
-              setStaged(null); setScan(null); setGroups([]); dropUploads()
+              if (isAi) cancelAi()
+              else { setStaged(null); setScan(null); setGroups([]); dropUploads() }
             },
-          }, t("removeFile"))),
+          }, isAi ? t("cancel") : t("removeFile"))),
 
-        groups.length > 0
+        aiPanel(),
+
+        showAiGroups && groups.length > 0
           ? h("div", null,
-            h("div", { className: "jw-section-label" }, t("pickGroup")),
+            h("div", { className: "jw-section-label" }, isAi ? t("aiProposed") : t("pickGroup")),
             h("div", { className: "jw-muted jw-small", style: { marginBottom: 6 } },
-              t("pickGroupHint")),
+              isAi ? t("aiProposedHint") : t("pickGroupHint")),
             groups.map(groupCard))
-          : working === "scan" && h("div", {
+          : !isAi && working === "scan" && h("div", {
             className: "jw-muted jw-small", style: { marginTop: 10 },
           }, t("scanning")),
 
-        gaps.length > 0 && h("div", { className: "jw-chip warn", style: { marginTop: 8 } },
+        showAiGroups && gaps.length > 0 && h("div", { className: "jw-chip warn", style: { marginTop: 8 } },
           fill(t("needFields"), { labels: gaps.map((item) => item.label).join("、") })),
 
-        !oneLedger && h("div", { className: "jw-chip warn", style: { marginTop: 8 } },
+        showAiGroups && !oneLedger && h("div", { className: "jw-chip warn", style: { marginTop: 8 } },
           t("oneLedgerGroup")),
 
-        h("div", { className: "jw-footer" },
+        showAiGroups && h("div", { className: "jw-footer" },
           h("span", { className: "jw-spacer" }),
           !canCreate && h("span", { className: "jw-muted jw-small" },
             t("needOneGroup")),
@@ -3868,6 +4436,242 @@ window.__ModuleLoader__.load({
             disabled: !canCreate || !!working || !!busy,
             onClick: create,
           }, busy ? t("creating") : t("addToWorkspace"))))
+    }
+
+    /**
+     * 改已加入工作区的字段配置（v1 只改已有组的 kind + mapping）。
+     *
+     * 数据 / 文件 / 表头行不可改；保存走 `POST /tasks/config`，服务器校验并
+     * 重算派生。这里只做即时提示（缺必须字段时按钮禁用），最终以服务端为准。
+     */
+    function ConfigEdit({ api, t, task, kinds, busy, setBusy, onSaved, onCancel, onError, preset }) {
+      const labelOfKind = (id) => (kinds || []).find((item) => item.id === id)?.label || id
+      const rowsFromTask = useCallback(() => {
+        const out = []
+        for (const dataset of task?.datasets || []) {
+          for (const group of dataset.groups || []) {
+            const kind = group.kind || dataset.kind || ''
+            out.push({
+              key: group.id || `${kind}-${out.length}`,
+              id: group.id || '',
+              kind,
+              columns: Array.isArray(group.columns) ? group.columns : [],
+              mapping: { ...(group.mapping || {}) },
+              required: [], requiredLabels: [], optional: [], optionalLabels: [],
+              sources: {}, synthetic: [], autoMapping: {}, history: [],
+              loading: !!group.id, error: '',
+            })
+          }
+        }
+        return out
+      }, [task])
+      const [rows, setRows] = useState(() => (
+        Array.isArray(preset?.rows) ? preset.rows : rowsFromTask()))
+      const booted = useRef(false)
+
+      const metaFields = (value) => ({
+        required: Array.isArray(value?.required) ? value.required : [],
+        requiredLabels: Array.isArray(value?.required_labels) ? value.required_labels : [],
+        optional: Array.isArray(value?.optional) ? value.optional : [],
+        optionalLabels: Array.isArray(value?.optional_labels) ? value.optional_labels : [],
+        sources: (value?.sources && typeof value.sources === 'object') ? value.sources : {},
+        synthetic: Array.isArray(value?.synthetic) ? value.synthetic : [],
+        autoMapping: (value?.mapping && typeof value.mapping === 'object') ? value.mapping : {},
+        history: Array.isArray(value?.history) ? value.history : [],
+      })
+
+      const loadMeta = useCallback(async (row, kind) => {
+        if (!row?.id) return null
+        const data = await api.post("/map", { kind, columns: row.columns || [] })
+        const value = data.map || {}
+        if (value.ok === false) throw new Error(value.error || "字段映射读取失败")
+        return metaFields(value)
+      }, [api])
+
+      useEffect(() => {
+        if (booted.current) return
+        booted.current = true
+        let stopped = false
+        const initial = Array.isArray(preset?.rows) ? preset.rows : rowsFromTask()
+        ;(async () => {
+          for (const row of initial) {
+            if (stopped || !row.id) continue
+            try {
+              const meta = await loadMeta(row, row.kind)
+              if (stopped || !meta) continue
+              setRows((current) => current.map((item) => (
+                item.key === row.key ? { ...item, ...meta, loading: false } : item)))
+            } catch (error) {
+              if (stopped) return
+              setRows((current) => current.map((item) => (
+                item.key === row.key ? { ...item, loading: false, error: error.message } : item)))
+            }
+          }
+        })()
+        return () => { stopped = true }
+      }, [loadMeta, preset, rowsFromTask])
+
+      const patchRow = (key, patch) => setRows((current) => current.map((row) => (
+        row.key === key ? { ...row, ...patch } : row)))
+
+      const setKind = useCallback(async (row, kind) => {
+        if (!kind || kind === row.kind) return
+        patchRow(row.key, { kind, loading: true, error: "" })
+        try {
+          const meta = await loadMeta(row, kind)
+          setRows((current) => current.map((item) => (
+            item.key === row.key && item.kind === kind
+              ? { ...item, ...(meta || {}), mapping: { ...((meta && meta.autoMapping) || {}) }, loading: false }
+              : item)))
+        } catch (error) {
+          setRows((current) => current.map((item) => (
+            item.key === row.key ? { ...item, loading: false, error: error.message } : item)))
+        }
+      }, [loadMeta])
+
+      const setField = (key, field, column) => setRows((current) => current.map((row) => {
+        if (row.key !== key) return row
+        const mapping = { ...row.mapping }
+        if (column) mapping[field] = column
+        else delete mapping[field]
+        return { ...row, mapping }
+      }))
+
+      const fieldsOf = (keys, labels) => (keys || []).map((key, index) => ({
+        key, label: (labels || [])[index] || key,
+      }))
+
+      const columnsOf = (row) => {
+        const set = new Set([...(row.columns || []), ...(row.synthetic || [])])
+        for (const value of Object.values(row.mapping || {})) {
+          if (value) set.add(String(value))
+        }
+        return [...set]
+      }
+
+      const historyOfField = (row, key) => {
+        for (const item of row.history || []) {
+          const column = item?.mapping?.[key]
+          if (column && column !== row.mapping?.[key]) return String(column)
+        }
+        return ""
+      }
+
+      const fieldRow = (row, field) => {
+        const columns = columnsOf(row)
+        const current = row.mapping?.[field.key] || ""
+        const auto = row.autoMapping?.[field.key] || ""
+        const history = historyOfField(row, field.key)
+        return [
+          h("label", { key: `${field.key}-label`, className: "jw-muted jw-small" }, field.label),
+          h("div", { key: `${field.key}-ctl`, className: "jw-row" },
+            h("select", {
+              className: "jw-select",
+              value: current,
+              disabled: !!busy || row.loading,
+              onChange: (event) => setField(row.key, field.key, event.target.value),
+            },
+            h("option", { value: "" }, "—"),
+            columns.map((column) => h("option", { key: column, value: column }, column))),
+            auto && auto !== current && h("button", {
+              type: "button", className: "jw-btn jw-btn-ghost jw-btn-tiny",
+              disabled: !!busy,
+              onClick: () => setField(row.key, field.key, auto),
+            }, `${t("configAutoHint")}：${auto}`),
+            history && h("button", {
+              type: "button", className: "jw-btn jw-btn-ghost jw-btn-tiny",
+              disabled: !!busy,
+              onClick: () => setField(row.key, field.key, history),
+            }, `${t("configHistoryHint")}：${history}`)),
+        ]
+      }
+
+      const rowCard = (row) => {
+        const required = fieldsOf(row.required, row.requiredLabels)
+        const optional = fieldsOf(row.optional, row.optionalLabels)
+        const historyText = (row.history || []).map((item) => (
+          `${item.kind} · ${item.source === "ai-confirmed" ? "AI 确认" : "人工"} · ×${item.hits || 0}`))
+        return h("div", { key: row.key, className: "jw-filecard" },
+          h("div", { className: "jw-row" },
+            h(Icon, { name: KIND_ICON[row.kind] || "table", size: 15 }),
+            h("strong", null, labelOfKind(row.kind)),
+            h("span", { className: "jw-muted jw-small" },
+              `${(row.columns || []).length} ${t("cols")} · ${row.id}`),
+            h("span", { className: "jw-spacer" }),
+            h("span", { className: "jw-muted jw-small" }, t("configKind")),
+            h("select", {
+              className: "jw-select",
+              value: row.kind,
+              disabled: !!busy || row.loading,
+              onChange: (event) => setKind(row, event.target.value),
+            }, (kinds || []).map((item) => h("option", {
+              key: item.id, value: item.id,
+            }, item.label)))),
+          historyText.length > 0 && h("div", { className: "jw-ai-marks" },
+            h("span", { className: "jw-ai-mark history" },
+              fill(t("aiHistory"), { text: historyText.join("；") }))),
+          h("div", { className: "jw-config-fields" },
+            required.flatMap((field) => fieldRow(row, field)),
+            optional.flatMap((field) => fieldRow(row, field))),
+          row.error && h("div", { className: "jw-banner err", style: { marginTop: 8 } },
+            h(Icon, { name: "alert", size: 14 }), h("span", null, row.error)))
+      }
+
+      const gaps = []
+      for (const row of rows) {
+        const required = fieldsOf(row.required, row.requiredLabels)
+        for (const field of required) {
+          if (!row.mapping?.[field.key]) {
+            gaps.push(`${labelOfKind(row.kind)}：${field.label}`)
+          }
+        }
+      }
+      const canSave = rows.length > 0 && !rows.some((row) => row.loading || row.error)
+        && gaps.length === 0 && !busy
+
+      const save = async () => {
+        if (!canSave) return
+        setBusy(true)
+        onError?.("")
+        try {
+          const data = await api.post("/tasks/config", {
+            id: task.id,
+            groups: rows.map((row) => ({
+              id: row.id, kind: row.kind, mapping: row.mapping || {},
+            })),
+          })
+          await onSaved(data.task)
+        } catch (error) {
+          onError?.(`${t("configFailed")}：${error.message}`)
+        } finally {
+          setBusy(false)
+        }
+      }
+
+      return h("div", { className: "jw-card" },
+        h("header", null,
+          h("h3", null, t("configTitle")),
+          h("span", { className: "jw-muted jw-small" }, task?.name || ""),
+          h("span", { className: "jw-spacer" }),
+          h("button", {
+            className: "jw-btn jw-btn-ghost jw-btn-tiny", onClick: onCancel,
+          }, h(Icon, { name: "arrow-left", size: 14 }), t("back"))),
+        h("p", { className: "jw-muted jw-small", style: { margin: "4px 0 10px" } },
+          t("configHint")),
+        rows.length === 0
+          ? h("div", { className: "jw-banner err" },
+            h(Icon, { name: "alert", size: 15 }), h("span", null, t("configEmpty")))
+          : h("div", { className: "jw-stack" }, rows.map(rowCard)),
+        h("div", { className: "jw-config-actions" },
+          gaps.length > 0 && h("span", { className: "jw-chip warn" },
+            fill(t("needFields"), { labels: gaps.slice(0, 6).join("、") })),
+          h("span", { className: "jw-spacer" }),
+          h("button", {
+            className: "jw-btn", disabled: !!busy || rows.length === 0, onClick: onCancel,
+          }, t("cancel")),
+          h("button", {
+            className: "jw-btn jw-btn-primary", disabled: !canSave, onClick: save,
+          }, busy ? t("creating") : t("configSave"))))
     }
 
     /**
@@ -3930,7 +4734,7 @@ window.__ModuleLoader__.load({
      * 一眼看得出「这条流水喂给哪个功能」。加资料的入口收成标题右边一颗小按钮，
      * 不再单独占一格——资料最多三份，那一格大半时间是空的。
      */
-    function DatasetPanel({ t, task, kinds, busy, onAdd }) {
+    function DatasetPanel({ t, task, kinds, busy, onAdd, onAddAi, onEditConfig, configLocked }) {
       const datasets = task?.datasets || []
       const labelOf = (id) => (kinds || []).find((item) => item.id === id)?.label || id
       // 每类资料只能有一份：全都加过了就不再摆「加资料」——点进去是个所有类型
@@ -3958,7 +4762,16 @@ window.__ModuleLoader__.load({
           h(Icon, { name: KIND_ICON[item.kind] || "table", size: 16 })),
         h("span", { className: "jw-tile-body" },
           h("span", { className: "jw-tile-title" }, labelOf(item.kind)),
-          h("span", { className: "jw-datatile-meta" }, meta)))
+          h("span", { className: "jw-datatile-meta" }, meta)),
+        h("button", {
+          className: "jw-btn jw-btn-ghost jw-btn-tiny jw-datatile-edit",
+          disabled: !!busy || !!configLocked,
+          title: configLocked ? t("configLocked") : t("editConfig"),
+          onClick: (event) => {
+            event.stopPropagation()
+            onEditConfig?.(item.kind)
+          },
+        }, t("editConfig")))
       }
 
       return h("section", { className: "jw-board" },
@@ -3967,10 +4780,15 @@ window.__ModuleLoader__.load({
             datasets.length > 0 && h("span", { className: "jw-board-count" },
               fill(t("datasetCount"), { n: datasets.length }))),
           // 空工作区不摆这颗按钮：下面那条空态里的大按钮才是这一步该点的东西
-          task && datasets.length > 0 && !allTaken && h("button", {
-            className: "jw-btn jw-btn-tiny jw-board-add", disabled: !!busy,
-            onClick: () => onAdd(),
-          }, h(Icon, { name: "plus", size: 13 }), t("addDatasetBtn"))),
+          task && datasets.length > 0 && !allTaken && h(React.Fragment, null,
+            h("button", {
+              className: "jw-btn jw-btn-tiny jw-board-add", disabled: !!busy,
+              onClick: () => onAdd(),
+            }, h(Icon, { name: "upload", size: 13 }), t("uploadData")),
+            h("button", {
+              className: "jw-btn jw-btn-tiny jw-board-add", disabled: !!busy,
+              onClick: () => onAddAi?.(),
+            }, h(Icon, { name: "sparkle", size: 13 }), t("uploadAi")))),
 
         !task
           ? h("div", { className: "jw-board-empty" }, t("datasetNoTaskHint"))
@@ -3983,7 +4801,10 @@ window.__ModuleLoader__.load({
                 h("div", { className: "jw-dataempty-hint" }, t("datasetEmptyHint"))),
               h("button", {
                 className: "jw-btn jw-btn-primary", disabled: !!busy, onClick: () => onAdd(),
-              }, h(Icon, { name: "plus", size: 14 }), t("addFirstDataset")))
+              }, h(Icon, { name: "upload", size: 14 }), t("addFirstDataset")),
+              h("button", {
+                className: "jw-btn", disabled: !!busy, onClick: () => onAddAi?.(),
+              }, h(Icon, { name: "sparkle", size: 14 }), t("uploadAi")))
             : h("div", { className: "jw-grid" }, datasets.map(tile)),
 
         // 说明是注解，不是内容：一行小字垫在格子底下，不占格子
@@ -4033,11 +4854,12 @@ window.__ModuleLoader__.load({
         : (task.combo?.error ? `${t("combo")}：${task.combo.error}` : t("comboNone")))
 
       /** run chip 的图标：状态不靠颜色独扛，色弱也分得清。 */
-      const RUN_ICON = { done: "check", failed: "x", await: "bang" }
+      const RUN_ICON = { done: "check", failed: "x", await: "bang", stale: "rotate-ccw" }
 
       /** 运行状态 → chip 的语气（只影响颜色，不影响文字）。 */
-      const toneOf = (run) => {
+      const toneOf = (owner, run) => {
         if (!run) return ""
+        if (run.status === "done" && runIsStale(owner, run)) return " stale"
         if (run.status === "done") return " done"
         if (run.status === "failed") return " failed"
         if (run.status === "awaiting_review") return " await"
@@ -4117,11 +4939,12 @@ window.__ModuleLoader__.load({
               runFeatures.map((feature) => {
                 const run = task.runs[feature.id]
                 // 名字留全，状态退成一颗颜色点：完整状态在悬停里
-                const tone = toneOf(run)
+                const tone = toneOf(task, run)
+                const stale = run.status === "done" && runIsStale(task, run)
                 return h("button", {
                   key: feature.id,
                   className: `jw-runchip${tone}`,
-                  title: `${feature.name}：${statusWord(t, run.status)}`,
+                  title: `${feature.name}：${stale ? t("runStale") : statusWord(t, run.status)}`,
                   onClick: stop(() => onOpenFeature(task.id, feature.id)),
                 }, h(Icon, { name: RUN_ICON[tone.trim()] || "circle", size: 12 }), feature.name)
               })))
@@ -4189,8 +5012,9 @@ window.__ModuleLoader__.load({
       const runs = task.runs || {}
       // 硬依赖（`upstream_required`）没跑完就不能开始；软依赖（`upstream_optional`）
       // 只是"有就接"，不挡路——清洗没有对方科目也能自己跑。
+      // 旧配置跑完的结果视为过期：不算满足上游，得按新配置重跑
       const missing = (feature.upstream_required || [])
-        .filter((dep) => runs[dep]?.status !== 'done')
+        .filter((dep) => runs[dep]?.status !== 'done' || runIsStale(task, runs[dep]))
       if (missing.length) {
         const names = missing.map((dep) => (features || []).find((item) => item.id === dep)?.name || dep)
         return {
@@ -4200,6 +5024,12 @@ window.__ModuleLoader__.load({
       }
       const run = runs[feature.id]
       if (!run) return { chip: t('cardReady'), chipOn: false, disabled: false, startDisabled: false, note: '', tone: '' }
+      if (run.status === 'done' && runIsStale(task, run)) {
+        return {
+          chip: t('runStale'), chipOn: false, disabled: false, startDisabled: false,
+          note: t('runStaleHint'), tone: 'warn', stale: true,
+        }
+      }
       // 没跑完（刚建 / 在跑 / 等复核）就不要再点第二个：后端的会挡，但让按钮先说话。
       // 注意只挡「开始处理」，不挡点开这个功能——等复核时正是要进去看。
       const active = run.status === 'created' || run.status === 'running'
@@ -4645,6 +5475,24 @@ window.__ModuleLoader__.load({
         setReview(null)
       }
 
+      /** 给某个工作区走 AI 上传（整批上传 → AI 出方案 → 人确认）。 */
+      const openAi = (owner = '') => {
+        setAddTo(String(owner || ''))
+        setView('ai')
+        setJobId('')
+        setJob(null)
+        setReview(null)
+      }
+
+      /** 改某个工作区已加入资料的字段配置。 */
+      const openConfig = (owner = '') => {
+        setAddTo(String(owner || ''))
+        setView('config')
+        setJobId('')
+        setJob(null)
+        setReview(null)
+      }
+
       const head = h('div', { className: 'jw-head' },
         h('div', { className: 'jw-head-brand' },
           h('span', { className: 'jw-mark', 'aria-hidden': 'true' }, h(Icon, { name: 'table', size: 15 })),
@@ -4700,7 +5548,10 @@ window.__ModuleLoader__.load({
         body.push(h(EnvCard, { t, env, onOpen: () => setView('env') }))
         body.push(h(DatasetPanel, {
           t, task, kinds, busy,
+          configLocked: hasActiveRun(task, jobs),
           onAdd: () => (task ? openAdd(task.id) : openCreate()),
+          onAddAi: () => (task ? openAi(task.id) : openCreate()),
+          onEditConfig: () => openConfig(task?.id || ''),
         }))
         // 和资料同一块板：两行格子同宽，资料在上、功能在下，一眼对得上
         body.push(h('section', { className: 'jw-board' },
@@ -4762,6 +5613,67 @@ window.__ModuleLoader__.load({
                 setTaskId(created.id)
               }
               await loadTasks(created?.id)
+              setView('home')
+              setAddTo('')
+            },
+          }))
+        }
+      }
+
+      if (view === 'ai') {
+        const owner = tasks.find((item) => item.id === addTo) || null
+        if (!owner) {
+          body.push(h('div', { className: 'jw-card' },
+            h('header', null, h('h3', null, t('taskGone'))),
+            h('div', { className: 'jw-actions' },
+              h('button', {
+                className: 'jw-btn jw-btn-primary',
+                onClick: () => { setView('home'); setAddTo('') },
+              }, t('back')))))
+        } else {
+          body.push(h(DatasetAdd, {
+            ai: true,
+            api, t, busy, setBusy,
+            kinds, features, task: owner,
+            onCancel: () => { setView('home'); setAddTo('') },
+            onError: setError,
+            onCreated: async (created) => {
+              if (created?.id) {
+                setTasks((list) => [created, ...list.filter((item) => item.id !== created.id)])
+                setTaskId(created.id)
+              }
+              await loadTasks(created?.id)
+              setView('home')
+              setAddTo('')
+            },
+          }))
+        }
+      }
+
+      if (view === 'config') {
+        const owner = tasks.find((item) => item.id === addTo) || null
+        if (!owner) {
+          body.push(h('div', { className: 'jw-card' },
+            h('header', null, h('h3', null, t('taskGone'))),
+            h('div', { className: 'jw-actions' },
+              h('button', {
+                className: 'jw-btn jw-btn-primary',
+                onClick: () => { setView('home'); setAddTo('') },
+              }, t('back')))))
+        } else {
+          body.push(h(ConfigEdit, {
+            api, t, kinds, busy, setBusy, task: owner,
+            onCancel: () => { setView('home'); setAddTo('') },
+            onError: setError,
+            onSaved: async (updated) => {
+              if (updated?.id) {
+                setTasks((list) => [updated, ...list.filter((item) => item.id !== updated.id)])
+                setTaskId(updated.id)
+              }
+              await loadTasks(updated?.id)
+              await loadJobs()
+              setNotice(t('configSaved'))
+              setError('')
               setView('home')
               setAddTo('')
             },
@@ -4845,7 +5757,8 @@ window.__ModuleLoader__.load({
             name: (features.find((item) => item.id === id) || {}).name || id,
             run: task?.runs?.[id],
           }))
-          .find((item) => item.run?.status === 'done') || null
+          .find((item) => item.run?.status === 'done' && !runIsStale(task, item.run)) || null
+        const jobStale = !!job && job.status === 'done' && runIsStale(task, job)
         body.push(h(Detail, {
           title: currentFeature.name,
           hint: currentFeature.description,
@@ -4861,7 +5774,8 @@ window.__ModuleLoader__.load({
                 onChange: (event) => { setError(''); setNotice(''); setJobId(event.target.value) },
               },
               tabJobs.map((item) => h('option', { key: item.job_id, value: item.job_id },
-                `${statusWord(t, item.status)} · ${String(item.created_at || '').slice(5, 16)} · ${item.job_id.slice(-6)}`))))
+                `${statusWord(t, item.status)} · ${String(item.created_at || '').slice(5, 16)} · ${item.job_id.slice(-6)}`
+                + `${item.status === 'done' && runIsStale(task, item) ? ` · ${t('oldConfig')}` : ''}`))))
             : h('span', { className: 'jw-muted jw-small' }, t('noRuns')),
           h('span', { className: 'jw-spacer' }),
           // 在跑就给一个停的出口。以前只能关页面，进程还在吃 GPU。
@@ -4892,6 +5806,8 @@ window.__ModuleLoader__.load({
             h(Icon, { name: state.missingKinds ? 'info' : 'alert', size: 15 }),
             h('span', null, state.note)),
         !job && tabJobs.length > 0 && h('div', { className: 'jw-muted jw-small' }, t('empty')),
+        jobStale && h('div', { className: 'jw-banner', style: { marginBottom: 10 } },
+          h(Icon, { name: 'alert', size: 15 }), h('span', null, t('runStaleHint'))),
         job && h(JobView, {
           job, chain, review, api, t, busy,
           onDecide: decide, onWaive: waive, onWake: wake,
@@ -5103,7 +6019,8 @@ window.__ModuleLoader__.load({
       // 离线渲染测试用（浏览器里没人读它）：没有浏览器时靠它验证组件不炸。
       __internals: { Icon, ICONS, Workbench, JobView, Stages, ReviewTable, ResultPanel, EnvPanel,
         SheetPreview, SheetTable, ReportFrame, windowOf, columnLayout, textWidth, WorkspaceCreate, DatasetAdd, DatasetPanel, TaskRail, EnvCard,
-        FeatureTile, Detail, featureState, chipClass, pollDelay, DICT, translate },
+        FeatureTile, Detail, featureState, chipClass, pollDelay, runIsStale, hasActiveRun,
+        ConfigEdit, DICT, translate },
     }
   },
 })

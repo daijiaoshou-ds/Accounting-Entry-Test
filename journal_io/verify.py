@@ -30,7 +30,7 @@ from .bank import (
     apply_mapping as apply_bank_mapping,
     build_schema as build_bank_schema,
 )
-from .fields import FIELD_BY_KEY, FIELDS, FieldSpec, labels as journal_labels
+from .fields import FIELDS, FieldSpec
 from .journal import Journal, parse_dates
 from .kinds import all as all_kinds
 from .kinds import has as has_kind
@@ -286,10 +286,10 @@ def verify_group(group: Mapping[str, Any], *,
                 key))
 
     # 2) 映射列在组列 / 合成列里
-    bad_columns = []
     for key, column in mapping.items():
-        if key in specs and column not in allowed_columns:
-            bad_columns.append(f"{key}={column}")
+        # 老工作区的组没有存列名清单（columns 为空）：这一层跳过，交给下面
+        # 试读按实际表头判断；新工作区的列名来自扫描，照常硬校验。
+        if columns and key in specs and column not in allowed_columns:
             errors.append(_issue(
                 "unknown_column",
                 f"「{kind}」的映射指向了这组里没有的列：{key}={column}",
@@ -346,6 +346,8 @@ def verify_group(group: Mapping[str, Any], *,
                     key))
         sample = frame.head(int(rows))
         read_rows += len(sample)
+        if len(sample) == 0:
+            warnings.append(_issue("no_rows", f"{label} 表头下面没有读取到数据行"))
         sample_errors, sample_warnings = _check_samples(sample, mapping, kind, required)
         errors.extend(sample_errors)
         warnings.extend(sample_warnings)
@@ -354,9 +356,6 @@ def verify_group(group: Mapping[str, Any], *,
         errors.append(_issue(
             "read_failed",
             f"参与的表都读不开（{read_errors} 张），没法试读"))
-    elif read_rows == 0 and sampled:
-        warnings.append(_issue("no_rows", "表头下面没有读到数据行"))
-
     # 去重（同一字段/编码的多张表样本错误只报一次即可；这里保序去重）
     def _dedupe(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         seen = set()

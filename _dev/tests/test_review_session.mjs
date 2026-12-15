@@ -165,6 +165,15 @@ check(lastCreated.preset === 'standard',
   `preset 不存在时没有退回 profile 默认（收到 ${lastCreated.preset || '空'}）`)
 settings.reviewPreset = 'standard'
 
+// ── AI 上传唤醒：同一工作区会话复用（reviewSession），消息原样投进去 ──
+const deliveredBefore = delivered.length
+const woke = await notifier.wakeTask('task_a', repo, 'intake prompt 123')
+check(woke === true && delivered.length === deliveredBefore + 1
+  && delivered.at(-1).text === 'intake prompt 123',
+  'wakeTask 没把资料接入提示投进工作区会话')
+check(delivered.at(-1).sessionId === delivered[0].sessionId,
+  'wakeTask 开的不是工作区绑定的那个会话')
+
 rmSync(repo, { recursive: true, force: true })
 
 console.log(failures.length
