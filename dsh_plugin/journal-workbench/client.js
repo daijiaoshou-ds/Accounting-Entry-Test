@@ -382,6 +382,7 @@ window.__ModuleLoader__.load({
         aiSelectHint: '选择文件或文件夹开始一批上传；AI 只负责定类型和配字段，不会直接写入工作区。',
         aiUploading: '正在上传整批资料…',
         aiScanning: '正在识别结构…',
+        aiResuming: '正在接上上次的 AI 上传批次…',
         aiScanned: '已识别 {groups} 组 / {sheets} 张表',
         aiScanNone: '没有识别出可用的字段组；换一批文件，或取消这次上传。',
         aiScanHint: '检查扫描摘要；确认结构没问题后让 AI 配置。',
@@ -403,6 +404,13 @@ window.__ModuleLoader__.load({
         aiFromHistory: '来自历史配置',
         aiIgnoreHint: 'AI 建议忽略这一组',
         aiGroupSummary: '{cols} 列 · {sheets} 张表',
+        aiPendingProposed: '有一批 AI 方案已就绪，等你确认后才加入工作区（{n} 份文件）',
+        aiPendingAnalyzing: 'AI 正在配置上一批资料（{n} 份文件）',
+        aiPendingScanned: '上一批 AI 上传已扫描完，待让 AI 配置（{n} 份文件）',
+        aiPendingUploaded: '上一批 AI 上传还没扫描（{n} 份文件）',
+        aiPendingView: '查看方案',
+        aiPendingContinue: '继续',
+        aiPendingDiscard: '丢弃',
         editConfig: '改字段配置',
         configTitle: '改字段配置',
         configHint: '只改已有组的类型和字段映射；数据、文件与表头行不可改（换数据请新建工作区）。',
@@ -724,6 +732,7 @@ window.__ModuleLoader__.load({
         aiSelectHint: 'Pick files or a folder to start a batch; AI only proposes kind and mapping, it never writes the workspace.',
         aiUploading: 'Uploading the batch…',
         aiScanning: 'Scanning structure…',
+        aiResuming: 'Restoring the last AI upload batch…',
         aiScanned: '{groups} group(s) / {sheets} sheet(s) detected',
         aiScanNone: 'No usable field groups found — pick another batch or cancel.',
         aiScanHint: 'Review the scan summary, then ask AI to configure.',
@@ -745,6 +754,13 @@ window.__ModuleLoader__.load({
         aiFromHistory: 'from history',
         aiIgnoreHint: 'AI suggests ignoring this group',
         aiGroupSummary: '{cols} cols · {sheets} sheets',
+        aiPendingProposed: 'An AI proposal is ready — confirm it before it joins the workspace ({n} files)',
+        aiPendingAnalyzing: 'AI is configuring the last batch ({n} files)',
+        aiPendingScanned: 'The last AI upload is scanned and waiting for AI configuration ({n} files)',
+        aiPendingUploaded: 'The last AI upload has not been scanned yet ({n} files)',
+        aiPendingView: 'Review proposal',
+        aiPendingContinue: 'Continue',
+        aiPendingDiscard: 'Discard',
         editConfig: 'Edit fields',
         configTitle: 'Edit field config',
         configHint: 'Only kind and field mapping of existing groups can change; data, files and header rows stay fixed (create a new workspace to change data).',
@@ -1471,6 +1487,9 @@ window.__ModuleLoader__.load({
   background:color-mix(in srgb,var(--jw-warn) 9%,transparent);color:var(--jw-warn)}
 .jw-ai-mark.history{border-color:color-mix(in srgb,var(--jw-brand) 30%,transparent);
   background:var(--jw-brand-soft);color:var(--jw-brand)}
+.jw-pending-list{display:flex;flex-direction:column;gap:8px;margin-bottom:10px}
+.jw-pending-banner{align-items:center;gap:8px;padding:8px 12px;flex-wrap:wrap}
+.jw-pending-banner .jw-pending-text{font-size:12.5px;color:var(--jw-text);min-width:0;flex:1 1 220px}
 .jw-config-fields{display:grid;grid-template-columns:minmax(90px,1fr) minmax(160px,2fr);
   gap:6px 10px;align-items:center;margin-top:8px}
 .jw-config-fields label{font-size:12.5px;color:var(--jw-dim)}
@@ -3198,7 +3217,9 @@ window.__ModuleLoader__.load({
       const [aiPrompt, setAiPrompt] = useState(preset?.aiPrompt || "")
       const [aiState, setAiState] = useState(preset?.aiState || null)
       const [aiCopied, setAiCopied] = useState(false)
+      const [aiResuming, setAiResuming] = useState(false)
       const boot = useRef(false)
+      const resumeBoot = useRef(false)
       // 两个动作各有一个 input：文件 / 整个文件夹。按钮点它们，卡片点文件那个。
       const fileInput = useRef(null)
       const folderInput = useRef(null)
@@ -3452,6 +3473,7 @@ window.__ModuleLoader__.load({
         setAiStatus("idle")
         setAiPrompt("")
         setAiState(null)
+        setAiResuming(false)
         setStaged(null)
         setScan(null)
         setGroups([])
@@ -3459,12 +3481,14 @@ window.__ModuleLoader__.load({
 
       const closeDialog = useCallback(() => {
         if (isAi) {
-          cancelAi().finally(() => onCancel?.())
+          // 返回工作区只离开页面，不删草稿：AI 可能还在配置，或方案已就绪等确认。
+          // 首页会列出未完成批次，点「查看方案 / 继续」能原样接上；明确丢弃走「取消」。
+          onCancel?.()
         } else {
           dropUploads()
           onCancel?.()
         }
-      }, [cancelAi, dropUploads, isAi, onCancel])
+      }, [dropUploads, isAi, onCancel])
 
       const promptTextOf = () => aiPrompt || [
         `工作区「${task?.name || task?.id}」（${task?.id}）新上传了一批资料（批次 ${aiBatch}，目录 ${aiDir}）。`,
@@ -3536,6 +3560,78 @@ window.__ModuleLoader__.load({
         }))
         setGroups(next)
       }, [fetchMapMeta, groupsFromScan])
+
+      /** 从服务端草稿恢复一批 AI 上传：扫描结果、文件、状态与已就绪方案一起接上。 */
+      const loadBatchState = useCallback(async (batchId) => {
+        if (!isAi || !task?.id || !batchId) return
+        setAiResuming(true)
+        onError("")
+        try {
+          const data = await api.get("/intake/state", { task: task.id, batch: batchId })
+          let doc = data.state || {}
+          if (!doc.batch) throw new Error(t("loadFailed"))
+          setAiBatch(batchId)
+          setAiDir(doc.dir || "")
+          setStaged({ files: Array.isArray(doc.files) ? doc.files : [] })
+          setAiState(doc)
+          setAiPrompt("")
+          let scanValue = doc.scan || null
+          if (!scanValue && (doc.files || []).length) {
+            setAiStatus("scanning")
+            const scanned = await api.post("/intake/scan", { task: task.id, batch: batchId })
+            const nextDoc = scanned.state || doc
+            doc = { ...nextDoc, dir: nextDoc.dir || doc.dir || "" }
+            setAiState(doc)
+            scanValue = doc.scan || null
+          }
+          setScan(scanValue)
+          setGroups(scanValue ? groupsFromScan(scanValue, []) : [])
+          if (doc.status === "proposed" && doc.proposal) {
+            await applyProposal(doc)
+            setAiStatus("proposed")
+          } else if (doc.status === "analyzing") {
+            setAiStatus("analyzing")
+          } else if (doc.status === "error") {
+            setAiStatus("error")
+            onError(doc.error || t("aiConfigFailed"))
+          } else {
+            setAiStatus("scanned")
+          }
+        } catch (error) {
+          setAiStatus("error")
+          setAiState((current) => ({ ...(current || {}), error: error.message }))
+          onError(error.message)
+        } finally {
+          setAiResuming(false)
+        }
+      }, [api, applyProposal, groupsFromScan, isAi, onError, t, task?.id])
+
+      // 页面重开 / 切去 AI 会话再回来：草稿还在就自动接上（优先已就绪方案），
+      // 不再让「AI 已经配置完、工作区却还是空的」无处可找。
+      useEffect(() => {
+        if (!isAi || !task?.id || resumeBoot.current) return
+        if (preset?.staged || preset?.scan || preset?.aiStatus) return
+        resumeBoot.current = true
+        ;(async () => {
+          try {
+            let batchId = String(preset?.aiBatch || aiBatch || "").trim()
+            if (!batchId) {
+              const data = await api.get("/intake/pending", { task: task.id })
+              const list = Array.isArray(data.pending) ? data.pending : []
+              let hit = null
+              for (const status of ["proposed", "analyzing", "scanned", "uploaded"]) {
+                hit = list.find((item) => item.status === status) || null
+                if (hit) break
+              }
+              hit = hit || list[0] || null
+              batchId = hit ? String(hit.batch || "") : ""
+            }
+            if (batchId) await loadBatchState(batchId)
+          } catch (error) {
+            onError(error.message)
+          }
+        })()
+      }, [aiBatch, api, isAi, loadBatchState, onError, preset, task?.id])
 
       // 轮询 analyze 状态：每 2 秒问一次草稿；proposed 后停并预填，10 分钟无结果给出口。
       useEffect(() => {
@@ -4283,7 +4379,14 @@ window.__ModuleLoader__.load({
           aiCopied ? t("aiCopied") : t("aiCopyPrompt"))))
 
       const aiPanel = () => {
-        if (!isAi || aiStatus === "idle" || aiStatus === "uploading" || aiStatus === "scanning") {
+        if (!isAi) return null
+        if (aiResuming) {
+          return h("div", { className: "jw-ai-panel" },
+            h("div", { className: "jw-ai-panel-head" },
+              h(Icon, { name: "loader", size: 15, className: "spin" }),
+              h("span", { className: "jw-chip warn" }, t("aiResuming"))))
+        }
+        if (aiStatus === "idle" || aiStatus === "uploading" || aiStatus === "scanning") {
           return null
         }
         const summary = scanSummaryOf(scan)
@@ -4675,6 +4778,47 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 工作区首页提示未完成的 AI 上传批次。
+     *
+     * AI 只写草稿、不写 task.json；页面重开或切去会话再看回来时，如果首页没有
+     * 入口，就会像"AI 配置完了但工作区什么都没有"。草稿还在 uploads/b_* 里，
+     * 这里提示它并一键接回 AI 上传页；丢弃只删草稿，不影响工作区数据。
+     */
+    function IntakePendingBanner({ t, items, busy, onResume, onDiscard }) {
+      if (!Array.isArray(items) || !items.length) return null
+      const labelKey = (status) => {
+        if (status === "proposed") return "aiPendingProposed"
+        if (status === "analyzing") return "aiPendingAnalyzing"
+        if (status === "scanned") return "aiPendingScanned"
+        return "aiPendingUploaded"
+      }
+      return h("div", { className: "jw-pending-list" },
+        items.map((item) => {
+          const count = Array.isArray(item.files) ? item.files.length : 0
+          const proposed = item.status === "proposed"
+          const spinning = item.status === "analyzing"
+          return h("div", { key: item.batch, className: "jw-banner jw-pending-banner" },
+            h(Icon, {
+              name: proposed ? "sparkle" : spinning ? "loader" : "clock",
+              size: 15, className: spinning ? "spin" : "",
+            }),
+            h("span", { className: "jw-pending-text" },
+              fill(t(labelKey(item.status)), { n: count })),
+            h("span", { className: "jw-spacer" }),
+            h("button", {
+              className: "jw-btn jw-btn-tiny jw-btn-primary",
+              disabled: !!busy,
+              onClick: () => onResume?.(item.batch),
+            }, proposed ? t("aiPendingView") : t("aiPendingContinue")),
+            h("button", {
+              className: "jw-btn jw-btn-tiny jw-btn-ghost",
+              disabled: !!busy,
+              onClick: () => onDiscard?.(item.batch),
+            }, t("aiPendingDiscard")))
+        }))
+    }
+
+    /**
      * 新建工作区：先建一个**空**的，再往里加资料。
      *
      * 为什么先空着：工作区是"一次分析的隔离边界"（每个工作区绑一个复核会话），
@@ -4734,9 +4878,40 @@ window.__ModuleLoader__.load({
      * 一眼看得出「这条流水喂给哪个功能」。加资料的入口收成标题右边一颗小按钮，
      * 不再单独占一格——资料最多三份，那一格大半时间是空的。
      */
-    function DatasetPanel({ t, task, kinds, busy, onAdd, onAddAi, onEditConfig, configLocked }) {
+    function DatasetPanel({ api, t, task, kinds, busy, onAdd, onAddAi, onResumeAi,
+                            onEditConfig, onError, pendingBatches, configLocked }) {
       const datasets = task?.datasets || []
       const labelOf = (id) => (kinds || []).find((item) => item.id === id)?.label || id
+      const [pending, setPending] = useState(() => (
+        Array.isArray(pendingBatches) ? pendingBatches : []))
+      const pendingSeq = useRef(0)
+      useEffect(() => {
+        if (Array.isArray(pendingBatches)) return undefined
+        const taskId = task?.id || ""
+        if (!taskId) { setPending([]); return undefined }
+        const seq = ++pendingSeq.current
+        ;(async () => {
+          try {
+            const data = await api.get("/intake/pending", { task: taskId })
+            if (seq === pendingSeq.current) {
+              setPending(Array.isArray(data.pending) ? data.pending : [])
+            }
+          } catch {
+            if (seq === pendingSeq.current) setPending([])
+          }
+        })()
+        return undefined
+      }, [api, pendingBatches, task?.id, task?.config_rev, task?.modified_at])
+      const discardPending = useCallback(async (batch) => {
+        if (!task?.id || !batch) return
+        try {
+          await api.post("/intake/cancel", { task: task.id, batch })
+          setPending((list) => list.filter((item) => item.batch !== batch))
+        } catch (error) {
+          // 丢弃失败时把批次留在列表里，避免假装删掉了
+          onError?.(error.message)
+        }
+      }, [api, onError, task?.id])
       // 每类资料只能有一份：全都加过了就不再摆「加资料」——点进去是个所有类型
       // 都禁用的页面，等于让人对着一扇打不开的门站一会儿
       const allTaken = (kinds || []).length > 0
@@ -4789,6 +4964,12 @@ window.__ModuleLoader__.load({
               className: "jw-btn jw-btn-tiny jw-board-add", disabled: !!busy,
               onClick: () => onAddAi?.(),
             }, h(Icon, { name: "sparkle", size: 13 }), t("uploadAi")))),
+
+        h(IntakePendingBanner, {
+          t, items: pending, busy,
+          onResume: (batch) => onResumeAi?.(batch),
+          onDiscard: discardPending,
+        }),
 
         !task
           ? h("div", { className: "jw-board-empty" }, t("datasetNoTaskHint"))
@@ -5087,6 +5268,7 @@ window.__ModuleLoader__.load({
       const [kinds, setKinds] = useState([])
       // 给已有工作区加资料：记下是哪个工作区
       const [addTo, setAddTo] = useState('')
+      const [aiPick, setAiPick] = useState('')
       const [jobs, setJobs] = useState([])
       const [tasks, setTasks] = useState([])
       // 旧版本删任务留下的 .trash：页面只报个数、给一次清空，不当回收站用
@@ -5460,6 +5642,7 @@ window.__ModuleLoader__.load({
       /** 新建工作区：先起个名字，建好之后再往里加资料。 */
       const openCreate = () => {
         setAddTo('')
+        setAiPick('')
         setView('new')
         setJobId('')
         setJob(null)
@@ -5469,6 +5652,7 @@ window.__ModuleLoader__.load({
       /** 给某个工作区加资料（上传后再按组选类型）。 */
       const openAdd = (owner = '') => {
         setAddTo(String(owner || ''))
+        setAiPick('')
         setView('add')
         setJobId('')
         setJob(null)
@@ -5476,8 +5660,9 @@ window.__ModuleLoader__.load({
       }
 
       /** 给某个工作区走 AI 上传（整批上传 → AI 出方案 → 人确认）。 */
-      const openAi = (owner = '') => {
+      const openAi = (owner = '', batch = '') => {
         setAddTo(String(owner || ''))
+        setAiPick(String(batch || ''))
         setView('ai')
         setJobId('')
         setJob(null)
@@ -5487,6 +5672,7 @@ window.__ModuleLoader__.load({
       /** 改某个工作区已加入资料的字段配置。 */
       const openConfig = (owner = '') => {
         setAddTo(String(owner || ''))
+        setAiPick('')
         setView('config')
         setJobId('')
         setJob(null)
@@ -5547,10 +5733,11 @@ window.__ModuleLoader__.load({
         // 跟功能不是一回事。资料卡放在功能上面：先有资料，功能才谈得上跑。
         body.push(h(EnvCard, { t, env, onOpen: () => setView('env') }))
         body.push(h(DatasetPanel, {
-          t, task, kinds, busy,
+          api, t, task, kinds, busy, onError: setError,
           configLocked: hasActiveRun(task, jobs),
           onAdd: () => (task ? openAdd(task.id) : openCreate()),
           onAddAi: () => (task ? openAi(task.id) : openCreate()),
+          onResumeAi: (batch) => (task ? openAi(task.id, batch) : openCreate()),
           onEditConfig: () => openConfig(task?.id || ''),
         }))
         // 和资料同一块板：两行格子同宽，资料在上、功能在下，一眼对得上
@@ -5576,6 +5763,7 @@ window.__ModuleLoader__.load({
           onError: setError,
           onCancel: () => {
             setView('home')
+            setAiPick('')
             setJobId(''); setJob(null); setReview(null)
           },
           onCreated: async (created) => {
@@ -5599,13 +5787,13 @@ window.__ModuleLoader__.load({
             h('div', { className: 'jw-actions' },
               h('button', {
                 className: 'jw-btn jw-btn-primary',
-                onClick: () => { setView('home'); setAddTo('') },
+                onClick: () => { setView('home'); setAddTo(''); setAiPick('') },
               }, t('back')))))
         } else {
           body.push(h(DatasetAdd, {
             api, t, busy, setBusy,
             kinds, features, task: owner,
-            onCancel: () => { setView('home'); setAddTo('') },
+            onCancel: () => { setView('home'); setAddTo(''); setAiPick('') },
             onError: setError,
             onCreated: async (created) => {
               if (created?.id) {
@@ -5615,6 +5803,7 @@ window.__ModuleLoader__.load({
               await loadTasks(created?.id)
               setView('home')
               setAddTo('')
+              setAiPick('')
             },
           }))
         }
@@ -5628,14 +5817,15 @@ window.__ModuleLoader__.load({
             h('div', { className: 'jw-actions' },
               h('button', {
                 className: 'jw-btn jw-btn-primary',
-                onClick: () => { setView('home'); setAddTo('') },
+                onClick: () => { setView('home'); setAddTo(''); setAiPick('') },
               }, t('back')))))
         } else {
           body.push(h(DatasetAdd, {
             ai: true,
+            preset: aiPick ? { aiBatch: aiPick } : undefined,
             api, t, busy, setBusy,
             kinds, features, task: owner,
-            onCancel: () => { setView('home'); setAddTo('') },
+            onCancel: () => { setView('home'); setAddTo(''); setAiPick('') },
             onError: setError,
             onCreated: async (created) => {
               if (created?.id) {
@@ -5645,6 +5835,7 @@ window.__ModuleLoader__.load({
               await loadTasks(created?.id)
               setView('home')
               setAddTo('')
+              setAiPick('')
             },
           }))
         }
@@ -5658,12 +5849,12 @@ window.__ModuleLoader__.load({
             h('div', { className: 'jw-actions' },
               h('button', {
                 className: 'jw-btn jw-btn-primary',
-                onClick: () => { setView('home'); setAddTo('') },
+                onClick: () => { setView('home'); setAddTo(''); setAiPick('') },
               }, t('back')))))
         } else {
           body.push(h(ConfigEdit, {
             api, t, kinds, busy, setBusy, task: owner,
-            onCancel: () => { setView('home'); setAddTo('') },
+            onCancel: () => { setView('home'); setAddTo(''); setAiPick('') },
             onError: setError,
             onSaved: async (updated) => {
               if (updated?.id) {
@@ -5676,6 +5867,7 @@ window.__ModuleLoader__.load({
               setError('')
               setView('home')
               setAddTo('')
+              setAiPick('')
             },
           }))
         }
@@ -6020,7 +6212,7 @@ window.__ModuleLoader__.load({
       __internals: { Icon, ICONS, Workbench, JobView, Stages, ReviewTable, ResultPanel, EnvPanel,
         SheetPreview, SheetTable, ReportFrame, windowOf, columnLayout, textWidth, WorkspaceCreate, DatasetAdd, DatasetPanel, TaskRail, EnvCard,
         FeatureTile, Detail, featureState, chipClass, pollDelay, runIsStale, hasActiveRun,
-        ConfigEdit, DICT, translate },
+        ConfigEdit, IntakePendingBanner, DICT, translate },
     }
   },
 })

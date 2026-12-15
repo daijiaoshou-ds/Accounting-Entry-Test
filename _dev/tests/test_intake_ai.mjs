@@ -299,7 +299,8 @@ const run = async () => {
   check(/^b_[a-z0-9]{8}$/.test(opened.batch), `batch 格式不对：${opened.batch}`)
   check(existsSync(join(opened.dir, '.intake.json')), 'open 没建草稿 .intake.json')
   let draft = await intake.state(null, { task: aiTask.id, batch: opened.batch })
-  check(draft.status === 'uploaded' && Array.isArray(draft.files) && draft.files.length === 0,
+  check(draft.status === 'uploaded' && Array.isArray(draft.files) && draft.files.length === 0
+    && draft.dir === opened.dir,
     `open 草稿状态不对：${JSON.stringify(draft)}`)
 
   const uploadData = readFileSync(book)
@@ -356,7 +357,8 @@ const run = async () => {
   const promptText = notifyCalls[0]?.[2] || ''
   check(promptText.includes('AI 上传测试') && promptText.includes(opened.batch)
     && promptText.includes('journal_intake_brief') && promptText.includes('journal_intake_submit')
-    && promptText.includes('不要改工作区') && promptText.includes(opened.dir),
+    && promptText.includes('不要改工作区') && promptText.includes(opened.dir)
+    && promptText.includes('加入工作区'),
   `ask prompt 缺关键信息：${promptText}`)
   draft = await intake.state(null, { task: aiTask.id, batch: opened.batch })
   check(draft.status === 'analyzing' && draft.asked_at, 'ask 后草稿状态不对')
@@ -435,6 +437,8 @@ const run = async () => {
     { group_id: scanGroupId, kind: 'ledger', mapping: HEADER_MAPPING, note: '8 列序时账' },
   ])
   check(accepted.ok === true && accepted.accepted === true
+    && accepted.pending_confirmation === true
+    && String(accepted.next || '').includes('加入工作区')
     && accepted.groups?.[0]?.kind === 'ledger' && Array.isArray(accepted.warnings),
   `submit 通过回执不对：${JSON.stringify(accepted)}`)
   draft = await intake.state(null, { task: aiTask.id, batch: opened.batch })
@@ -444,6 +448,12 @@ const run = async () => {
   `submit 后草稿不对：${JSON.stringify({status: draft.status, proposal: draft.proposal, validation: draft.validation})}`)
   const libAfterAccept = existsSync(libraryFile()) ? readFileSync(libraryFile(), 'utf8') : ''
   check(libAfterAccept === libBeforeSubmit, 'submit 通过只写草稿，不该写沉淀库')
+  // 页面重开要靠 pending 找回 proposed 批次；state 要带目录供恢复时拼 prompt
+  const pendingAfter = await intake.pending(null, { task: aiTask.id })
+  const proposedPending = pendingAfter.find((item) => item.batch === opened.batch) || {}
+  check(proposedPending.status === 'proposed' && proposedPending.dir === opened.dir
+    && proposedPending.files?.[0] === '混排字段.xlsx',
+  `pending 没带可恢复的 proposed 批次：${JSON.stringify(pendingAfter)}`)
   let resubmitError = ''
   try {
     await intake.submit(null, {
@@ -661,13 +671,15 @@ with pd.ExcelWriter(sys.argv[1]) as w:
   const stateRoute = await routeCall('/intake/state', {
     method: 'GET', query: `?task=${httpTask.id}&batch=${routeBatch}`,
   })
-  check(stateRoute.status === 200 && stateRoute.data.state?.batch === routeBatch,
+  check(stateRoute.status === 200 && stateRoute.data.state?.batch === routeBatch
+    && typeof stateRoute.data.state?.dir === 'string' && stateRoute.data.state.dir.includes(routeBatch),
     `GET /intake/state 不对：${stateRoute.status}`)
   const pendingRoute = await routeCall('/intake/pending', {
     method: 'GET', query: `?task=${httpTask.id}`,
   })
   check(pendingRoute.status === 200
-    && pendingRoute.data.pending?.some((item) => item.batch === routeBatch),
+    && pendingRoute.data.pending?.some((item) => item.batch === routeBatch
+      && typeof item.dir === 'string' && item.dir.includes(routeBatch)),
   `GET /intake/pending 不对：${pendingRoute.status}`)
   const askRoute = await routeCall('/intake/ask', {
     body: { task: httpTask.id, batch: routeBatch },

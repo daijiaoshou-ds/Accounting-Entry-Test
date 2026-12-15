@@ -710,6 +710,40 @@ const emptyPanelAi = render(React.createElement(I.DatasetPanel, {
 check(emptyPanelAi.includes('AI 上传') && emptyPanelAi.includes('加第一份资料'),
   '空工作区没有两个入口（上传资料 + AI 上传）')
 
+// ── ⑨b 首页恢复未完成的 AI 上传批次（切会话/刷新后不再像什么都没发生）──
+const pendingPanel = render(React.createElement(I.DatasetPanel, {
+  api, t, task: emptyTask, kinds, busy: false, onError() {},
+  pendingBatches: [{
+    batch: 'b_330943ea', status: 'proposed',
+    files: ['流水1.xlsx', '流水2.xlsx'], created_at: '', updated_at: '',
+  }],
+  onAdd() {}, onAddAi() {}, onResumeAi() {}, onEditConfig() {},
+}))
+check(pendingPanel.includes('有一批 AI 方案已就绪，等你确认后才加入工作区（2 份文件）'),
+  '首页没提示待确认的 AI 方案')
+check(pendingPanel.includes('查看方案') && pendingPanel.includes('丢弃'),
+  '待确认 AI 方案缺查看/丢弃入口')
+const pendingBanner = render(React.createElement(I.IntakePendingBanner, {
+  t, busy: false,
+  items: [
+    { batch: 'b_1', status: 'proposed', files: ['a.xlsx'] },
+    { batch: 'b_2', status: 'analyzing', files: ['b.xlsx', 'c.xlsx'] },
+    { batch: 'b_3', status: 'scanned', files: ['d.xlsx'] },
+  ],
+}))
+check(pendingBanner.includes('有一批 AI 方案已就绪')
+  && pendingBanner.includes('AI 正在配置上一批资料（2 份文件）')
+  && pendingBanner.includes('上一批 AI 上传已扫描完，待让 AI 配置')
+  && pendingBanner.includes('查看方案') && pendingBanner.includes('继续'),
+  '未完成 AI 批次横幅的状态/按钮不全')
+const aiReopen = render(React.createElement(I.DatasetAdd, {
+  ai: true, api, t, kinds, features, task: emptyTask,
+  preset: { aiBatch: 'b_330943ea' },
+  onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
+}))
+check(aiReopen.includes('AI 上传资料') && aiReopen.includes('选择文件'),
+  'AI 页带着批次号重开时白屏')
+
 // ── ⑩ 配置过期：旧 config_rev 的完成运行显示「需重跑」，不满足上游 ──
 const staleTask = {
   ...tasks[0], config_rev: 2,

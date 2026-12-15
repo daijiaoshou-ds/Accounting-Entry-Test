@@ -212,7 +212,8 @@ export function createIntake({ settings, notify, tasks }) {
       '请用 journal_intake_brief 拿字段组、字段契约和建议映射；需要时可自己读目录里的原始文件'
         + '（任何工具都行）。判断每组的 kind（ledger/bank/purchase/ignore）并配好 mapping，'
         + '再用 journal_intake_submit 提交。',
-      '只提交草稿，不要改工作区/不要调用保存；用户在页面上点「加入工作区」。',
+      '只提交草稿，不要改工作区/不要调用保存；提交成功后提醒用户：回到审计工作台该工作区的'
+        + '「AI 上传」页确认方案并点「加入工作区」，资料才会进入工作区。',
       '契约表达不了、缺必须字段或表头不自洽的，说明原因并保留问题，不要硬配。',
     ].join('\n')
   }
@@ -249,12 +250,10 @@ export function createIntake({ settings, notify, tasks }) {
     return woke ? { woke: true } : { woke: false, prompt }
   }
 
-  function state(agent, { task, batch } = {}) {
-    return (async () => {
-      const ctx = await ctxFor(agent)
-      const { draft } = loadBatch(ctx.jobs, task, batch)
-      return draft
-    })()
+  async function state(agent, { task, batch } = {}) {
+    const ctx = await ctxFor(agent)
+    const { dir, draft } = loadBatch(ctx.jobs, task, batch)
+    return { ...draft, dir }
   }
 
   async function pending(agent, { task } = {}) {
@@ -274,6 +273,8 @@ export function createIntake({ settings, notify, tasks }) {
           status: String(draft.status || 'uploaded'),
           files: (draft.files || []).map((item) => item.name),
           created_at: String(draft.created_at || ''),
+          updated_at: String(draft.updated_at || ''),
+          dir,
         })
       } catch {
         // 半截/损坏的草稿不挡列表
@@ -487,6 +488,8 @@ export function createIntake({ settings, notify, tasks }) {
     return {
       ok: true,
       accepted: true,
+      pending_confirmation: true,
+      next: '方案已写入草稿，尚未加入工作区；请回到审计工作台该工作区的「AI 上传」页确认方案并点「加入工作区」。',
       groups: proposalGroups.map((group) => ({
         group_id: group.group_id,
         kind: group.kind,
