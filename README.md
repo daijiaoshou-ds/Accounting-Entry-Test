@@ -13,7 +13,7 @@
 > 💡 不懂代码也没关系：在 DSH 里 **插件 → 添加插件** 输入 `dsh-auditor` 装上（发布在 npm），
 > 再到「审计工作台」页签点「环境配置」，点「一键安装」，就有能跑的引擎了。
 >
-> 🧭 装哪个目录、模块之间谁依赖谁，看 [`INSTALL.md`](INSTALL.md)。
+> 🧭 源码装要哪些目录、模块之间谁依赖谁，看下面的「🚀 快速开始 · 方式二」与「📁 项目结构」。
 > 旧的 Streamlit、FastAPI + React、3.0 打包版都已归档到 `_archive/`（见其 README）。
 
 ---
@@ -140,6 +140,11 @@ modelscope download daijiaoshou/hajishou-V2.0 --local_dir core/nn/_storage
 python -c "from core.nn.model_loader import resolve_model_dir; print(resolve_model_dir('BAAI/bge-large-zh-v1.5'))"
 ```
 
+> 源码手动装时，只有这些目录参与运行：`core/`、`features/`、`journal_io/`、
+> `accounting_domain/`、`jobflow/`（必装）与 `dsh_plugin/journal-workbench/`（要用工作台才装）；
+> `tools/train/` 只有要重训才用；`_archive/`（旧界面与旧打包）、`_dev/`（测试与开发脚本）、
+> `case/`（示例账）都不参与运行，不用装。
+
 > 只想把插件分给别人：一句话就够——「DSH 里 插件 → 添加插件，输入 `dsh-auditor`」。
 > 联网装不上时再给 [dsh-auditor](https://github.com/daijiaoshou-ds/dsh-auditor) 这个 git 地址
 > （`github:daijiaoshou-ds/dsh-auditor`，只有装配产物），或者直接传 `dist/dsh-auditor-<版本>.zip`，
@@ -213,6 +218,9 @@ plugin_manager install_bundle
 改 Host 代码（`src/*.js`）要关一次再开插件；改 `client.js` 刷新页面即可。
 细节见 [`dsh_plugin/journal-workbench/README.md`](dsh_plugin/journal-workbench/README.md)。
 
+> 开发版（本仓库 `dsh_plugin/journal-workbench`）与 npm 包版（`dsh-auditor`）的
+> `journal_*` 工具**同名，不要同时开**。
+
 **账务四个功能属于一条功能线，共用一个 Run。** 顺序是「对方科目分析 → 序时账清洗 →
 现金流量表 / 会计分录测试」，Run 按 `upstream_required` 自动补前置，不用先手工跑上游：
 
@@ -280,9 +288,9 @@ journal export  <run_id> --dest 输出目录
 银行流水核对在这份账之外再读一份流水；命令行直接给文件、没配过账时仍旧当场解析。
 
 待办里每条都带「分录」（整张凭证按科目+方向聚合）——判业务桶看的是对方科目，
-只给"一个科目 + 一个金额"判不出来。判断口径、常见判错模式、分批与出错处理见
-**[`AGENT_PLAYBOOK.md`](AGENT_PLAYBOOK.md)**；分层设计见
-`docs/design/architecture_v5.md` §3.8。
+只给"一个科目 + 一个金额"判不出来。复核时的判断口径、常见判错模式在
+`features/<功能>/review-guide.md`（复核会话被叫醒时整份发给它）；出错处理与
+收尾汇报见下面「排障与交付」。分层设计见 `docs/design/architecture_v5.md` §3.8。
 
 ### 在插件里用
 
@@ -367,6 +375,29 @@ journal report <run_id>         # 匹配数、AI 指认、两侧未匹配、产�
 旧的小工具集（Excel 提取 / 文件整理 / 格式互转 / PDF 索引与合并）已随 Streamlit
 界面移入 `_archive/legacy-streamlit/other_tools/`，不再随主流程安装。
 
+### 排障与交付
+
+**复核只在「停在复核位」时发生**：不写进 decisions 的条目保持模型原判
+（`entry_test` 例外——不写 = 未复核，线索仍留在报告里）。出错时照下表处理：
+
+| 现象 | 处理 |
+|---|---|
+| `status: failed` | 看输出里的 error；让用户在页签点"重试"，或 `journal resume <run_id>` |
+| `journal_submit` 返回 rejected | 读 `reason`：取值不合法 / 不在本轮待办 / 缺 key |
+| 一直被驳回 | `journal_next` 确认当前 key 与 value_enum（可能上一轮已经交过） |
+| 待办里没有「分录」字段 | 旧格式的 request，`resume` 一次会重新生成 |
+| 页面上显示「进程已中断」 | 后台进程没了（被中止过、应用重启过）：点"重试"从断点继续，或"中止"后重新开始 |
+| 开始处理被挡："已经有一个没跑完的运行" | 这份账上这个功能还在跑/等复核；先处理那个运行（中止或复核完） |
+| 收不到叫醒提醒 | 任务是在别的会话发起的（或命令行起的），没人可叫；让用户点「叫 AI 复核」 |
+| 提醒里的条数已经对不上 | 提醒是排队投递的，可能已经跑完/被别人交了——以 `journal_next` 为准 |
+
+**复核完交给用户什么**（`journal_report` 的结果里都有，但不要只贴 JSON）：
+
+1. 规模：多少凭证 / 多少分录行
+2. 复核了什么：改了几条、依据是什么（典型 2–3 例）；`entry_test` 说拒了几条误报
+3. 剩下的不确定：多少条标了「需复核」/「未复核」/「疑似」，集中在哪类
+4. 产物在哪：文件路径 + 几张表（用户可以从页签直接下载）
+
 ---
 
 ## 📁 项目结构
@@ -375,8 +406,6 @@ journal report <run_id>         # 匹配数、AI 指认、两侧未匹配、产�
 ├── journal.py                  # 命令行入口（薄壳，实现在 jobflow/cli.py）
 ├── journal.bat                 # Windows 包装
 ├── README.md                   # 项目简介
-├── INSTALL.md                  # 装哪个目录、装什么（给 AI 的防呆说明）
-├── AGENT_PLAYBOOK.md           # ★ AI 复核操作手册（给 agent 看的那份）
 ├── requirements.txt            # 基础依赖（功能版）
 ├── requirements-nn.txt         # NN 推理依赖（模型版）
 ├── requirements-train.txt      # 训练依赖（训练版）

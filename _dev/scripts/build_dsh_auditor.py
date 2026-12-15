@@ -32,7 +32,7 @@ VERSION = "0.1.11"
 # 运行时引擎：只拷这些（`dsh_plugin` 自己的 JS 不重复拷，`_dev`/`case`/`_archive`
 # 与业务无关，`training_case` 是客户真账，绝对不能进包）
 ENGINE_DIRS = ("core", "features", "journal_io", "accounting_domain", "jobflow")
-ENGINE_FILES = ("journal.py", "requirements.txt", "requirements-nn.txt", "AGENT_PLAYBOOK.md")
+ENGINE_FILES = ("journal.py", "requirements.txt", "requirements-nn.txt")
 SKIP_DIRS = {"__pycache__", ".pytest_cache"}
 SKIP_TOP = {"_storage", "models"}          # 模型与训练缓存：运行时按需下载
 

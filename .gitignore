@@ -66,7 +66,7 @@ docs/review/
 # ==================== NN 模型与训练产物 ====================
 # 基础模型缓存（BGE，1.6G）与交付物/训练数据（1.9G）：本地产物，不进 git。
 # 交付物四件（fine_tuned/ + finance_classifier.pt + 两个 index json）由
-# tools/train/ 训练产出，或按 INSTALL.md 从 ModelScope 下载。
+# tools/train/ 训练产出，或按 README「🧠 模型下载」从 ModelScope 下载。
 core/nn/models/
 core/nn/_storage/
 *.pt

@@ -218,7 +218,7 @@ journal_next     job_id=...            → 下一批 / 已完成
 journal_report   job_id=...            → 结果摘要 + 产物路径
 ```
 
-判据细节在项目根的 `AGENT_PLAYBOOK.md`。
+判据细节在 `features/<功能>/review-guide.md`——复核会话被叫醒时会整份发给它。
 
 ## 自动交接（M3）
 
