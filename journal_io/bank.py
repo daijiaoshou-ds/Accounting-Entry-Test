@@ -42,6 +42,13 @@ PREAMBLE_ACCOUNT = "账号(标题区)"
 # 交易方要按收支方向取（来账取付款人、往账取收款人）时用的保留列名。
 PARTY_BY_DIRECTION = "对方名称(按方向)"
 
+# 合成列：原表里没有、映射可以指向、读表时由程序兑现的列。
+# 工作区保存前会校验「映射指向的列必须在表里」——这些合成列要单独放行，
+# 否则映射里的 `账号(标题区)` / `收入金额(折算)` 会被当成不存在的列拒掉。
+SYNTHETIC_COLUMNS: Tuple[str, ...] = (
+    PREAMBLE_ACCOUNT, DERIVED_INCOME, DERIVED_EXPENSE, PARTY_BY_DIRECTION,
+)
+
 # 表头区里"账号"标签的写法 / 不能算账号的写法。
 # 「账号名称」「户名」「对方账号」「付款人账号」都在排除里：它们带的是名字或别人的账号。
 _ACCOUNT_LABELS: Tuple[str, ...] = (

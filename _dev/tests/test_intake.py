@@ -13,6 +13,8 @@
 用法：
     venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_intake.py
 """
+import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -513,6 +515,33 @@ def check_direction_hints():
               f"组级方向提示没汇总：{group.get('direction')}")
         check((group.get("party") or {}).get("income") == "付款人名称",
               f"组级交易方提示没汇总：{group.get('party')}")
+
+        # 页面「选类型 → 配映射」走的是 `journal map`：把扫描到的账号/方向/交易方
+        # 提示一起送进去，映射会落到合成列（账号(标题区) / 收入金额(折算) …）；
+        # 返回里的 synthetic 让工作区保存的列校验放行这些合成列。
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(ROOT / "journal.py"), "map",
+             "--kind", "bank",
+             "--columns", json.dumps(item["columns"], ensure_ascii=False),
+             "--account", json.dumps(item["account"], ensure_ascii=False),
+             "--direction", json.dumps(item["direction"], ensure_ascii=False),
+             "--party", json.dumps(item["party"], ensure_ascii=False),
+             "--pretty"],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8")
+        check(proc.returncode == 0, f"journal map 失败：{proc.stderr[-300:]}")
+        mapped = json.loads(proc.stdout) if proc.returncode == 0 else {}
+        mapping = mapped.get("mapping") or {}
+        check(mapping.get("account") == J.PREAMBLE_ACCOUNT,
+              f"表头区账号没落到合成列：{mapping}")
+        check(mapping.get("income") == J.DERIVED_INCOME
+              and mapping.get("expense") == J.DERIVED_EXPENSE,
+              f"收支没落到折算列：{mapping}")
+        check(mapping.get("counterparty") == J.PARTY_BY_DIRECTION,
+              f"交易方没落到按方向取：{mapping}")
+        check(not mapped.get("missing"),
+              f"给了提示以后不该还缺必须字段：{mapped.get('missing')}")
+        check(set(J.SYNTHETIC_COLUMNS) <= set(mapped.get("synthetic") or []),
+              f"map 输出没带齐合成列，保存门槛会把这些列拒掉：{mapped.get('synthetic')}")
 
 
 def check_nfkc_grouping():

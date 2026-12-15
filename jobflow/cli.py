@@ -494,7 +494,10 @@ def cmd_map(args) -> Dict[str, Any]:
            "required_labels": label_of(required),
            "optional": list(optional),
            "optional_labels": label_of(optional),
-           "missing_labels": label_of(value.get("missing") or [])}
+           "missing_labels": label_of(value.get("missing") or []),
+           # 映射可以指向的合成列（不在原表列里，读表时兑现）。
+           # 工作区保存的列校验要放行这些，不能当成"指向了不存在的列"。
+           "synthetic": list(journal_io.SYNTHETIC_COLUMNS) if bank_kind else []}
     if sources:
         out["sources"] = sources
         # 老页面（没刷新的）还读这个键

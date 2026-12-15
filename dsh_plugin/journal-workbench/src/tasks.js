@@ -627,9 +627,13 @@ export function createTasks({ settings }) {
     const value = await mapColumns(settings.pythonFor(repo), repo, group.kind, group.columns)
     if (value.ok === false) throw new Error(value.error || '字段映射校验失败')
     const columns = new Set(group.columns || [])
+    // 合成列（账号(标题区) / 收入金额(折算) / 对方名称(按方向) …）不在原表
+    // 列里，读表时才兑现；/map 把它们列在 synthetic 里，别当成不存在的列拒掉。
+    const synthetic = new Set((value.synthetic || []).map(String))
     const mapping = group.mapping || {}
     const bad = Object.entries(mapping)
-      .filter(([, column]) => !columns.has(String(column)))
+      .filter(([, column]) => !columns.has(String(column))
+        && !synthetic.has(String(column)))
     if (bad.length) {
       throw new Error(`「${group.kind}」的映射指向了这组里没有的列：`
         + bad.map(([key, column]) => `${key}=${column}`).join('、'))

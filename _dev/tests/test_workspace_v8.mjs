@@ -328,6 +328,133 @@ print(len(pd.read_parquet(sys.argv[1])))
     `列名不同该拒绝且不做语义合并：${cross}`)
   check(readdirSync(join(jobs, '.tasks')).length === beforeTasks,
     '跨表头被拒后目录没删')
+
+  // ⑪ 映射指向合成列（账号(标题区) / 收入金额(折算) / 支出金额(折算) /
+  // 对方名称(按方向)）：这些列原表里没有、读表时才兑现，保存门槛必须放行，
+  // 且整条链（保存 → 起跑 → 合并）要能兑现出账号、收支和交易方。
+  const synthBook = join(work, '来账往账.xlsx')
+  const synthBuilt = spawnSync(PYTHON, ['-X', 'utf8', '-c', `
+import sys
+import pandas as pd
+rows = [
+    ["某银行流水"],
+    ["查询账号", "621700001"],
+    [None, None],
+    ["交易日期", "交易类型", "交易金额", "付款人名称", "收款人名称"],
+    ["2025-01-03", "来账", 1000, "甲公司", "本公司"],
+    ["2025-01-04", "往账", 200, "本公司", "乙公司"],
+    ["2025-01-05", "往账", 50, "本公司", ""],
+]
+pd.DataFrame(rows).to_excel(sys.argv[1], sheet_name="流水", index=False, header=False)
+`, synthBook], { cwd: REPO, encoding: 'utf8' })
+  check(synthBuilt.status === 0, `造来账往账文件失败：${synthBuilt.stderr?.slice(-400)}`)
+  const synthScan = await ops.scanRaw({
+    files: [{ path: synthBook, name: '来账往账.xlsx' }],
+  }, null)
+  const synthSheet = (synthScan.sheets || [])[0] || {}
+  const synthGroup = (synthScan.groups || [])[0] || {}
+  check(synthSheet.account?.value === '621700001',
+    `表头区账号没扫出来：${JSON.stringify(synthSheet.account)}`)
+  const synthMap = await ops.mapRaw({
+    kind: 'bank', columns: synthGroup.columns,
+    account: (synthGroup.accounts || []).length === 1 ? synthGroup.accounts[0] : '',
+    direction: synthGroup.direction, party: synthGroup.party,
+  }, null)
+  check(synthMap.mapping?.account === '账号(标题区)',
+    `账号映射没落到合成列：${JSON.stringify(synthMap.mapping)}`)
+  check(synthMap.mapping?.income === '收入金额(折算)'
+    && synthMap.mapping?.expense === '支出金额(折算)',
+  `收支映射没落到折算列：${JSON.stringify(synthMap.mapping)}`)
+  check(synthMap.mapping?.counterparty === '对方名称(按方向)',
+    `交易方映射没落到按方向取：${JSON.stringify(synthMap.mapping)}`)
+  check((synthMap.synthetic || []).includes('账号(标题区)'),
+    `/map 输出没带 synthetic 放行清单：${JSON.stringify(synthMap.synthetic)}`)
+
+  const synthSheets = sheetsOfGroup(synthScan, synthGroup).map((item) => ({
+    file: synthBook, name: item.sheet, header_row: item.header_row,
+    header_rows: item.header_rows, include: true, columns: item.columns,
+  }))
+  let synthTask = null
+  let synthError = ''
+  try {
+    synthTask = await tasks.save(null, {
+      name: '合成列',
+      groups: [{ kind: 'bank', signature: synthGroup.signature,
+                 columns: synthGroup.columns, mapping: synthMap.mapping,
+                 sheets: synthSheets }],
+    })
+  } catch (error) {
+    synthError = error.message
+  }
+  check(synthTask, `映射指向合成列时保存被拒了：${synthError}`)
+  if (synthTask) {
+    const synthBank = (synthTask.datasets || []).find((item) => item.kind === 'bank')
+    check(synthBank?.groups?.[0]?.mapping?.account === '账号(标题区)',
+      `保存后字段组没带合成列映射：${JSON.stringify(synthBank?.groups?.[0]?.mapping)}`)
+    const synthInputs = (synthTask.datasets || []).flatMap((item) => (item.files || []).map((file) => ({
+      role: item.kind, file: file.file, options: file.options,
+    })))
+    const synthMerge = await ops.startRaw({
+      feature: 'bank_merge', task: synthTask.id, inputs: synthInputs,
+      bank_groups: synthBank.groups,
+    }, null)
+    const synthStatePath = join(jobs, '.tasks', synthTask.id, 'jobs', synthMerge.job_id,
+      'features', 'bank_merge', 'state.json')
+    const synthProc = spawnSync(PYTHON, ['-X', 'utf8', 'journal.py', 'resume', synthMerge.job_id],
+      { cwd: REPO, env, encoding: 'utf8' })
+    check(synthProc.status === 0, `合成列合并 resume 失败：${synthProc.stderr?.slice(-400)}`)
+    const synthState = JSON.parse(readFileSync(synthStatePath, 'utf8'))
+    check(synthState.status === 'done',
+      `合成列合并该跑完：${synthState.status} ${synthState.error || ''}`)
+    const facts = synthState.stages?.read?.facts || {}
+    check(facts.rows === 3, `合成列合并该读 3 行：${facts.rows}`)
+    check(facts.bad_dates === 0, `合成列合并不该有解析不出的日期：${facts.bad_dates}`)
+    const stored = facts.per_sheet?.[0] || {}
+    check(stored.account_source?.value === '621700001',
+      `表头区账号没兑现：${JSON.stringify(stored.account_source)}`)
+    check(stored.direction_source?.column === '交易类型',
+      `收支方向没兑现：${JSON.stringify(stored.direction_source)}`)
+    check(stored.party_source?.income === '付款人名称',
+      `交易方按方向取没兑现：${JSON.stringify(stored.party_source)}`)
+    const mergedPath = join(jobs, '.tasks', synthTask.id, 'jobs', synthMerge.job_id,
+      'features', 'bank_merge', 'out', 'read', 'merged.parquet')
+    const probe = spawnSync(PYTHON, ['-X', 'utf8', '-c', `
+import json, sys, pandas as pd
+df = pd.read_parquet(sys.argv[1])
+print(json.dumps({
+    "rows": len(df),
+    "accounts": sorted({str(x) for x in df["account"].tolist()}),
+    "income": float(df["income"].sum()),
+    "expense": float(df["expense"].sum()),
+    "party": ["" if pd.isna(x) else str(x) for x in df["party"].tolist()],
+    "dates": [str(x)[:10] for x in df["date"].tolist()],
+}, ensure_ascii=False))
+`, mergedPath], { cwd: REPO, encoding: 'utf8' })
+    check(probe.status === 0, `读合并结果失败：${probe.stderr?.slice(-300)}`)
+    const got = probe.status === 0 ? JSON.parse(probe.stdout.trim()) : {}
+    check(got.rows === 3, `合并结果该 3 行：${got.rows}`)
+    check(JSON.stringify(got.accounts) === JSON.stringify(['621700001']),
+      `合并结果的账号不对：${JSON.stringify(got.accounts)}`)
+    check(got.income === 1000 && got.expense === 250,
+      `合并结果的收入/支出不对：${got.income}/${got.expense}`)
+    check(JSON.stringify(got.party) === JSON.stringify(['甲公司', '乙公司', '']),
+      `合并结果的交易方不对：${JSON.stringify(got.party)}`)
+    check(got.dates?.[0] === '2025-01-03', `合并结果的日期不对：${JSON.stringify(got.dates)}`)
+  }
+  // 合成列放行不等于放开校验：指向表里真没有的列仍然要拒
+  let badColumn = ''
+  try {
+    await tasks.save(null, {
+      name: '坏列',
+      groups: [{ kind: 'bank', signature: synthGroup.signature,
+                 columns: synthGroup.columns,
+                 mapping: { ...synthMap.mapping, summary: '并不存在的列' },
+                 sheets: synthSheets }],
+    })
+  } catch (error) {
+    badColumn = error.message
+  }
+  check(badColumn.includes('没有的列'), `指向不存在列的映射该照旧拒绝：${badColumn}`)
 }
 
 run().then(() => {
