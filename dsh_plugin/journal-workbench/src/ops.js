@@ -529,13 +529,21 @@ export function createOps(settings, runner, notifier, tasks) {
   }
 
   /** 一个任务的完整视图：状态、阶段链、下一步、在跑进度、产物。 */
-  async function jobView({ job_id }, agent) {
+  async function jobView({ job_id, feature }, agent) {
     const jobId = String(job_id || '').trim()
     const ctx = await ctxFor(agent)
-    const state = readState(ctx.jobs, jobId)
+    const state = readState(ctx.jobs, jobId, feature)
     if (!state) throw new JournalError(`找不到任务 ${jobId}（目录 ${ctx.jobs}）`)
     const status = state.status || 'created'
     const dir = findJobDir(ctx.jobs, jobId) || join(ctx.jobs, jobId)
+    // 功能线多功能的 Run 里，指定了看哪个功能就只给这个功能的产物
+    // （上游的合并结果不属于「银行流水匹配」页；下载接口仍能按完整 key 取）
+    const plan = Array.isArray(state.plan) ? state.plan : []
+    const wanted = String(feature || '').trim()
+    let files = listFiles(state, dir)
+    if (wanted && plan.length > 1 && plan.includes(wanted)) {
+      files = files.filter((item) => String(item.key || '').startsWith(`${wanted}:`))
+    }
     return {
       job_id: jobId,
       run_id: state.run_id || '',
@@ -545,7 +553,7 @@ export function createOps(settings, runner, notifier, tasks) {
       feature_name: state.feature_name || state.feature,
       feature_dir: state.feature_dir || '',
       features: Array.isArray(state.features) ? state.features : [],
-      plan: Array.isArray(state.plan) ? state.plan : [],
+      plan,
       status,
       error: state.error || '',
       created_at: state.created_at || '',
@@ -557,7 +565,7 @@ export function createOps(settings, runner, notifier, tasks) {
       // 状态说还在跑、后台却没有这个进程：进程被杀了，或者插件重启过。
       // 不说清楚的话页面会一直转"正在跑"，中止按钮也没地方按。
       stalled: status === 'running' && !runner.isRunning(jobId),
-      files: listFiles(state, dir),
+      files,
     }
   }
 

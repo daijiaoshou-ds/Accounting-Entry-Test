@@ -112,13 +112,18 @@ export function findJobDir(jobsDir, jobId) {
  * 对功能线 Run，返回一份合成状态：顶层还是当前功能的阶段，额外带
  * `run_id` / `plan` / `feature_dir` / `features`。调用方不用为两种目录写两套。
  */
-export function readState(jobsDir, jobId) {
+export function readState(jobsDir, jobId, featureId) {
   const dir = findJobDir(jobsDir, jobId)
   if (!dir) return null
   const run = existsSync(join(dir, 'run.json')) ? readJson(join(dir, 'run.json')) : null
   if (run) {
     const plan = Array.isArray(run.plan) ? run.plan : []
-    const current = run.current || plan[plan.length - 1] || ''
+    // 页面在看功能线上的哪个功能就返回哪个功能的状态/产物：一个 Run 里
+    // bank_merge → bank_match 都跑完后，点回「银行流水合并」不该看到匹配的
+    // 阶段和结果（也不该在两个功能页都摆两份下载按钮）。不给 feature 时
+    // 仍按 Run 的当前功能（老调用方行为不变）。
+    const want = String(featureId || '')
+    const current = plan.includes(want) ? want : (run.current || plan[plan.length - 1] || '')
     const state = childState(dir, current)
     const feature = (run.features || {})[current] || {}
     return {
@@ -127,7 +132,7 @@ export function readState(jobsDir, jobId) {
       run_id: run.run_id || jobId,
       feature: current,
       feature_name: state.feature_name || feature.name || run.pipeline_name,
-      status: run.status || 'created',
+      status: (want && state.status) || run.status || 'created',
       stages: state.stages || {},
       input: run.input || {},
       options: run.options || {},

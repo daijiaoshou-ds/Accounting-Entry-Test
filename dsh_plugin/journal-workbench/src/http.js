@@ -110,7 +110,12 @@ async function handle(ctx, { ops, settings, env, tasks, preview }, request) {
     }
 
     if (method === 'GET' && route === '/job') {
-      return json({ ok: true, job: await ops.jobView({ job_id: param(url, 'id') }, agent) })
+      return json({
+        ok: true,
+        job: await ops.jobView({
+          job_id: param(url, 'id'), feature: param(url, 'feature'),
+        }, agent),
+      })
     }
 
     if (method === 'GET' && route === '/review') {

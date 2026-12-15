@@ -488,6 +488,55 @@ print(json.dumps(out, ensure_ascii=False))
     badColumn = error.message
   }
   check(badColumn.includes('没有的列'), `指向不存在列的映射该照旧拒绝：${badColumn}`)
+
+  // ⑫ 功能线 Run 里两个功能各看各的：指定 feature 时返回该功能自己的阶段/状态/产物，
+  // 不指定时仍按 Run 的当前功能（老调用方行为不变）。
+  const runId = '20261215_000000_aaaaaa'
+  const runDir = join(jobs, '.tasks', 'task_fake', 'jobs', runId)
+  mkdirSync(join(runDir, 'features', 'bank_merge'), { recursive: true })
+  mkdirSync(join(runDir, 'features', 'bank_match'), { recursive: true })
+  writeFileSync(join(runDir, 'run.json'), JSON.stringify({
+    run_id: runId, task: 'task_fake', pipeline: 'bank_merge', pipeline_name: '银行核对',
+    status: 'awaiting_review', current: 'bank_match', plan: ['bank_merge', 'bank_match'],
+    features: {
+      bank_merge: { job_id: `${runId}__bank_merge`, name: '银行流水合并', status: 'done' },
+      bank_match: { job_id: `${runId}__bank_match`, name: '银行流水匹配', status: 'awaiting_review' },
+    },
+  }), 'utf8')
+  const mergeFile = join(runDir, 'features', 'bank_merge', 'merged.xlsx')
+  const matchFile = join(runDir, 'features', 'bank_match', 'matched.xlsx')
+  writeFileSync(mergeFile, 'x')
+  writeFileSync(matchFile, 'y')
+  writeFileSync(join(runDir, 'features', 'bank_merge', 'state.json'), JSON.stringify({
+    feature: 'bank_merge', feature_name: '银行流水合并', status: 'done',
+    stages: { export: { status: 'done', artifacts: { result: mergeFile } } },
+  }), 'utf8')
+  writeFileSync(join(runDir, 'features', 'bank_match', 'state.json'), JSON.stringify({
+    feature: 'bank_match', feature_name: '银行流水匹配', status: 'awaiting_review',
+    stages: {
+      match: { status: 'done' },
+      review: { status: 'awaiting' },
+      export: { status: 'pending', artifacts: { result: matchFile } },
+    },
+  }), 'utf8')
+
+  const viewMatch = await ops.jobView({ job_id: runId, feature: 'bank_match' }, null)
+  check(viewMatch.feature === 'bank_match' && viewMatch.feature_name === '银行流水匹配',
+    `指定 bank_match 没返回匹配功能：${viewMatch.feature} / ${viewMatch.feature_name}`)
+  check(viewMatch.status === 'awaiting_review',
+    `指定 bank_match 该用它自己的状态：${viewMatch.status}`)
+  check(!(viewMatch.files || []).some((item) => item.key === 'bank_merge:result'),
+    `bank_match 的产物里不该有上游合并结果：${JSON.stringify(viewMatch.files)}`)
+  const viewMerge = await ops.jobView({ job_id: runId, feature: 'bank_merge' }, null)
+  check(viewMerge.feature === 'bank_merge' && viewMerge.feature_name === '银行流水合并',
+    `指定 bank_merge 没返回合并功能：${viewMerge.feature} / ${viewMerge.feature_name}`)
+  check(viewMerge.status === 'done',
+    `bank_merge 已完成，不该被 Run 里另一个功能的待复核状态拖住：${viewMerge.status}`)
+  check((viewMerge.files || []).map((item) => item.key).includes('bank_merge:result'),
+    `bank_merge 的产物里该有自己的合并结果：${JSON.stringify(viewMerge.files)}`)
+  const viewDefault = await ops.jobView({ job_id: runId }, null)
+  check(viewDefault.feature === 'bank_match',
+    `不指定 feature 时该保持原行为（返回 Run 当前功能）：${viewDefault.feature}`)
 }
 
 run().then(() => {

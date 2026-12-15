@@ -2592,18 +2592,32 @@ window.__ModuleLoader__.load({
     }
 
     function ResultPanel({ job, t, api }) {
-      const files = job.files || []
+      const all = job.files || []
+      // 功能线 Run 的产物带 `功能:` 前缀（上游功能的结果也在里面）。
+      // 结果页只摆**当前功能**的产物：在「银行流水匹配」里不该冒出上游
+      // 「银行流水合并」的 result，否则一排两个下载按钮也分不清谁是谁。
+      const featureIds = new Set((job.features || []).map((step) => step.id))
+      const prefixed = featureIds.size > 0 && all.some((file) => {
+        const head = String(file.key || '').split(':')[0]
+        return featureIds.has(head)
+      })
+      const scoped = String(job.feature || '')
+      const files = prefixed && scoped
+        ? all.filter((file) => !scoped
+          || String(file.key || '').startsWith(`${scoped}:`))
+        : all
       // 报告优先：这份产物的正文就是它，别让人先点下载
       const report = files.find((file) => extOf(file.filename) === 'html')
-      // 表格产物沿用 result 这个标签；报告的两个文件按后缀写，否则会出现
-      // 「下载 result」和「下载 pdf」并排，让人分不清哪个是可读的报告
-      // 报告类产物按后缀标（"下载 html" / "下载 pdf"）；标记表按用途标——
-      // 否则并排出现「下载 result」「下载 detail」谁也认不出去哪个
+      // 下载按钮直接写**文件名**（带前缀的 key 如 bank_match:result 是给
+      // 下载接口用的，不该出现在界面上）；报告按后缀标（"下载 html" /
+      // "下载 pdf"）；标记表按用途标——否则并排出现「下载 result」「下载
+      // detail」谁也认不出哪个是哪个
       const labelOf = (file) => {
         const ext = extOf(file.filename)
+        const key = String(file.key || '').split(':').pop()
+        if (key === 'detail') return t('detailFile')
         if (ext === 'html' || ext === 'pdf') return ext
-        if (file.key === 'detail') return t('detailFile')
-        return file.label
+        return file.filename || file.label || key
       }
       return h('div', { className: 'jw-card' },
         h('header', null,
@@ -2624,7 +2638,7 @@ window.__ModuleLoader__.load({
         report
           ? h(ReportFrame, { api, t, job, file: report })
           : files.length
-            ? h(SheetPreview, { job, api, t })
+            ? h(SheetPreview, { job: { ...job, files }, api, t })
             : h('p', { className: 'jw-muted jw-small', style: { margin: 0 } }, t('noFiles')))
     }
 
@@ -4193,6 +4207,8 @@ window.__ModuleLoader__.load({
       const [env, setEnv] = useState(null)
       const [repo, setRepo] = useState('')
       const [view, setView] = useState('home')
+      // 功能页看功能线上的哪个功能：/job 带上它，Run 里的多个功能各看各的阶段/结果
+      const jobFeature = view.startsWith('feature:') ? view.slice(8) : ''
       // 右栏宽度：拖一下就能给功能区让出空间，宽度记在本地
       const [sideW, setSideW] = useState(readSideWidth)
       // 右栏也可以整个收掉：账跑完、只想点功能的时候，把宽度全让给主区
@@ -4333,7 +4349,7 @@ window.__ModuleLoader__.load({
         const tick = async () => {
           if (stopped) return
           try {
-            const data = await api.get('/job', { id: jobId })
+            const data = await api.get('/job', { id: jobId, feature: jobFeature })
             if (stopped) return
             misses = 0
             setJob(data.job)
@@ -4359,7 +4375,7 @@ window.__ModuleLoader__.load({
           stopped = true
           if (timer.current) window.clearTimeout(timer.current)
         }
-      }, [api, jobId, epoch])
+      }, [api, jobId, epoch, jobFeature])
 
       // 拖完才落盘（拖动过程中写 localStorage 会卡手）
       useEffect(() => {

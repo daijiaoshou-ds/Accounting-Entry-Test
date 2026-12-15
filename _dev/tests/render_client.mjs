@@ -315,9 +315,31 @@ const resultPanel = render(React.createElement(I.ResultPanel, { job: doneJob, ap
 check(resultPanel.includes('jw-sheet'), '结果页没有产物预览区')
 check(resultPanel.includes('正在读这张表'), '预览首屏不是「正在读」（第一次读表要 1~2 秒，不能先显示"没有数据"）')
 check(resultPanel.includes('搜索这张表'), '预览没有搜索框')
-check(resultPanel.includes('下载 result'), '加了预览不该把下载挤掉')
+check(resultPanel.includes('下载 序时账1_业务分类.xlsx'), '下载按钮该写实际文件名，不该写 result')
 check(!resultPanel.includes('jw-stat') && !resultPanel.includes('jw-bars'),
   '结果页只留预览 + 下载；统计条与桶分布都该拿掉')
+
+// 功能线 Run：上游功能的产物也在 job.files 里（key 带 bank_merge: 前缀）。
+// 在「银行流水匹配」的结果页只摆它自己的产物，不把上游合并的 result 也列出来。
+const runJob = {
+  ...doneJob,
+  job_id: 'jrun', feature: 'bank_match', feature_name: '银行流水匹配',
+  features: [
+    { id: 'bank_merge', status: 'done' },
+    { id: 'bank_match', status: 'done' },
+  ],
+  files: [
+    { key: 'bank_merge:result', label: 'bank_merge:result', filename: '0000流水-10月_银行流水合并.xlsx', bytes: 344_000 },
+    { key: 'bank_match:result', label: 'bank_match:result', filename: '0.序时账_银行流水核对.xlsx', bytes: 577_000 },
+  ],
+}
+const runHtml = render(React.createElement(I.ResultPanel, { job: runJob, api, t }))
+check(runHtml.includes('下载 0.序时账_银行流水核对.xlsx'),
+  '当前功能的结果页下载按钮该写实际文件名')
+check(!runHtml.includes('银行流水合并.xlsx'),
+  '银行流水匹配的结果页不该列出上游银行流水合并的产物')
+check(!runHtml.includes('下载 bank_match:result'),
+  '下载按钮不该把内部 key（bank_match:result）摆给用户')
 
 // 报告类产物：在页面里直接读 iframe，不再走表格预览器
 const reportJob = {
