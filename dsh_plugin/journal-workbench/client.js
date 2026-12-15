@@ -149,10 +149,14 @@ window.__ModuleLoader__.load({
         uploadFirst: '先传文件；类型等扫完再选',
         dropTitle: '点击选择文件，或把文件拖到这里',
         directionHint: '收支方向：{col}（{values}）',
-        partyHint: '交易方：按方向取（来账→{payer} / 往账→{payee}）',
+        directionSignHint: '收支：按「{col}」正负折算（正→收入 / 负→支出）',
+        directionAssumedHint: '收支：交易金额全为正数且没有方向列，按全部收入处理',
+        partyHint: '交易方：按方向取（收入→{payer} / 支出→{payee}）',
         preambleSource: '标题区「{label}」{value}',
         derivedBy: '按「{col}」折算',
-        partyByDirection: '按「{col}」取：来账→{payer} / 往账→{payee}',
+        derivedBySign: '按「{col}」正负折算（正→收入 / 负→支出）',
+        partyByDirection: '按「{col}」取：收入→{payer} / 支出→{payee}',
+        partyBySign: '按「{col}」正负取：正→{payer} / 负→{payee}',
         scanning: '正在识别表头…',
         needOneGroup: '至少给一组选类型、配齐字段，才能加进这个工作区',
         oneLedgerGroup: '账只支持同表头：一个工作区只能选一组序时账；列名不同的账请分开建工作区',
@@ -445,10 +449,14 @@ window.__ModuleLoader__.load({
         uploadFirst: 'Upload first; pick the kind after the scan',
         dropTitle: 'Click to pick files, or drop them here',
         directionHint: 'Direction column: {col} ({values})',
-        partyHint: 'Counterparty by direction: incoming→{payer} / outgoing→{payee}',
+        directionSignHint: 'Income/expense by sign of "{col}" (positive→income / negative→expense)',
+        directionAssumedHint: 'All amounts are positive with no direction column: treated as income',
+        partyHint: 'Counterparty by direction: income→{payer} / expense→{payee}',
         preambleSource: 'From header block "{label}": {value}',
         derivedBy: 'Split by "{col}"',
-        partyByDirection: 'Pick by "{col}": incoming→{payer} / outgoing→{payee}',
+        derivedBySign: 'Split by sign of "{col}" (positive→income / negative→expense)',
+        partyByDirection: 'Pick by "{col}": income→{payer} / expense→{payee}',
+        partyBySign: 'Pick by sign of "{col}": positive→{payer} / negative→{payee}',
         scanning: 'Detecting headers…',
         needOneGroup: 'Give at least one group a kind and a complete mapping to add it here',
         oneLedgerGroup: 'A ledger has one header structure per workspace; different headers need separate workspaces',
@@ -3352,11 +3360,20 @@ window.__ModuleLoader__.load({
             { label: src.label || "", value: src.value || "" })
         }
         if (key === "income" || key === "expense") {
+          if (src.basis === "sign") {
+            const base = fill(t("derivedBySign"), { col: src.by || "" })
+            return src.assumed ? `${base}（全正数按收入）` : base
+          }
           const values = (src.values || []).join(" / ")
           const base = fill(t("derivedBy"), { col: src.by || "" })
           return values ? `${base}：${values}` : base
         }
         if (key === "counterparty") {
+          if (src.basis === "sign") {
+            return fill(t("partyBySign"), {
+              col: src.by || "", payer: src.income || "", payee: src.expense || "",
+            })
+          }
           return fill(t("partyByDirection"), {
             col: src.by || "", payer: src.income || "", payee: src.expense || "",
           })
@@ -3564,11 +3581,15 @@ window.__ModuleLoader__.load({
             : `表头区账号：${group.accounts[0].value}（${group.accounts[0].label}）`),
           group.direction && !group.direction_conflict && h("div", {
             className: "jw-muted jw-small", style: { marginTop: 4 },
-          }, fill(t("directionHint"), {
-            col: group.direction.column,
-            values: [...(group.direction.income || []),
-              ...(group.direction.expense || [])].join("/"),
-          })),
+          }, group.direction.basis === "sign"
+            ? (group.direction.assumed
+              ? t("directionAssumedHint")
+              : fill(t("directionSignHint"), { col: group.direction.column }))
+            : fill(t("directionHint"), {
+              col: group.direction.column,
+              values: [...(group.direction.income || []),
+                ...(group.direction.expense || [])].join("/"),
+            })),
           group.party && !group.party_conflict && h("div", {
             className: "jw-muted jw-small", style: { marginTop: 4 },
           }, fill(t("partyHint"), {

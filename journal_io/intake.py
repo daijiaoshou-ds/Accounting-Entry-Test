@@ -34,6 +34,9 @@ import pandas as pd
 from .bank import (
     BANK_FIELDS,
     BANK_HEADER_WORDS,
+    DERIVED_EXPENSE,
+    DERIVED_INCOME,
+    amount_series,
     find_direction_column,
     find_directional_party,
     find_preamble_account,
@@ -193,11 +196,42 @@ def _scan_sheet(file: str, path: str, sheet: str, hidden: bool,
     # 表头上面那段（「查询账号」「银行账号」→ 右边一格）：列里没有账号时用它
     if int(index) > 0:
         item["account"] = find_preamble_account(raw[:int(index)])
-    # 方向列按**值**认：来账/往账、借/贷、收/付。用户没上传账时也要能折算收支
-    direction = find_direction_column(columns, body)
+    # 收支方向：只有一列金额（折叠收支）时才需要提示怎么拆。
+    # 金额带正负号（有负数）→ 符号为准（正=收入/负=支出），不看交易类型列；
+    # 金额全为非负（无符号）才按值找方向列。
+    bank_map = detect_with([str(column).strip() for column in columns], BANK_FIELDS)
+    amount_col = str(bank_map.get("amount") or "")
+    split_cols = bool(bank_map.get("income") or bank_map.get("expense"))
+    direction = None
+    if amount_col and amount_col in columns and not split_cols:
+        col_index = columns.index(amount_col)
+        amounts = amount_series([
+            row[col_index] if col_index < len(row) else None for row in body
+        ])
+        negative = int((amounts < 0).sum())
+        positive = int((amounts > 0).sum())
+        if negative > 0:
+            direction = {
+                "basis": "sign", "column": amount_col,
+                "income": ["正数"], "expense": ["负数"],
+                "coverage": 1.0, "rows": int(len(amounts)),
+            }
+        else:
+            found = find_direction_column(columns, body)
+            if found:
+                direction = {"basis": "column", **found}
+            else:
+                direction = {
+                    "basis": "sign", "assumed": True, "column": amount_col,
+                    "income": ["正数"], "expense": ["负数"],
+                    "coverage": 0.0, "rows": int(len(amounts)),
+                }
     item["direction"] = direction
-    if direction:
-        party = find_directional_party(columns, str(direction.get("column") or ""))
+    if direction or split_cols:
+        party = find_directional_party(columns)
+        if party and direction:
+            party = {**party, "by": str(direction.get("column") or ""),
+                     "basis": str(direction.get("basis") or "column")}
         item["party"] = party
     if not body:
         item["reason"] = "表头下面没有数据行"
@@ -299,9 +333,12 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             if current is None:
                 group["direction"] = {
                     key: direction.get(key)
-                    for key in ("column", "income", "expense", "coverage")
+                    for key in ("basis", "column", "income", "expense",
+                                "coverage", "assumed")
+                    if direction.get(key) is not None
                 }
-            elif str(current.get("column") or "") != str(direction.get("column") or ""):
+            elif (str(current.get("column") or "") != str(direction.get("column") or "")
+                  or str(current.get("basis") or "") != str(direction.get("basis") or "")):
                 group["direction_conflict"] = True
         party = item.get("party")
         if party:
@@ -415,6 +452,12 @@ def mapping_for(columns: Sequence[str], kind: str,
 
     clean = [str(column).strip() for column in columns]
     mapping = detect_with(clean, fields)
+    if (spec.reader == "bank" and mapping.get("amount")
+            and not mapping.get("income") and not mapping.get("expense")):
+        # 只有一列金额（折叠收支）：收入 / 支出由它折算。
+        # 带符号就按正负；无符号时读表阶段再按值找方向列（不依赖列名）。
+        mapping["income"] = DERIVED_INCOME
+        mapping["expense"] = DERIVED_EXPENSE
     used = set(mapping.values())
     return {
         "kind": spec.id,

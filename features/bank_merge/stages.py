@@ -95,6 +95,27 @@ def _account_warnings(report: Dict[str, Any]) -> List[str]:
     return warnings
 
 
+def _direction_warnings(report: Dict[str, Any]) -> List[str]:
+    """全正金额又没有方向列：可能本期只有收入，也可能流水缺了方向字段。
+
+    不拦着人映射（这种情况人工映射也补不出方向列），照常按全部收入处理，
+    但要在警告里把两种可能说清楚，让人知道该不该重新导出。
+    """
+    out: List[str] = []
+    for entry in report.get("sheets") or report.get("files") or []:
+        source = entry.get("direction_source") or {}
+        if not source.get("assumed"):
+            continue
+        name = str(entry.get("file") or "")
+        if entry.get("sheet"):
+            name = f"{name}!{entry['sheet']}"
+        col = source.get("column") or "交易金额"
+        out.append(
+            f"「{name}」的「{col}」全是正数且找不到收支方向列：已按全部收入处理。"
+            "如果该户本期实际有支出，说明流水缺了方向字段，请重新导出上传。")
+    return out
+
+
 def run_read(ctx: Ctx) -> StageResult:
     plan = _plan(ctx)
     # 工作区确认过的读法：表头 / 参与的表都是人点过的，不用再提示"没把握"
@@ -109,6 +130,7 @@ def run_read(ctx: Ctx) -> StageResult:
     if not confirmed:
         warnings.extend(journal_io.plan_warnings(plan))
     warnings.extend(_account_warnings(report))
+    warnings.extend(_direction_warnings(report))
     duplicated = report.get("duplicates") or {}
     if duplicated.get("extra"):
         pairs = (duplicated.get("samples") or [])[:3]

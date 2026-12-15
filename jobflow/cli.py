@@ -462,26 +462,58 @@ def cmd_map(args) -> Dict[str, Any]:
         sources["account"] = {"column": journal_io.PREAMBLE_ACCOUNT, **hint}
 
     # 只有「金额 + 方向」时：把收入/支出指到折算列，读表时按方向拆
+    # 只有一列金额时 mapping_for 已经把收入/支出指到折算列；这里补方向列映射与来源。
+    # 带符号金额（扫描提示 basis=sign）→ 符号为准，不把交易类型映射成 dc_flag；
+    # 金额无符号且认出方向列（basis=column）→ dc_flag 指向该列。
     direction = _json_arg(getattr(args, "direction", ""))
-    if (bank_kind and direction and direction.get("column") in columns
-            and not value["mapping"].get("income")
-            and not value["mapping"].get("expense")):
-        value["mapping"]["dc_flag"] = str(direction["column"])
-        value["mapping"]["income"] = journal_io.DERIVED_INCOME
-        value["mapping"]["expense"] = journal_io.DERIVED_EXPENSE
-        for key, values in (("income", direction.get("income")),
-                            ("expense", direction.get("expense"))):
-            sources[key] = {
-                "column": getattr(journal_io, f"DERIVED_{key.upper()}"),
-                "by": str(direction["column"]),
-                "values": values,
+    amount_col = str(value["mapping"].get("amount") or "")
+    if (bank_kind
+            and value["mapping"].get("income") == journal_io.DERIVED_INCOME
+            and value["mapping"].get("expense") == journal_io.DERIVED_EXPENSE):
+        basis = str(direction.get("basis") or "")
+        flag_col = str(direction.get("column") or "")
+        if basis == "column" and flag_col in columns:
+            value["mapping"]["dc_flag"] = flag_col
+            for key in ("income", "expense"):
+                sources[key] = {
+                    "column": getattr(journal_io, f"DERIVED_{key.upper()}"),
+                    "basis": "column",
+                    "by": flag_col,
+                    "values": list(direction.get(key) or []),
+                }
+        else:
+            source = {
+                "basis": "sign",
+                "by": amount_col or flag_col,
+                "values": ["正数", "负数"],
             }
+            if direction.get("assumed"):
+                source["assumed"] = True
+            for key in ("income", "expense"):
+                sources[key] = {
+                    "column": getattr(journal_io, f"DERIVED_{key.upper()}"),
+                    **source,
+                }
 
     # 付款人/收款人两列 + 方向：交易方按方向取一边（来账取付款人、往账取收款人）
     party = _json_arg(getattr(args, "party", ""))
     if bank_kind and party and not value["mapping"].get("counterparty"):
         value["mapping"]["counterparty"] = journal_io.PARTY_BY_DIRECTION
-        sources["counterparty"] = {"column": journal_io.PARTY_BY_DIRECTION, **party}
+        source = {"column": journal_io.PARTY_BY_DIRECTION, **party}
+        if not source.get("basis"):
+            if value["mapping"].get("dc_flag"):
+                source["basis"] = "column"
+            elif (value["mapping"].get("income")
+                  not in (None, "", journal_io.DERIVED_INCOME)
+                  or value["mapping"].get("expense")
+                  not in (None, "", journal_io.DERIVED_EXPENSE)):
+                source["basis"] = "columns"
+            else:
+                source["basis"] = "sign"
+        if not source.get("by"):
+            source["by"] = str(value["mapping"].get("dc_flag")
+                               or amount_col or "")
+        sources["counterparty"] = source
 
     if sources:
         value["missing"] = [key for key in required

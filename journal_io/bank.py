@@ -451,12 +451,14 @@ def direction_of(value: Any) -> str:
 
 
 def find_direction_column(columns: Sequence[str], rows: Sequence[Sequence[Any]],
-                          *, sample: int = 200, min_coverage: float = 0.9
+                          *, sample: int = 200, min_coverage: float = 1.0
                           ) -> Optional[Dict[str, Any]]:
     """按**值**找收支方向列：取值都在方向词表里、两个方向都有、种类不多。
 
     返回 `{column, income, expense, coverage, rows}`；找不到 → `None`。
     只认"整列都是方向值"的列：摘要里偶尔出现"收款"不会被选中。
+    覆盖率默认要求 1.0：部分命中的列一旦被选中，没命中的行会两边都不算，
+    金额直接消失——宁可不用，交给符号兜底或上层警告。
     """
     names = [str(name) for name in columns]
     data = list(rows or [])[:max(int(sample), 3)]
@@ -498,14 +500,119 @@ def find_direction_column(columns: Sequence[str], rows: Sequence[Sequence[Any]],
     return best[1] if best else None
 
 
-def direction_column_of(df: pd.DataFrame, *, sample: int = 200
+def direction_column_of(df: pd.DataFrame, *, sample: int = 200,
+                        min_coverage: float = 1.0,
                         ) -> Optional[Dict[str, Any]]:
     """DataFrame 版：看前几百行，按值找方向列。"""
     if df.empty:
         return None
     return find_direction_column(list(df.columns),
                                  df.head(int(sample)).values.tolist(),
-                                 sample=sample)
+                                 sample=sample, min_coverage=min_coverage)
+
+
+def amount_series(values: Any) -> pd.Series:
+    """金额列（或扫描到的几行取值）→ float，千分位 / 全角逗号 / 空值都吃。"""
+    series = (values if isinstance(values, pd.Series)
+              else pd.Series(list(values), dtype="object"))
+    raw = (series.astype(str)
+           .str.replace(",", "", regex=False)
+           .str.replace("，", "", regex=False)
+           .str.strip())
+    return pd.to_numeric(raw, errors="coerce").fillna(0.0)
+
+
+def resolve_directions(df: pd.DataFrame, schema: BankSchema
+                       ) -> Tuple[pd.Series, Dict[str, Any]]:
+    """每行收支方向（income / expense / 空）+ 判定依据。
+
+    口径（按优先级）：
+
+      1. 有独立的收入 / 支出两列：哪列有金额算哪边；
+      2. 只有一列金额、且出现负数（折叠的带符号金额）：**符号为准**，
+         正数 = 收入、负数 = 支出——不看交易类型 / 借贷标志叫什么、值是什么；
+      3. 金额全为非负（无符号）才看方向列：映射的 `dc_flag`，没有就按值
+         整列认（不靠列名）；方向列里未命中的行按符号兜底，不静默丢行；
+      4. 无符号又无方向列：仍按符号（全正 → 全收入），来源标 `assumed`，
+         由上层给出警告（要么本期确实只有收入，要么流水缺方向字段）。
+    """
+    index = df.index
+    directions = pd.Series([""] * len(df), index=index, dtype="object")
+
+    # ① 独立的收入 / 支出列（派生出来的合成列不算“两列”）
+    real_income = str(schema.get("income") or "")
+    real_expense = str(schema.get("expense") or "")
+    if real_income in (DERIVED_INCOME, DERIVED_EXPENSE):
+        real_income = ""
+    if real_expense in (DERIVED_INCOME, DERIVED_EXPENSE):
+        real_expense = ""
+    if real_income and real_income not in df.columns:
+        real_income = ""
+    if real_expense and real_expense not in df.columns:
+        real_expense = ""
+    if real_income or real_expense:
+        inc = (amount_series(df[real_income]) if real_income
+               else pd.Series(0.0, index=index))
+        exp = (amount_series(df[real_expense]) if real_expense
+               else pd.Series(0.0, index=index))
+        directions = directions.mask(inc != 0, "income")
+        directions = directions.mask((directions == "") & (exp != 0), "expense")
+        return directions, {
+            "basis": "columns",
+            "column": real_income or real_expense,
+            "income": [real_income] if real_income else [],
+            "expense": [real_expense] if real_expense else [],
+        }
+
+    amount_col = str(schema.get("amount") or "")
+    if not amount_col or amount_col not in df.columns:
+        return directions, {"basis": "none"}
+
+    amounts = amount_series(df[amount_col])
+    negative = int((amounts < 0).sum())
+    positive = int((amounts > 0).sum())
+
+    # ② 折叠金额带负号：符号为准，交易类型 / 借贷标志不参与
+    if negative > 0:
+        directions = directions.mask(amounts > 0, "income")
+        directions = directions.mask(amounts < 0, "expense")
+        return directions, {
+            "basis": "sign", "column": amount_col,
+            "income": ["正数"], "expense": ["负数"],
+            "rows": int(len(df)), "positive": positive, "negative": negative,
+        }
+
+    # ③ 金额无符号（没有负数）：才看方向列
+    flag_col = str(schema.get("dc_flag") or "")
+    if not flag_col or flag_col not in df.columns:
+        found = direction_column_of(df) or {}
+        flag_col = str(found.get("column") or "")
+    if flag_col and flag_col in df.columns:
+        kinds = df[flag_col].map(direction_of)
+        if (kinds != "").any():
+            fallback = pd.Series("", index=index, dtype="object")
+            fallback = fallback.mask(amounts > 0, "income")
+            fallback = fallback.mask(amounts < 0, "expense")
+            directions = kinds.where(kinds != "", fallback)
+            income_values = sorted({str(value) for value in
+                                    df.loc[kinds == "income", flag_col].tolist()})[:8]
+            expense_values = sorted({str(value) for value in
+                                     df.loc[kinds == "expense", flag_col].tolist()})[:8]
+            return directions, {
+                "basis": "column", "column": flag_col,
+                "income": income_values, "expense": expense_values,
+                "coverage": round(float((kinds != "").mean()), 3) if len(df) else 0.0,
+                "rows": int(len(df)),
+            }
+
+    # ④ 无符号又无方向列：按符号兜底（全正 → 全收入），上层据此给警告
+    directions = directions.mask(amounts > 0, "income")
+    directions = directions.mask(amounts < 0, "expense")
+    return directions, {
+        "basis": "sign", "column": amount_col, "assumed": True,
+        "income": ["正数"], "expense": ["负数"],
+        "rows": int(len(df)), "positive": positive, "negative": negative,
+    }
 
 
 # ============================================================================
@@ -542,26 +649,25 @@ def _apply_party_rule(bank: "Bank", *, strict: bool = False) -> Dict[str, Any]:
     """把 `对方名称(按方向)` 兑现成一列。
 
     `strict=True`（映射里明确要求）时取不到就报错；否则（自动兜底）静默跳过。
+    方向与收支拆分共用 `resolve_directions`：带符号金额按正负，无符号金额
+    才看方向列——不要求数据里一定有「交易类型」这一列。
     """
     name = Path(bank.source).name if bank.source else "这份流水"
-    party = find_directional_party(bank.df.columns, bank.schema.get("dc_flag"))
+    party = find_directional_party(bank.df.columns)
     if party is None:
         if strict:
             raise ValueError(
                 f"{name}：找不到「付款人名称 / 收款人名称」两列，没法按方向取交易方；"
                 "请手工把交易方映射到其中一列。")
         return {}
-    by = party["by"]
-    if not by or by not in bank.df.columns:
-        found = direction_column_of(bank.df)
-        if not found:
-            if strict:
-                raise ValueError(
-                    f"{name}：找不到收支方向列（来账/往账、借/贷），没法按方向取交易方；"
-                    "请手工映射交易方。")
-            return {}
-        by = str(found["column"])
-    directions = bank.df[by].map(direction_of)
+    directions, source = resolve_directions(bank.df, bank.schema)
+    if not (directions != "").any():
+        if strict:
+            raise ValueError(
+                f"{name}：认不出收支方向（金额没有正负号、也没有方向列），"
+                "没法按方向取交易方；请手工映射交易方。")
+        return {}
+    directions = directions.fillna("")
     income = bank.df[party["income"]].fillna("").astype(str).str.strip()
     expense = bank.df[party["expense"]].fillna("").astype(str).str.strip()
     out = pd.Series([""] * len(bank.df), index=bank.df.index, dtype=object)
@@ -570,12 +676,14 @@ def _apply_party_rule(bank: "Bank", *, strict: bool = False) -> Dict[str, Any]:
     out = out.fillna("").astype(str).str.strip()
     if not (out != "").any() and strict:
         raise ValueError(
-            f"{name}：方向列「{by}」一行都对不上「{party['income']} / {party['expense']}」，"
-            "交易方没取到；请手工映射交易方。")
+            f"{name}：方向认出来了，但「{party['income']} / {party['expense']}」"
+            "一行都没有对方名称；请手工映射交易方。")
     bank.df[PARTY_BY_DIRECTION] = out
     bank.schema.mapping["counterparty"] = PARTY_BY_DIRECTION
     bank.party_source = {
-        "column": PARTY_BY_DIRECTION, "by": by,
+        "column": PARTY_BY_DIRECTION,
+        "by": str(source.get("column") or ""),
+        "basis": str(source.get("basis") or ""),
         "income": party["income"], "expense": party["expense"],
     }
     return bank.party_source
@@ -755,16 +863,13 @@ def read_bank(source: Source, *, filename: str = "",
 
 def _derive_income_expense(df: pd.DataFrame, schema: BankSchema
                            ) -> Tuple[pd.DataFrame, BankSchema]:
-    """只有「金额 + 收支方向」时折算成收入/支出两列。
+    """只有一列金额（折叠收支）时折算成收入/支出两列。
 
     触发条件：收入、支出两列都认不出来，且金额列认得出来。
 
-    方向列优先用映射里的 `dc_flag`（人工确认过的）；映射明确要求折算
-    （`income/expense` 指向 `收入金额(折算)`）但还没方向列时，按**值**
-    找一列——「交易类型」里的来账/往账就是这种。
-
-    方向一个都没命中时退回「正数=收入、负数=支出」：银行导出的「金额」
-    带符号时，这就是全部信息。
+    方向怎么定见 `resolve_directions`：**带正负号的金额以符号为准**（正数
+    收入、负数支出），交易类型 / 借贷标志不做主判据；只有金额全为非负
+    （无符号）时才按方向列拆。方向列按值认，不依赖列名。
     """
     forced = (schema.get("income") == DERIVED_INCOME
               or schema.get("expense") == DERIVED_EXPENSE)
@@ -773,29 +878,10 @@ def _derive_income_expense(df: pd.DataFrame, schema: BankSchema
     if not schema.has("amount"):
         return df, schema
 
-    raw = (df[schema.get("amount")].astype(str)
-           .str.replace(",", "", regex=False).str.replace("，", "", regex=False)
-           .str.strip())
-    amount = pd.to_numeric(raw, errors="coerce").fillna(0.0)
-
-    flag_column = schema.get("dc_flag")
-    if not flag_column or flag_column not in df.columns:
-        # 列名没认到方向列时按**值**找：交易类型里的来账/往账就是方向。
-        # 不这么做的话，"金额都是正数 + 来账/往账"会被当成整月全收入。
-        found = direction_column_of(df)
-        if found:
-            flag_column = str(found["column"])
-            schema.mapping.setdefault("dc_flag", flag_column)
-            schema.direction_source = dict(found)
-    if flag_column and flag_column in df.columns:
-        directions = df[flag_column].map(direction_of)
-    else:
-        directions = pd.Series([""] * len(df), index=df.index)
+    amount = amount_series(df[schema.get("amount")])
+    directions, source = resolve_directions(df, schema)
     is_income = directions == "income"
     is_expense = directions == "expense"
-    if not (is_income.any() or is_expense.any()):
-        is_income = amount > 0
-        is_expense = amount < 0
 
     out = df.copy()
     out[DERIVED_INCOME] = amount.abs().where(is_income, 0.0)
@@ -803,8 +889,12 @@ def _derive_income_expense(df: pd.DataFrame, schema: BankSchema
     schema.mapping["income"] = DERIVED_INCOME
     schema.mapping["expense"] = DERIVED_EXPENSE
     schema.derived = (DERIVED_INCOME, DERIVED_EXPENSE)
-    if flag_column and not schema.direction_source:
-        schema.direction_source = {"column": str(flag_column)}
+    if source.get("basis") == "column" and source.get("column"):
+        schema.mapping.setdefault("dc_flag", str(source["column"]))
+    if source.get("basis") == "sign":
+        # 符号为准时，交易类型 / 借贷标志不参与拆分，也不留在映射里冒充依据
+        schema.mapping.pop("dc_flag", None)
+    schema.direction_source = dict(source)
     return out, schema
 
 

@@ -568,7 +568,7 @@ check(scannedForm.includes('表头区账号：755918593110000'),
   '组卡片没显示表头区找到的账号')
 check(scannedForm.includes('收支方向：交易类型（来账/往账）'),
   '组卡片没显示按值认出的收支方向列')
-check(scannedForm.includes('交易方：按方向取（来账→付款人名称 / 往账→收款人名称）'),
+check(scannedForm.includes('交易方：按方向取（收入→付款人名称 / 支出→收款人名称）'),
   '组卡片没显示按方向取交易方')
 check(scannedForm.includes('混排.xlsx · 流水'),
   '组里的表清单没显示文件名')
@@ -586,6 +586,37 @@ check(/<option value="ledger"[^>]*disabled/.test(scannedForm),
   '已经有一组账时，其他组不能再选账')
 check(/<button[^>]*class="jw-btn jw-btn-primary"[^>]*>加入工作区/.test(scannedForm),
   '配好之后没有「加入工作区」按钮')
+
+// 带正负号的折叠金额：组卡片与映射依据都说「按交易金额正负折算」，
+// 不再写「交易类型（来账/往账）」——那条路只用于无符号金额。
+const signedGroup = { ...groupOf({
+  id: 'g-bank-sign', kind: 'bank', columns: ['交易日期', '交易金额', '付款人名称', '收款人名称'],
+  sheets: [sheetOf('流水', ['交易日期', '交易金额', '付款人名称', '收款人名称'])],
+  mapping: {
+    tx_date: '交易日期', income: '收入金额(折算)', expense: '支出金额(折算)',
+    counterparty: '对方名称(按方向)',
+  },
+  direction: { basis: 'sign', column: '交易金额', income: ['正数'], expense: ['负数'] },
+  party: { by: '交易金额', basis: 'sign', income: '付款人名称', expense: '收款人名称' },
+  sources: {
+    income: { column: '收入金额(折算)', basis: 'sign', by: '交易金额', values: ['正数', '负数'] },
+    counterparty: { column: '对方名称(按方向)', basis: 'sign', by: '交易金额',
+                    income: '付款人名称', expense: '收款人名称' },
+  },
+  required: [...kinds[1].required, 'counterparty'],
+  requiredLabels: ['交易日期', '银行账号', '收入', '支出', '交易方'],
+}), optionalOpen: true }
+const signedForm = render(React.createElement(I.DatasetAdd, addProps({
+  preset: { staged: stagedFiles, groups: [signedGroup] },
+})))
+check(signedForm.includes('收支：按「交易金额」正负折算（正→收入 / 负→支出）'),
+  '带符号金额的组卡片没说明按正负折算')
+check(signedForm.includes('按「交易金额」正负折算（正→收入 / 负→支出）'),
+  '收支映射行没标出按正负折算的依据')
+check(signedForm.includes('按「交易金额」正负取：正→付款人名称 / 负→收款人名称'),
+  '交易方映射行没标出按正负取方向')
+check(!signedForm.includes('交易类型'),
+  '带符号金额不该再把交易类型当成拆分依据')
 check(!/<button[^>]*class="jw-btn jw-btn-primary"[^>]*disabled/.test(scannedForm),
   '配好之后「加入工作区」还是灰的')
 

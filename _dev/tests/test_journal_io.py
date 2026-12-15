@@ -816,6 +816,75 @@ def check_account_text_roundtrip():
         wb.close()
 
 
+def check_signed_amount_direction():
+    """折叠金额带正负号：符号定方向；交易类型不参与，未命中的行也不丢。"""
+    print("\n=== 带符号金额折算（符号优先） ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        book = Path(tmp) / "带符号.xlsx"
+        pd.DataFrame([
+            ["某银行流水", None, None, None, None],
+            ["查询账号", "621700002", None, None, None],
+            [None, None, None, None, None],
+            ["交易日期", "交易类型", "交易金额", "付款人名称", "收款人名称"],
+            ["2025-01-03", "来账", 1000, "甲公司", "本公司"],
+            ["2025-01-04", "往账", -200, "本公司", "乙公司"],
+            ["2025-01-05", "不认识", -50, "本公司", ""],
+        ]).to_excel(book, index=False, header=False)
+        bank = J.read_bank(book, header_row=3)
+        check(list(bank.money("income")) == [1000.0, 0.0, 0.0],
+              f"正数该算收入：{list(bank.money('income'))}")
+        check(list(bank.money("expense")) == [0.0, 200.0, 50.0],
+              f"负数该算支出（交易类型不认识也不能丢行）：{list(bank.money('expense'))}")
+        check((bank.direction_source or {}).get("basis") == "sign",
+              f"方向来源该是符号：{bank.direction_source}")
+        check(not bank.schema.mapping.get("dc_flag"),
+              f"带符号金额不该把交易类型留在映射里：{bank.schema.mapping}")
+        check(list(bank.keys("counterparty")) == ["甲公司", "乙公司", ""],
+              f"交易方该按符号方向取：{list(bank.keys('counterparty'))}")
+        check((bank.party_source or {}).get("basis") == "sign",
+              f"交易方来源该是符号：{bank.party_source}")
+
+        # 连交易类型 / 方向列都没有：正数收入、负数支出
+        plain = Path(tmp) / "只有金额.xlsx"
+        pd.DataFrame({
+            "交易日期": ["2025-02-01", "2025-02-02"],
+            "交易金额": [300, -120],
+            "付款人名称": ["甲", "本公司"],
+            "收款人名称": ["本公司", "乙"],
+        }).to_excel(plain, index=False)
+        bank2 = J.read_bank(plain)
+        check(list(bank2.money("income")) == [300.0, 0.0],
+              f"没有方向列时正数该算收入：{list(bank2.money('income'))}")
+        check(list(bank2.money("expense")) == [0.0, 120.0],
+              f"没有方向列时负数该算支出：{list(bank2.money('expense'))}")
+        check((bank2.direction_source or {}).get("basis") == "sign"
+              and not (bank2.direction_source or {}).get("assumed"),
+              f"有负号时不该标 assumed：{bank2.direction_source}")
+        check(list(bank2.keys("counterparty")) == ["甲", "乙"],
+              f"没有方向列时交易方也要按正负取：{list(bank2.keys('counterparty'))}")
+
+        # 全正且没有方向列：不拦、不静默——按全收入并标 assumed，上层给警告
+        allpos = Path(tmp) / "全正无方向.xlsx"
+        pd.DataFrame({
+            "交易日期": ["2025-03-01", "2025-03-02"],
+            "交易金额": [100, 200],
+        }).to_excel(allpos, index=False)
+        bank3 = J.read_bank(allpos)
+        check(list(bank3.money("income")) == [100.0, 200.0],
+              f"全正无方向列时按全部收入：{list(bank3.money('income'))}")
+        check(list(bank3.money("expense")) == [0.0, 0.0],
+              f"全正无方向列时支出该为 0：{list(bank3.money('expense'))}")
+        check((bank3.direction_source or {}).get("assumed") is True,
+              f"全正无方向列该标 assumed：{bank3.direction_source}")
+        from features.bank_merge.stages import _direction_warnings
+        texts = _direction_warnings({"sheets": [{
+            "file": allpos.name, "sheet": "Sheet1",
+            "direction_source": bank3.direction_source,
+        }]})
+        check(any("全是正数" in text and "重新导出" in text for text in texts),
+              f"全正无方向列该给警告（两种可能都要说清）：{texts}")
+
+
 def check_journal_header():
     """账的表头不在第一行：读表层自己找，列名照常认出来。
 
@@ -944,6 +1013,7 @@ def main() -> int:
     check_preamble_account_plan()
     check_direction_and_party()
     check_account_text_roundtrip()
+    check_signed_amount_direction()
     check_journal_header()
     check_bank_plan_from_options()
     check_real_file()

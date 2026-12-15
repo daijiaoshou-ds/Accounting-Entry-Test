@@ -544,6 +544,77 @@ def check_direction_hints():
               f"map 输出没带齐合成列，保存门槛会把这些列拒掉：{mapped.get('synthetic')}")
 
 
+def check_signed_amount_hints():
+    """折叠金额带正负号：按符号拆收支，不依赖「交易类型」列名或取值。"""
+    print("\n=== 带符号金额：符号优先，不依赖交易类型 ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        book = Path(tmp) / "带符号.xlsx"
+        _write(book, {"流水": [
+            ["某银行流水"],
+            ["查询账号", "621700002"],
+            [],
+            ["交易日期", "交易类型", "交易金额", "付款人名称", "收款人名称"],
+            ["2025-01-03", "来账", 1000, "甲公司", "本公司"],
+            ["2025-01-04", "往账", -200, "本公司", "乙公司"],
+            ["2025-01-05", "不认识", -50, "本公司", ""],
+        ]})
+        result = J.scan([book])
+        item = result["sheets"][0]
+        direction = item.get("direction") or {}
+        check(direction.get("basis") == "sign",
+              f"带符号金额该按符号认方向：{direction}")
+        check(direction.get("column") == "交易金额",
+              f"符号方向的依据该是金额列，不是交易类型：{direction}")
+        party = item.get("party") or {}
+        check(party.get("income") == "付款人名称"
+              and party.get("expense") == "收款人名称",
+              f"带符号金额也要认付款人/收款人两列：{party}")
+
+        proc = subprocess.run(
+            [sys.executable, "-X", "utf8", str(ROOT / "journal.py"), "map",
+             "--kind", "bank",
+             "--columns", json.dumps(item["columns"], ensure_ascii=False),
+             "--account", json.dumps(item["account"], ensure_ascii=False),
+             "--direction", json.dumps(direction, ensure_ascii=False),
+             "--party", json.dumps(party, ensure_ascii=False),
+             "--pretty"],
+            cwd=str(ROOT), capture_output=True, text=True, encoding="utf-8")
+        check(proc.returncode == 0, f"journal map 失败：{proc.stderr[-300:]}")
+        mapped = json.loads(proc.stdout) if proc.returncode == 0 else {}
+        mapping = mapped.get("mapping") or {}
+        check(mapping.get("income") == J.DERIVED_INCOME
+              and mapping.get("expense") == J.DERIVED_EXPENSE,
+              f"只有一列金额时收支该指到折算列：{mapping}")
+        check(not mapping.get("dc_flag"),
+              f"带符号金额不该把交易类型映射成方向列：{mapping}")
+        sources = mapped.get("sources") or {}
+        check((sources.get("income") or {}).get("basis") == "sign",
+              f"收支来源该标按符号：{sources.get('income')}")
+        check((sources.get("counterparty") or {}).get("basis") == "sign",
+              f"交易方来源该标按符号：{sources.get('counterparty')}")
+        check(not mapped.get("missing"),
+              f"带符号金额给了账号提示后不该还缺必须字段：{mapped.get('missing')}")
+
+        # 连「交易类型」列都没有：只要金额带正负号，照样能拆
+        plain = Path(tmp) / "只有金额.xlsx"
+        _write(plain, {"流水": [
+            ["交易日期", "交易金额", "付款人名称", "收款人名称"],
+            ["2025-01-03", 300, "甲公司", "本公司"],
+            ["2025-01-04", -120, "本公司", "乙公司"],
+        ]})
+        scan2 = J.scan([plain])
+        sheet2 = scan2["sheets"][0]
+        check((sheet2.get("direction") or {}).get("basis") == "sign",
+              f"没有交易类型列时该按符号：{sheet2.get('direction')}")
+        check((sheet2.get("party") or {}).get("income") == "付款人名称",
+              f"没有交易类型列时也要认出按方向取交易方：{sheet2.get('party')}")
+        mapped2 = J.mapping_for(sheet2["columns"], "bank",
+                                declarations.gate_of("bank")["required"])
+        check(mapped2["mapping"].get("income") == J.DERIVED_INCOME
+              and mapped2["mapping"].get("expense") == J.DERIVED_EXPENSE,
+              f"mapping_for 该自己把单金额列折算成收支：{mapped2['mapping']}")
+
+
 def check_nfkc_grouping():
     print("\n=== 全半角不同的同名列该并成一组 ===")
     with tempfile.TemporaryDirectory() as tmp:
@@ -575,6 +646,7 @@ def main() -> int:
     check_probe_parity()
     check_bad_files()
     check_direction_hints()
+    check_signed_amount_hints()
     check_nfkc_grouping()
     print("\n" + "=" * 70)
     if fails:
