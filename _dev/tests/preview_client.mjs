@@ -277,13 +277,17 @@ const create = renderToStaticMarkup(React.createElement(I.WorkspaceCreate, {
   api, t, onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
 }))
 const addForm = renderToStaticMarkup(React.createElement(I.DatasetAdd, {
-  api, t, kinds, features, task: tasks[0], initialKind: '',
+  api, t, kinds, features, task: richTask, initialKind: '',
   onCreated: async () => {}, onCancel() {}, onError() {}, setBusy() {}, busy: false,
 }))
 const page = `<div class="jw-stack">${create}${panel}${addForm}</div>`
 const out3 = join(process.env.TEMP || '/tmp', `jw_preview_create${SUFFIX}.html`)
 writeFileSync(out3, shell(page), 'utf8')
 console.log(out3)
+// 单看"加资料"页：工作区里已经有三份资料（流水 12 个文件），行内统计不能被挤扁
+const outAdd = join(process.env.TEMP || '/tmp', `jw_preview_add${SUFFIX}.html`)
+writeFileSync(outAdd, shell(addForm), 'utf8')
+console.log(outAdd)
 
 // ── 第四张：扫完之后配字段。preset.groups 是 v8 的预览入口：把扫出来的组直接摆出来，
 // 真实流程不传。流水那组故意给 12 张表、其中一张待确认——这正是会把页面拉长的场景。 ──

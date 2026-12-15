@@ -113,6 +113,7 @@ window.__ModuleLoader__.load({
         foldOptional: '收起可选字段',
         datasetCount: '{n} 份',
         filesCount: '{n} 份文件',
+        filesMore: '等 {n} 份',
         datasetTitle: '资料',
         datasetNoTask: '还没有工作区',
         datasetNoTaskHint: '先在右上角新建一个工作区，再往里加资料。',
@@ -408,6 +409,7 @@ window.__ModuleLoader__.load({
         foldOptional: 'Hide optional fields',
         datasetCount: '{n} dataset(s)',
         filesCount: '{n} files',
+        filesMore: 'and {n} more',
         datasetTitle: 'Datasets',
         datasetNoTask: 'No workspace yet',
         datasetNoTaskHint: 'Create a workspace first, then add datasets to it.',
@@ -1083,8 +1085,13 @@ window.__ModuleLoader__.load({
 .jw-datarow{display:flex;align-items:center;gap:9px;padding:9px 12px;
   border:1px solid var(--jw-line);border-radius:10px;background:var(--jw-sunken);
   min-width:0;font-size:13px}
-.jw-datarow-name{font-weight:640;white-space:nowrap}
-.jw-datarow-files{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.jw-datarow-name{font-weight:640;white-space:nowrap;flex:none}
+/* 文件那一段吃掉所有余量并自己省略；统计永远不缩——流水一加十几份，
+   原来两边一起挤，"17 个字段"就被压成一列竖排的字 */
+.jw-datarow-files{flex:1 1 auto;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;min-width:0}
+.jw-datarow-stats{flex:none;white-space:nowrap;font-size:12.5px;color:var(--jw-dim);
+  font-variant-numeric:tabular-nums}
 /* 表清单：排成一张表（列对齐、行间有细线），默认只摆前几张 */
 .jw-sheets{margin-top:8px}
 .jw-sheets-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:2px}
@@ -3756,15 +3763,19 @@ window.__ModuleLoader__.load({
       const datasetCard = ({ kindId, files, rows, mapping }) => {
         const target = kindOf(kindId)
         const fields = Object.keys(mapping || {}).length
-        return h("div", { key: kindId, className: "jw-datarow" },
+        // 流水一加就是十几份文件，全列出来会把这一行撑成一条、还把统计挤成竖排。
+        // 只报首份 + 份数，全名留在悬停里（工作区栏和详情页也看得到）
+        const names = files.map((file) => file.name)
+        const filesText = names.length > 1
+          ? `${names[0]} ${fill(t("filesMore"), { n: names.length })}`
+          : (names[0] || "")
+        return h("div", { key: kindId, className: "jw-datarow", title: names.join(" · ") },
           h(Icon, { name: KIND_ICON[kindId] || "table", size: 16 }),
           h("span", { className: "jw-datarow-name" }, target?.label || kindId),
-          h("span", { className: "jw-muted jw-small jw-datarow-files" },
-            files.map((file) => file.name).join(" · ")),
-          h("span", { className: "jw-spacer" }),
-          h("span", { className: "jw-muted jw-small" }, [
+          h("span", { className: "jw-muted jw-small jw-datarow-files" }, filesText),
+          h("span", { className: "jw-datarow-stats" }, [
             rows ? `${fmtNumber(rows)} ${t("rows")}` : "",
-            fields ? `${fields} ${t("fieldsDone")}` : t("fieldsAuto"),
+            fields ? `${fields} ${t("fieldsShort")}` : t("fieldsAutoShort"),
           ].filter(Boolean).join(" · ")))
       }
 
@@ -3794,8 +3805,14 @@ window.__ModuleLoader__.load({
         staged && h("div", { className: "jw-row", style: { marginTop: 8 } },
           h("span", { className: "jw-chip on" },
             fill(t("stagedFiles"), { n: staged.files.length })),
-          h("span", { className: "jw-muted jw-small" },
-            staged.files.map((file) => file.name).join(" · ")),
+          // 一次 21 份流水时把名字全摊开会变成一堵字墙：只留前两份，其余报个数
+          h("span", {
+            className: "jw-muted jw-small",
+            title: staged.files.map((file) => file.name).join(" · "),
+          }, staged.files.length > 2
+            ? `${staged.files.slice(0, 2).map((file) => file.name).join(" · ")} `
+              + fill(t("filesMore"), { n: staged.files.length })
+            : staged.files.map((file) => file.name).join(" · ")),
           h("span", { className: "jw-spacer" }),
           h("button", {
             className: "jw-btn jw-btn-ghost jw-btn-tiny",
