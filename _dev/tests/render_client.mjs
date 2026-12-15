@@ -697,6 +697,10 @@ const fullPanelAi = render(React.createElement(I.DatasetPanel, {
 check(fullPanelAi.includes('上传资料'), '资料面板缺「上传资料」入口')
 check(fullPanelAi.includes('AI 上传'), '资料面板缺「AI 上传」入口')
 check(fullPanelAi.includes('改字段配置'), '资料面板缺「改字段配置」入口')
+check(fullPanelAi.includes('aria-label="改字段配置"')
+  && fullPanelAi.includes('data-icon="edit"')
+  && !fullPanelAi.includes('>改字段配置<'),
+  '改字段配置入口该收成右上角图标按钮，别在窄格里挤文字挡住资料名')
 check(!/jw-datatile-edit[^>]*disabled/.test(fullPanelAi), '没有活跃运行时改配置入口不该禁用')
 const lockedPanel = render(React.createElement(I.DatasetPanel, {
   t, task: tasks[0], kinds, busy: false,

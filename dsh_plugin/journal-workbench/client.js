@@ -1270,6 +1270,7 @@ window.__ModuleLoader__.load({
    左边那条竖线留给功能卡：有没有竖线，就是「数据 / 动作」的区别。 */
 .jw-datatile{--jw-tone:var(--jw-brand);
   position:relative;display:flex;align-items:center;gap:10px;min-width:0;
+  box-sizing:border-box;width:100%;
   min-height:76px;padding:12px 12px 12px 14px;
   border:1px solid color-mix(in srgb,var(--jw-tone) 30%,var(--jw-line));
   border-radius:14px;
@@ -1290,7 +1291,7 @@ window.__ModuleLoader__.load({
 .jw-datatile .jw-tile-title{font-size:14px}
 .jw-datatile-meta{font-size:11.5px;line-height:1.5;color:var(--jw-dim);
   font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;
-  text-overflow:ellipsis;max-width:100%}
+  text-overflow:ellipsis;max-width:calc(100% - 24px)}
 /* 新建工作区：名字和按钮同一行 */
 .jw-newrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 10px}
 .jw-newrow-label{display:flex;align-items:center;gap:8px;flex:1;min-width:0;max-width:520px}
@@ -1469,8 +1470,8 @@ window.__ModuleLoader__.load({
   border-color:color-mix(in srgb,var(--jw-warn) 34%,transparent);
   background:color-mix(in srgb,var(--jw-warn) 10%,transparent)}
 .jw-runchip.stale::before{content:'↻'}
-.jw-datatile-edit{margin-left:auto;flex:none;padding:1px 8px;font-size:11.5px;
-  border-radius:7px;color:var(--jw-dim)}
+.jw-datatile-edit{position:absolute;top:8px;right:8px;width:24px;min-width:24px;
+  height:24px;min-height:24px;padding:0;border-radius:8px;color:var(--jw-dim);z-index:1}
 .jw-datatile-edit:hover:enabled{color:var(--jw-brand)}
 .jw-ai-panel{margin-top:10px;padding:12px 14px;border:1px solid var(--jw-line);
   border-radius:12px;background:var(--jw-sunken);display:flex;flex-direction:column;gap:8px}
@@ -2063,6 +2064,7 @@ window.__ModuleLoader__.load({
       folder: 'M4 6.5h5.5l2 2.5H20v10.5H4z',
       sheet: 'M6.5 3.5h7l4 4v13h-11zM13.5 3.5v4h4M9 12h6M9 15.5h4',
       table: 'M4 5.5h16v13H4zM4 10h16M9.5 5.5v13',
+      edit: 'M4.5 19.5h4l9.5-9.5-4-4-9.5 9.5zM13 6l4 4',
       download: 'M12 4.5v11M7.5 11.5L12 16l4.5-4.5M5 19.5h14',
       upload: 'M12 15.5V5M7.5 9.5L12 5l4.5 4.5M5 19.5h14',
       search: 'M11 5a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM15.8 15.8L20 20',
@@ -4939,14 +4941,15 @@ window.__ModuleLoader__.load({
           h("span", { className: "jw-tile-title" }, labelOf(item.kind)),
           h("span", { className: "jw-datatile-meta" }, meta)),
         h("button", {
-          className: "jw-btn jw-btn-ghost jw-btn-tiny jw-datatile-edit",
+          className: "jw-btn jw-btn-ghost jw-datatile-edit",
           disabled: !!busy || !!configLocked,
           title: configLocked ? t("configLocked") : t("editConfig"),
+          "aria-label": configLocked ? t("configLocked") : t("editConfig"),
           onClick: (event) => {
             event.stopPropagation()
             onEditConfig?.(item.kind)
           },
-        }, t("editConfig")))
+        }, h(Icon, { name: "edit", size: 13 })))
       }
 
       return h("section", { className: "jw-board" },
