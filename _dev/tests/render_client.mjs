@@ -457,9 +457,17 @@ check(!emptyPanel.includes('>加资料<'), '空工作区里摆了两个加资料
 const fullPanel = render(React.createElement(I.DatasetPanel, {
   t, task: tasks[0], kinds, busy: false, onAdd() {}, onRecalc() {},
 }))
-check(fullPanel.includes('序时账') && fullPanel.includes('序时账1.xlsx'),
+check(fullPanel.includes('序时账') && fullPanel.includes('jw-datatile kind-ledger'),
   '资料卡没列出已有的资料')
-check(fullPanel.includes('加资料'), '资料卡没有加资料的入口')
+// 一格只留一行统计（行数 / 字段 / 几份文件）；文件名退到悬停里，不占卡片高度
+check(fullPanel.includes('11,604 行'), '资料格没显示行数')
+check(fullPanel.includes('title="序时账'), '资料格的悬停里没带文件名')
+// 加资料是标题右边一颗小按钮，不再单独占一格
+check(fullPanel.includes('jw-board-add') && !fullPanel.includes('jw-datatile-add'),
+  '加资料入口没做成标题旁的小按钮')
+check(fullPanel.includes('jw-board-note'), '资料说明没退成格子底下的小字')
+check(fullPanel.indexOf('jw-datatile') < fullPanel.indexOf('jw-board-note'),
+  '资料说明不该压在格子上面')
 
 // ── ⑧ 加资料：先上传 → 扫全部 Sheet → 分组选类型 → 配字段 ──
 const LEDGER_COLS = ['凭证号', '制单日期', '一级科目', '明细科目', '摘要',

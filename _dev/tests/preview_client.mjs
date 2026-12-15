@@ -89,10 +89,14 @@ const env = {
 const stateOf = (feature, task = tasks[0]) => I.featureState(t, feature, { env, task, features, kinds })
 const api = { get: async () => ({}), post: async () => ({}) }
 
-const gridOf = (items, task) => renderToStaticMarkup(React.createElement('div', { className: 'jw-grid' },
-  items.map((feature) => React.createElement(I.FeatureTile, {
-    key: feature.id, feature, state: stateOf(feature, task), active: false, onOpen() {},
-  }))))
+// 资料 / 功能是同一块板上的两行：区块标题 + 4 列格子（和 Workbench 里的组装一致）
+const gridOf = (items, task) => renderToStaticMarkup(React.createElement('section', { className: 'jw-board' },
+  React.createElement('div', { className: 'jw-board-head' },
+    React.createElement('div', { className: 'jw-section' }, '功能')),
+  React.createElement('div', { className: 'jw-grid' },
+    items.map((feature) => React.createElement(I.FeatureTile, {
+      key: feature.id, feature, state: stateOf(feature, task), active: false, onOpen() {},
+    })))))
 
 // 功能卡按声明顺序排成一格；缺资料/缺依赖由卡片自己说
 const envc = renderToStaticMarkup(React.createElement(I.EnvCard, { t, env, onOpen() {} }))
@@ -150,8 +154,11 @@ const shell = (main) => `<!doctype html><html lang="zh"><head><meta charset="utf
    品牌色接近黑，成功/警告是低饱和的绿与琥珀。预览必须用这一套，否则看不出问题。 */
 ${TOKENS}
 body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:${BODY_BG}}
-.jw-root{height:100vh}
+/* 宿主（DSH）全局是 border-box；预览不带 reset 就会把 max-width/min-height 算错 */
+*,*::before,*::after{box-sizing:border-box}
 ${css}
+/* 放在上面那坨页面样式之后：client.js 的 .jw-root 是 height:100%（宿主撑高），这里替它撑 */
+.jw-root{height:100vh}
 /* 截图要稳定：入场动画从 opacity:0 起步，无头浏览器抢在动画前拍就一片空白 */
 .jw-root *,.jw-root *::before,.jw-root *::after{animation:none!important}
 </style></head><body>

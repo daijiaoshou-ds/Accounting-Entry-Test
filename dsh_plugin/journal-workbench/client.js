@@ -100,6 +100,8 @@ window.__ModuleLoader__.load({
         kindMust: '必须 {n} 字段',
         kindOptional: '可选 {n}',
         fieldsDone: '个字段已配置',
+        fieldsShort: '个字段',
+        fieldsAutoShort: '字段自动识别',
         addToWorkspace: '加入工作区',
         addDataset: '给「{name}」加资料',
         addDatasetBtn: '加资料',
@@ -393,6 +395,8 @@ window.__ModuleLoader__.load({
         kindMust: '{n} required',
         kindOptional: '{n} optional',
         fieldsDone: 'fields mapped',
+        fieldsShort: 'fields',
+        fieldsAutoShort: 'fields auto-detected',
         addToWorkspace: 'Add to workspace',
         addDataset: 'Add data to “{name}”',
         addDatasetBtn: 'Add data',
@@ -1081,8 +1085,6 @@ window.__ModuleLoader__.load({
   min-width:0;font-size:13px}
 .jw-datarow-name{font-weight:640;white-space:nowrap}
 .jw-datarow-files{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.jw-datacard{margin-top:14px}
-.jw-datacard-hint{margin:0;line-height:1.6}
 /* 表清单：排成一张表（列对齐、行间有细线），默认只摆前几张 */
 .jw-sheets{margin-top:8px}
 .jw-sheets-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:2px}
@@ -1100,46 +1102,64 @@ window.__ModuleLoader__.load({
 .jw-sheetrow.off{opacity:.6}
 .jw-optbtn{margin-top:6px}
 .jw-map-sample{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-/* 格子靠左、说明靠右。用 grid 而不是 flex：auto-fill 的格子列数要有确定的宽度
-   才算得出来，放在 flex 项里（宽度 auto）会塌成一列。 */
-.jw-databody{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:20px;
-  align-items:start}
-@media (max-width:900px){.jw-databody{grid-template-columns:minmax(0,1fr)}}
-/* 资料卡：一份一格。横着铺成长条会把两三条资料拉成满屏的细线；
-   资料本来就只有账 / 流水 / 采购这几种，并排的方块才读得出「有哪几样」。 */
-/* 一格只装三行短字：给多了就成了一张空卡片。宽度按内容收（168–196），
-   高度让内容自己撑——把统计推到格底会在格子中间留一块空白，看起来更胖。 */
-.jw-datagrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(168px,196px));
-  gap:8px;justify-content:start}
-.jw-datatile{display:flex;flex-direction:column;gap:3px;padding:10px 12px;min-width:0;
-  border:1px solid var(--jw-line);border-radius:11px;background:var(--jw-sunken)}
-.jw-datatile-head{display:flex;align-items:center;gap:8px;min-width:0}
-.jw-datatile-icon{width:24px;height:24px;flex:none;border-radius:8px;display:flex;
-  align-items:center;justify-content:center;background:var(--jw-surface);
-  border:1px solid var(--jw-line);color:var(--jw-brand)}
-.jw-datatile-name{font-size:13px;font-weight:640;white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis}
-.jw-datatile-stats{font-size:12px;color:var(--jw-ink);font-variant-numeric:tabular-nums;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.jw-datatile-files{font-size:11.5px;color:var(--jw-dim);white-space:nowrap;
-  overflow:hidden;text-overflow:ellipsis;min-width:0}
-.jw-datatile-add{flex-direction:row;align-items:center;justify-content:center;gap:6px;
-  min-height:72px;border:1px dashed var(--jw-line-strong);background:transparent;
-  color:var(--jw-dim);font:inherit;font-size:12.5px;cursor:pointer;
-  transition:border-color .18s var(--jw-ease),color .18s var(--jw-ease),
-    background .18s var(--jw-ease)}
-.jw-datatile-add:hover:enabled{border-color:var(--jw-brand);color:var(--jw-brand);
+/* ── 资料 / 功能：同一块板上的两行 ───────────────────────────────
+   两行共用 .jw-grid（4 列、8px 缝），所以资料格和功能卡左右对得齐：
+   一眼看得出「这条流水喂给哪个功能」。加资料收成标题右边一颗小按钮，
+   不再单独占一格——资料最多三份，那一格多半时间是空的。 */
+.jw-board{display:flex;flex-direction:column;gap:8px}
+.jw-board-head{display:flex;align-items:center;gap:10px;min-width:0}
+.jw-board-head>.jw-section{flex:1;min-width:0;margin:0}
+.jw-board-count{font-size:11.5px;font-weight:500;letter-spacing:0;color:var(--jw-dim);
+  padding:1px 7px;border-radius:999px;background:var(--jw-sunken);
+  border:1px solid var(--jw-line);white-space:nowrap}
+.jw-board-add{min-height:26px;padding:1px 10px;font-size:12px;border-radius:8px;
+  color:var(--jw-brand);border-color:color-mix(in srgb,var(--jw-brand) 30%,transparent);
   background:var(--jw-brand-soft)}
-.jw-datalist-empty{padding:14px 12px;border:1px dashed var(--jw-line-strong);
-  border-radius:10px;color:var(--jw-dim);font-size:12.5px;text-align:center}
+.jw-board-add:hover:enabled{color:var(--jw-brand);
+  border-color:color-mix(in srgb,var(--jw-brand) 52%,transparent);
+  background:color-mix(in srgb,var(--jw-brand) 16%,transparent)}
+/* 说明退成一行小字：它是注解，不是内容 */
+.jw-board-note{font-size:12px;line-height:1.55;color:var(--jw-dim);margin:0}
+.jw-board-empty{padding:14px 12px;border:1px dashed var(--jw-line-strong);
+  border-radius:12px;color:var(--jw-dim);font-size:12.5px;text-align:center}
+/* 资料格：尺寸与功能卡一致（76px 高、14px 圆角、同一套列宽），
+   但底色带一点它那个类型的色、图标块实心——资料是数据，不是可以点的动作。
+   左边那条竖线留给功能卡：有没有竖线，就是「数据 / 动作」的区别。 */
+.jw-datatile{--jw-tone:var(--jw-brand);
+  position:relative;display:flex;align-items:center;gap:10px;min-width:0;
+  min-height:76px;padding:12px 12px 12px 14px;
+  border:1px solid color-mix(in srgb,var(--jw-tone) 30%,var(--jw-line));
+  border-radius:14px;
+  background:
+    linear-gradient(135deg,color-mix(in srgb,var(--jw-tone) 16%,transparent),
+      color-mix(in srgb,var(--jw-tone) 5%,transparent) 64%,transparent),
+    var(--jw-surface);
+  box-shadow:0 1px 2px color-mix(in srgb,var(--jw-ink) 3%,transparent),
+    0 10px 22px -20px color-mix(in srgb,var(--jw-tone) 55%,transparent)}
+.jw-datatile.kind-bank{--jw-tone:color-mix(in srgb,#2f8f88 94%,var(--jw-ink) 6%)}
+.jw-datatile.kind-purchase{--jw-tone:color-mix(in srgb,#c08a3e 94%,var(--jw-ink) 6%)}
+.jw-datatile>.jw-tile-icon{width:32px;height:32px;border-radius:10px;color:#fff;
+  border-color:transparent;
+  background:linear-gradient(135deg,
+    color-mix(in srgb,var(--jw-tone) 84%,#fff 16%),var(--jw-tone));
+  box-shadow:0 6px 14px -10px color-mix(in srgb,var(--jw-tone) 90%,transparent)}
+.jw-datatile>.jw-tile-body{flex:1;gap:3px}
+.jw-datatile .jw-tile-title{font-size:14px}
+.jw-datatile-meta{font-size:11.5px;line-height:1.5;color:var(--jw-dim);
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;max-width:100%}
 /* 新建工作区：名字和按钮同一行 */
 .jw-newrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 10px}
 .jw-newrow-label{display:flex;align-items:center;gap:8px;flex:1;min-width:0;max-width:520px}
 .jw-newrow-label .jw-input{flex:1;min-width:180px}
-/* 资料卡空态：一条状态 + 一个动作。原来竖着摆三行、撑到 370px 高，把下面的
+/* 资料空态：一条状态 + 一个动作。原来竖着摆三行、撑到 370px 高，把下面的
    功能区整个挤出首屏——而空工作区恰恰是功能都还不能跑的时候，更该一眼看到。 */
-.jw-dataempty{display:flex;align-items:center;gap:14px;padding:12px 14px;
-  border:1px dashed var(--jw-line-strong);border-radius:12px;background:var(--jw-sunken)}
+.jw-dataempty{display:flex;align-items:center;gap:14px;padding:14px 16px;
+  border:1px dashed color-mix(in srgb,var(--jw-brand) 32%,var(--jw-line-strong));
+  border-radius:14px;
+  background:
+    linear-gradient(120deg,color-mix(in srgb,var(--jw-brand) 6%,transparent),transparent 60%),
+    color-mix(in srgb,var(--jw-surface) 82%,transparent)}
 .jw-dataempty-text{display:flex;flex-direction:column;gap:2px;min-width:0;flex:1}
 .jw-dataempty-title{color:var(--jw-ink);font-size:13.5px;font-weight:600}
 .jw-dataempty-hint{color:var(--jw-dim);font-size:12.5px;line-height:1.5}
@@ -1208,7 +1228,7 @@ window.__ModuleLoader__.load({
 @media (max-width:820px){.jw-grid{grid-template-columns:repeat(auto-fit,minmax(160px,1fr))}}
 .jw-tile{--jw-tone:var(--jw-brand);
   position:relative;display:flex;flex-direction:row;align-items:center;gap:8px;
-  text-align:left;min-height:0;max-width:300px;padding:12px 11px 12px 15px;overflow:hidden;
+  text-align:left;min-height:0;padding:12px 11px 12px 15px;overflow:hidden;
   border:1px solid var(--jw-line);border-radius:14px;
   background:var(--jw-surface);color:var(--jw-ink);font:inherit;cursor:pointer;
   box-shadow:var(--jw-shadow);
@@ -3866,10 +3886,11 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * 当前工作区的资料卡：功能要的东西都从这儿来。
+     * 当前工作区的资料条：功能要的东西都从这儿来。
      *
-     * 加资料在这里给入口——以前只有"功能缺某类资料"的功能页上才有一个按钮，
-     * 建完工作区的人在首页找不到地方加流水。
+     * 和功能用同一块板（`.jw-grid`，同宽同高）：资料格和功能卡左右对得齐，
+     * 一眼看得出「这条流水喂给哪个功能」。加资料的入口收成标题右边一颗小按钮，
+     * 不再单独占一格——资料最多三份，那一格大半时间是空的。
      */
     function DatasetPanel({ t, task, kinds, busy, onAdd }) {
       const datasets = task?.datasets || []
@@ -3878,19 +3899,43 @@ window.__ModuleLoader__.load({
       // 都禁用的页面，等于让人对着一扇打不开的门站一会儿
       const allTaken = (kinds || []).length > 0
         && (kinds || []).every((item) => datasets.some((one) => one.kind === item.id))
-      return h("section", { className: "jw-card jw-datacard" },
-        h("header", null,
-          h("h3", null, t("datasetTitle")),
-          h("span", { className: "jw-muted jw-small" },
-            task ? task.name : t("datasetNoTask")),
-          h("span", { className: "jw-spacer" }),
-          // 入口在网格里那一格「加资料」，页头只报个数
-          datasets.length > 0 && h("span", { className: "jw-muted jw-small" },
-            fill(t("datasetCount"), { n: datasets.length }))),
 
+      // 一行说完「多大、字段配没配全、几份文件」：文件名只留在悬停里，
+      // 一格里塞四行就成了一张空卡片
+      const tile = (item) => {
+        const files = (item.files || []).map((file) => file.filename)
+        const fields = Object.keys(item.mapping || {}).length
+        const rows = Number(item.combo?.rows || 0)
+        const meta = [
+          rows ? `${fmtNumber(rows)} ${t("rows")}` : "",
+          fields ? `${fields} ${t("fieldsShort")}` : t("fieldsAutoShort"),
+          files.length > 1 ? fill(t("filesCount"), { n: files.length }) : "",
+        ].filter(Boolean).join(" · ")
+        return h("div", {
+          key: item.kind,
+          className: `jw-datatile kind-${item.kind}`,
+          title: [labelOf(item.kind), meta, files.join(" · ")].filter(Boolean).join("\n"),
+        },
+        h("span", { className: "jw-tile-icon", "aria-hidden": "true" },
+          h(Icon, { name: KIND_ICON[item.kind] || "table", size: 16 })),
+        h("span", { className: "jw-tile-body" },
+          h("span", { className: "jw-tile-title" }, labelOf(item.kind)),
+          h("span", { className: "jw-datatile-meta" }, meta)))
+      }
+
+      return h("section", { className: "jw-board" },
+        h("div", { className: "jw-board-head" },
+          h("div", { className: "jw-section" }, t("datasetTitle"),
+            datasets.length > 0 && h("span", { className: "jw-board-count" },
+              fill(t("datasetCount"), { n: datasets.length }))),
+          // 空工作区不摆这颗按钮：下面那条空态里的大按钮才是这一步该点的东西
+          task && datasets.length > 0 && !allTaken && h("button", {
+            className: "jw-btn jw-btn-tiny jw-board-add", disabled: !!busy,
+            onClick: () => onAdd(),
+          }, h(Icon, { name: "plus", size: 13 }), t("addDatasetBtn"))),
 
         !task
-          ? h("div", { className: "jw-datalist-empty" }, t("datasetNoTaskHint"))
+          ? h("div", { className: "jw-board-empty" }, t("datasetNoTaskHint"))
           : datasets.length === 0
             // 空工作区：这一页唯一该做的事就是加第一份资料，按钮要给足分量
             ? h("div", { className: "jw-dataempty" },
@@ -3901,36 +3946,11 @@ window.__ModuleLoader__.load({
               h("button", {
                 className: "jw-btn jw-btn-primary", disabled: !!busy, onClick: () => onAdd(),
               }, h(Icon, { name: "plus", size: 14 }), t("addFirstDataset")))
-            // 一份一格：资料只有账 / 流水 / 采购这几种，横着铺成长条会把两三条拉成
-            // 满屏的细线，读不出「有哪几样」。多出来的那一格正好是「加资料」。
-            : h("div", { className: "jw-databody" },
-              h("div", { className: "jw-datagrid" },
-              datasets.map((item) => {
-                const files = (item.files || []).map((file) => file.filename)
-                const fields = Object.keys(item.mapping || {}).length
-                const rows = Number(item.combo?.rows || 0)
-                return h("div", {
-                  key: item.kind, className: "jw-datatile", title: files.join(" · "),
-                },
-                  h("div", { className: "jw-datatile-head" },
-                    h("span", { className: "jw-datatile-icon" },
-                      h(Icon, { name: KIND_ICON[item.kind] || "table", size: 14 })),
-                    h("span", { className: "jw-datatile-name" }, labelOf(item.kind))),
-                  // 先说这份资料有多大、字段配没配全，再说它是哪个文件：后者是佐证
-                  h("div", { className: "jw-datatile-stats" }, [
-                    rows ? `${fmtNumber(rows)} ${t("rows")}` : "",
-                    fields ? `${fields} ${t("fieldsDone")}` : t("fieldsAuto"),
-                  ].filter(Boolean).join(" · ")),
-                  h("div", { className: "jw-datatile-files" },
-                    files.length > 1 ? fill(t("filesCount"), { n: files.length }) : (files[0] || "")))
-              }),
-              !allTaken && h("button", {
-                className: "jw-datatile jw-datatile-add", disabled: !!busy,
-                onClick: () => onAdd(),
-              }, h(Icon, { name: "plus", size: 15 }), h("span", null, t("addDatasetBtn")))),
-                // 说明放在格子右边而不是底下：格子只有两三张时右边正好空着，
-                // 放在底下会让卡片多出一整行字的高度
-                h("div", { className: "jw-muted jw-small jw-datacard-hint" }, t("datasetHint"))))
+            : h("div", { className: "jw-grid" }, datasets.map(tile)),
+
+        // 说明是注解，不是内容：一行小字垫在格子底下，不占格子
+        task && datasets.length > 0
+          && h("div", { className: "jw-board-note" }, t("datasetHint")))
     }
 
     /**
@@ -4644,19 +4664,21 @@ window.__ModuleLoader__.load({
           t, task, kinds, busy,
           onAdd: () => (task ? openAdd(task.id) : openCreate()),
         }))
-        body.push(h('div', { className: 'jw-section', style: { margin: '4px 0 0' } },
-          t('sectionFeature')))
-        // 一组卡片，顺序就是功能声明的顺序（对方科目 → 清洗 → 现金流 / 分录测试
-        // → 合并 → 核对）。工作区可以同时装账和流水，所以不再按"层"分区；
-        // 缺资料的卡片自己会说缺哪一类，并给一个加资料的入口。
-        body.push(h('div', { className: 'jw-grid' },
-          features.map((feature) => h(FeatureTile, {
-            key: feature.id,
-            feature,
-            state: cardState(feature),
-            active: false,
-            onOpen: () => openFeature(feature.id),
-          }))))
+        // 和资料同一块板：两行格子同宽，资料在上、功能在下，一眼对得上
+        body.push(h('section', { className: 'jw-board' },
+          h('div', { className: 'jw-board-head' },
+            h('div', { className: 'jw-section' }, t('sectionFeature'))),
+          // 一组卡片，顺序就是功能声明的顺序（对方科目 → 清洗 → 现金流 / 分录测试
+          // → 合并 → 核对）。工作区可以同时装账和流水，所以不再按"层"分区；
+          // 缺资料的卡片自己会说缺哪一类，并给一个加资料的入口。
+          h('div', { className: 'jw-grid' },
+            features.map((feature) => h(FeatureTile, {
+              key: feature.id,
+              feature,
+              state: cardState(feature),
+              active: false,
+              onOpen: () => openFeature(feature.id),
+            })))))
       }
 
       if (view === 'new') {
