@@ -538,6 +538,24 @@ def cmd_map(args) -> Dict[str, Any]:
     return out
 
 
+def cmd_verify(args) -> Dict[str, Any]:
+    """校验一份字段组计划：契约（键 / 列 / 必须字段）+ 试读（同源读表采样）。
+
+    必须字段门槛在 CLI 注入（`journal_io` 不 import features）。不写任何文件：
+    任务层 `validateIntake` 在保存 / 改配置 / AI 提交前都调它。
+    """
+    from journal_io import verify as verify_mod
+    from journal_io import kinds as kind_registry
+    from features import declarations
+
+    plan = _read_json(args.plan)
+    if not isinstance(plan, dict):
+        raise SystemExit("verify 的输入必须是对象：{\"groups\": [...]}")
+    requirements = {kind.id: tuple(declarations.gate_of(kind.id)["required"])
+                    for kind in kind_registry.all()}
+    return verify_mod.verify(plan, requirements=requirements)
+
+
 def _account_hint(raw: Any) -> Dict[str, Any]:
     """`--account` 的两种写法：JSON `{value,label}`（页面）或纯账号数字（人）。"""
     text = str(raw if raw is not None else "").strip()
@@ -1083,6 +1101,10 @@ def build_parser() -> argparse.ArgumentParser:
                          "映射落到保留列名 对方名称(按方向)")
     mp.add_argument("--pretty", action="store_true")
 
+    vv = sub.add_parser("verify", help="字段组校验：契约 + 试读（同源读表采样，不写盘）")
+    vv.add_argument("plan", help="计划 JSON（文件路径 / @文件 / JSON 串）")
+    vv.add_argument("--pretty", action="store_true")
+
     c = sub.add_parser("create", help="只建任务，不跑（后台起任务时先拿 job_id）")
     c.add_argument("file", nargs="?",
                    help="序时账文件；用 --option upstream=<job_id> 接着跑时可省略")
@@ -1192,6 +1214,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     handler = {
         "features": cmd_features, "env": cmd_env,
         "inspect": cmd_inspect, "scan": cmd_scan, "map": cmd_map,
+        "verify": cmd_verify,
         "prepare": cmd_prepare, "alias": cmd_alias,
         "create": cmd_create,
         "run": cmd_run, "next": cmd_next,

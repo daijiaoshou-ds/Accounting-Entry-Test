@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync, copyFileSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { createHash } from 'node:crypto'
 import { basename, join, sep } from 'node:path'
 
@@ -487,6 +488,207 @@ export function createTasks({ settings }) {
    * **整批校验、原子落盘**：先验类型 / 门槛，再复制文件；配账失败就把这次
    * 复制进来的文件删掉，老工作区的 task.json 不动（不写半批）。
    */
+  /**
+   * 统一校验入口（保存 / 改配置 / AI 提交共用）。
+   *
+   * 单组的契约与试读在 Python `journal verify`（同源读表采样）；这里补任务层
+   * 约束：已有类型不能重复加入、账最多一组、ignore 的处理、组 id 覆盖等。
+   * 返回结构化错误（带 group_id / field / code / message），由调用方组织文案；
+   * 任何基础设施错误（Python 起不来、verify 命令异常）直接抛出。
+   */
+  async function validateIntake(agent, {
+    mode = 'save', groups = [], doc = null, legacy = false,
+    existingKinds = null, active = false, requireCover = null,
+  } = {}) {
+    const { repo, jobs: jobsDir } = await root(agent)
+    const errors = []
+    const warnings = []
+    const groupRows = []
+    const add = (group, code, message, field = '') => {
+      const row = { group_id: group?.group_id || group?.id || '', code, message }
+      if (field) row.field = field
+      errors.push(row)
+    }
+
+    const taken = existingKinds instanceof Set
+      ? existingKinds
+      : new Set((doc?.groups || []).map((group) => String(group.kind || '').trim()).filter(Boolean))
+
+    const list = Array.isArray(groups) ? groups : []
+    // 已存在类型不能重复加入（新页面 / 旧路径都受这一条约束；整批拒绝）
+    if (mode === 'save') {
+      for (const group of list) {
+        const kind = String(group?.kind || '').trim()
+        if (kind && taken.has(kind)) {
+          add(group, 'kind_exists',
+            `这个工作区已经有一份「${kind}」资料了。同一类资料每个工作区只能有一份；要换数据请新建工作区。`)
+        }
+      }
+    }
+    if (mode === 'edit' && active) {
+      add(null, 'active_run',
+        '这个工作区有运行还没结束（正在跑或等复核），等它跑完再改字段配置。')
+    }
+    if (mode === 'submit' || mode === 'edit') {
+      const ledgerGroups = list.filter((group) => String(group?.kind || '').trim() === 'ledger')
+      if (ledgerGroups.length > 1) {
+        add(ledgerGroups[1], 'one_ledger',
+          '一个工作区只能有一组序时账（账只支持同表头 union；列名不同的账请分开建工作区）。')
+      }
+    }
+    if (mode === 'edit') {
+      for (const group of list) {
+        if (String(group?.kind || '').trim() === 'ignore') {
+          add(group, 'ignore_not_allowed', '已加入的组不能改为「忽略」；要剔除这张表请在原资料里调整或新建工作区。')
+        }
+      }
+    }
+
+    // 批次覆盖 / 至少一个非 ignore：AI submit 用；edit/save 不需要
+    if (requireCover) {
+      const covered = new Set()
+      for (const group of list) {
+        const gid = String(group?.group_id || group?.id || '')
+        if (!gid) continue
+        if (covered.has(gid)) {
+          add(group, 'duplicate_group', `组 ${gid} 交了不止一次`)
+        }
+        covered.add(gid)
+      }
+      for (const gid of requireCover.ids || []) {
+        if (!covered.has(gid)) {
+          errors.push({ group_id: gid, code: 'missing_group', message: `没有给组 ${gid} 的决定` })
+        }
+      }
+      for (const gid of covered) {
+        if (!(requireCover.ids || []).includes(gid)) {
+          errors.push({ group_id: gid, code: 'unknown_group', message: `扫描结果里没有组 ${gid}` })
+        }
+      }
+      if (requireCover.ids?.length && !list.some((group) => String(group?.kind || '').trim() !== 'ignore')) {
+        errors.push({ group_id: '', code: 'nothing_selected',
+          message: '至少要有一组选择加入的类型（不能全部 ignore）' })
+      }
+    }
+
+    // 旧 datasets 形状（agent/旧页面）：映射与列名在 options 里，不跑新门槛；
+    // 新形状 / 改配置走 Python verify。
+    let verifyValue = null
+    if (!legacy) {
+      const planGroups = list
+        .filter((group) => String(group?.kind || '').trim() !== 'ignore'
+          && String(group?.kind || '').trim() !== '')
+        .map((group, index) => planGroup(group, index, doc))
+      if (planGroups.length) {
+        verifyValue = await runVerify(repo, jobsDir, planGroups)
+        for (const item of verifyValue.groups || []) {
+          groupRows.push(item)
+        }
+        // 把 Python 的扁平错误归到顶层；保留 group_id / field
+        for (const item of verifyValue.errors || []) {
+          errors.push({
+            group_id: String(item.group_id || ''),
+            ...(item.field ? { field: item.field } : {}),
+            code: String(item.code || 'verify_error'),
+            message: String(item.message || '字段配置校验失败'),
+          })
+        }
+        for (const item of verifyValue.warnings || []) {
+          warnings.push(item)
+        }
+      }
+    }
+    return {
+      ok: errors.length === 0,
+      errors,
+      warnings,
+      groups: groupRows,
+      verify: verifyValue,
+    }
+  }
+
+  /** 单个组 → `journal verify` 的计划组（把 sheet 的落地路径还原出来）。 */
+  function planGroup(group, index, doc) {
+    const gid = String(group?.group_id || group?.id || `g${index}`)
+    const sheets = []
+    const resolve = sheetResolver(doc)
+    for (const sheet of Array.isArray(group?.sheets) ? group.sheets : []) {
+      const entry = resolve(sheet)
+      if (entry) sheets.push(entry)
+    }
+    const out = {
+      group_id: gid,
+      kind: String(group?.kind || '').trim(),
+      columns: Array.isArray(group?.columns) ? group.columns.map(String) : [],
+      mapping: (group?.mapping && typeof group.mapping === 'object') ? group.mapping : {},
+      sheets,
+    }
+    for (const key of ['account', 'direction', 'party']) {
+      if (group?.[key] && typeof group[key] === 'object') out[key] = group[key]
+    }
+    return out
+  }
+
+  function sheetResolver(doc) {
+    const sheetsById = new Map(((doc && doc.sheets) || []).map((sheet) => [sheet.id, sheet]))
+    const filesById = new Map(((doc && doc.files) || []).map((file) => [file.id, file]))
+    return (sheet) => {
+      if (!sheet) return null
+      if (typeof sheet === 'string') {
+        const item = sheetsById.get(sheet)
+        const file = item && filesById.get(item.file)
+        if (!item || !file) return null
+        return {
+          path: file.path,
+          file: file.filename || basename(file.path || ''),
+          sheet: item.name || '',
+          header_row: item.header_row,
+          header_rows: item.header_rows || 1,
+          include: item.include !== false,
+        }
+      }
+      if (typeof sheet !== 'object') return null
+      // 工作区里的 sheet 引用（只给了 id）
+      if (sheet.id && !sheet.path && !sheet.file && sheetsById.has(sheet.id)) {
+        return sheetResolver(doc)(sheet.id)
+      }
+      const path = sheet.path || (sheet.file && !doc ? sheet.file : sheet.file)
+      if (!path) return null
+      return {
+        path: String(path),
+        file: basename(String(path)),
+        sheet: String(sheet.name || sheet.sheet || ''),
+        header_row: sheet.header_row,
+        header_rows: sheet.header_rows || 1,
+        include: sheet.include !== false,
+      }
+    }
+  }
+
+  /** 调 CLI `journal verify`；`ok:false` 是正常校验结果，不抛出。 */
+  async function runVerify(repo, jobsDir, planGroups) {
+    const dir = mkdtempSync(join(tmpdir(), 'dsh-journal-verify-'))
+    const file = join(dir, 'plan.json')
+    try {
+      writeFileSync(file, JSON.stringify({ groups: planGroups }), 'utf8')
+      const result = await runJournal({
+        python: settings.pythonFor(repo),
+        repo,
+        args: ['verify', file],
+        timeoutMs: 300_000,
+        env: { JOURNAL_JOBS_DIR: jobsDir },
+      })
+      if (!result.ok) throw new Error(result.error || '字段配置校验失败')
+      const value = result.value || {}
+      if (typeof value.ok !== 'boolean') {
+        throw new Error(value.error || '校验命令没有返回结果')
+      }
+      return value
+    } finally {
+      try { rmSync(dir, { recursive: true, force: true }) } catch { /* 临时目录 */ }
+    }
+  }
+
   async function save(agent, payload) {
     const incoming = normalizeIncoming(payload)
     const existingId = String(payload?.id || '').trim()
@@ -526,22 +728,12 @@ export function createTasks({ settings }) {
     doc.groups = Array.isArray(doc.groups) ? doc.groups : []
     let copied = []
     try {
-      const existingKinds = new Set((doc.groups || []).map((group) => group.kind))
-      for (const group of incoming.groups) {
-        if (existingKinds.has(group.kind)) {
-          throw new Error(`这个工作区已经有一份「${group.kind}」资料了。`
-            + '同一类资料每个工作区只能有一份；要换数据请新建工作区。')
-        }
-      }
       const groups = mergeGroups(incoming.groups, incoming.legacy)
-      if (!incoming.legacy) {
-        for (const group of groups) {
-          const check = await checkGroup(agent, repo, group)
-          if (check.missing.length) {
-            throw new Error(`「${group.kind}」这组还缺必须字段：`
-              + `${check.missing_labels.join('、') || check.missing.join('、')}。`)
-          }
-        }
+      const verdict = await validateIntake(agent, {
+        mode: 'save', groups, doc, legacy: incoming.legacy,
+      })
+      if (!verdict.ok) {
+        throw new Error(summarizeErrors(verdict.errors))
       }
 
       // ② 复制文件：一个物理文件只存一份，组之间共用
@@ -619,35 +811,25 @@ export function createTasks({ settings }) {
     }
   }
 
-  /**
-   * 新页面的组级门槛：把列名交给 Python 的纯函数 `mapping_for`，不读文件。
-   * 类型不认识 / 缺必须字段都在这里变成一句人话。
-   */
+  /** 组级门槛检查（保留给内部/旧调用）：返回缺哪些必须字段，不抛错。 */
   async function checkGroup(agent, repo, group) {
-    const value = await mapColumns(settings.pythonFor(repo), repo, group.kind, group.columns)
-    if (value.ok === false) throw new Error(value.error || '字段映射校验失败')
-    const columns = new Set(group.columns || [])
-    // 合成列（账号(标题区) / 收入金额(折算) / 对方名称(按方向) …）不在原表
-    // 列里，读表时才兑现；/map 把它们列在 synthetic 里，别当成不存在的列拒掉。
-    const synthetic = new Set((value.synthetic || []).map(String))
-    const mapping = group.mapping || {}
-    const bad = Object.entries(mapping)
-      .filter(([, column]) => !columns.has(String(column))
-        && !synthetic.has(String(column)))
-    if (bad.length) {
-      throw new Error(`「${group.kind}」的映射指向了这组里没有的列：`
-        + bad.map(([key, column]) => `${key}=${column}`).join('、'))
-    }
-    const required = value.required || []
-    const labels = value.required_labels || []
-    const missing = []
-    const missingLabels = []
-    required.forEach((key, index) => {
-      if (mapping[key]) return
-      missing.push(key)
-      missingLabels.push(labels[index] || key)
+    const verdict = await validateIntake(agent, {
+      mode: 'save', groups: [group], doc: null,
     })
-    return { mapping, missing, missing_labels: missingLabels }
+    const missing = verdict.errors
+      .filter((item) => item.code === 'missing_required')
+      .map((item) => item.field)
+    const missingLabels = verdict.errors
+      .filter((item) => item.code === 'missing_required')
+      .map((item) => String(item.message || '').replace(/^缺必须字段：/, '') || item.field)
+    return {
+      mapping: group.mapping || {},
+      missing,
+      missing_labels: missingLabels,
+      errors: verdict.errors,
+      warnings: verdict.warnings,
+      ok: verdict.ok,
+    }
   }
 
   /** 重算某个工作区的资料（页面上的"重算"按钮）：只对账有意义。 */
@@ -928,7 +1110,7 @@ export function createTasks({ settings }) {
   }
 
   return { list, save, prepare, mapSubjects, ensure, remove, purgeTrash,
-           sessionOf, presetOf, setSession }
+           sessionOf, presetOf, setSession, validateIntake }
 }
 
 
@@ -1096,4 +1278,22 @@ function statSize(path) {
   } catch {
     return 0
   }
+}
+
+/** 校验错误 → 一句人话（缺必须字段合并成一条，保留原有可读文案）。 */
+function summarizeErrors(errors) {
+  const missing = (errors || []).filter((item) => item.code === 'missing_required')
+  const others = (errors || []).filter((item) => item.code !== 'missing_required')
+  const parts = []
+  if (missing.length) {
+    const labels = [...new Set(missing
+      .map((item) => String(item.message || '').replace(/^缺必须字段：/, '') || item.field)
+      .filter(Boolean))]
+    if (labels.length) parts.push(`缺必须字段：${labels.join('、')}`)
+  }
+  for (const item of others) {
+    const message = String(item.message || item.code || '字段配置校验失败')
+    if (message && !parts.includes(message)) parts.push(message)
+  }
+  return parts.join('；') || '字段配置校验失败'
 }

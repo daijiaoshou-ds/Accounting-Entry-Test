@@ -164,7 +164,7 @@ def _decode_csv(source: Source) -> str:
 
 def _read_csv(source: Source, *, header_row: Optional[int] = None,
               auto_header: bool = False, header_rows: int = 1,
-              words=None) -> Tuple[pd.DataFrame, FrameMeta]:
+              words=None, nrows: Optional[int] = None) -> Tuple[pd.DataFrame, FrameMeta]:
     """按编码回退读 csv；分隔符让 pandas 自己嗅探。
 
     **一律 `dtype=str`**：csv 里没有类型信息，让 pandas 推断的代价是凭证号
@@ -178,10 +178,11 @@ def _read_csv(source: Source, *, header_row: Optional[int] = None,
     def parse(target_header):
         try:
             return pd.read_csv(io.StringIO(text), sep=None, engine="python",
-                               dtype=str, header=target_header)
+                               dtype=str, header=target_header, nrows=nrows)
         except Exception:
             # sep=None 在大文件上偏慢，也确实有嗅探不动的时候
-            return pd.read_csv(io.StringIO(text), dtype=str, header=target_header)
+            return pd.read_csv(io.StringIO(text), dtype=str, header=target_header,
+                               nrows=nrows)
 
     df = parse(header)
     meta = FrameMeta(engine="csv")
@@ -255,6 +256,7 @@ def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
                     header_row: Optional[int] = None, header_rows: int = 1,
                     auto_header: bool = False,
                     words=None,
+                    nrows: Optional[int] = None,
                     **kwargs: Any) -> Tuple[pd.DataFrame, str, FrameMeta]:
     """读成 (df, 引擎名, 读表元信息)。
 
@@ -264,6 +266,7 @@ def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
         header_rows: 表头占几行（双层表头给 2）
         auto_header: 没给 header_row 时，用 `words` 猜表头行（银行流水用）
         words: 表头词表（`journal_io.header.BANK_WORDS` / 字段别名）
+        nrows: 最多读多少行（试读采样用；从文件头数起，包含表头行上面的标题区）
     """
     if "sheet_name" in kwargs:                  # 老调用方：sheet_name=...
         if sheet is None:
@@ -279,14 +282,14 @@ def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
 
     if suffix in CSV_SUFFIXES:
         df, meta = _read_csv(source, header_row=header_row, header_rows=header_rows,
-                             auto_header=auto_header, words=words)
+                             auto_header=auto_header, words=words, nrows=nrows)
         return df, meta.engine, meta
 
     if suffix and suffix not in EXCEL_SUFFIXES:
         # 后缀被改过：先按 csv 试，失败再按 excel
         try:
             df, meta = _read_csv(source, header_row=header_row,
-                                 auto_header=auto_header, words=words)
+                                 auto_header=auto_header, words=words, nrows=nrows)
             return df, meta.engine, meta
         except Exception:
             pass
@@ -295,6 +298,8 @@ def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
         source = io.BytesIO(source)
 
     manual = auto_header or header_row is not None
+    if nrows not in (None, ""):
+        kwargs["nrows"] = int(nrows)
     df, engine = _read_excel(source, header=(None if manual else 0),
                              sheet=sheet_index, kwargs=kwargs)
     meta = FrameMeta(sheet=str(sheet) if sheet not in (None, "") else "",
