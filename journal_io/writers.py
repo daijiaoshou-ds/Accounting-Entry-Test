@@ -87,32 +87,47 @@ def _slow_hint(df: pd.DataFrame) -> str:
 # ============================================================================
 
 def _write_xlsx(sheets: Dict[str, pd.DataFrame], path: Path,
-                freeze: bool = True, autofilter: bool = False) -> None:
+                freeze: bool = True, autofilter: bool = False,
+                widths: Optional[Dict[str, Dict[str, float]]] = None) -> None:
     """多 sheet 写一个 xlsx。xlsxwriter 优先（快约 1.6×），缺装回退 openpyxl。
 
     `autofilter=True` 给每张表加筛选按钮：几万行的交付物，第一个动作永远是"筛一列"，
     没有按钮就得先自己全选再开筛选。
+
+    `widths` 是 `{sheet: {列名: 列宽}}`：账号这类长数字文本，默认列宽放不下
+    会显示成截断/一串 ###，导出时显式撑开。
     """
     try:
         with pd.ExcelWriter(path, engine="xlsxwriter") as w:
             for name, frame in sheets.items():
-                frame.to_excel(w, index=False, sheet_name=name[:31])
-                sheet = w.sheets[name[:31]]
+                sheet_name = name[:31]
+                frame.to_excel(w, index=False, sheet_name=sheet_name)
+                sheet = w.sheets[sheet_name]
                 if freeze:
                     sheet.freeze_panes(1, 0)
                 if autofilter and len(frame.columns):
                     sheet.autofilter(0, 0, len(frame), len(frame.columns) - 1)
+                for column, width in (widths or {}).get(name, {}).items():
+                    if column in frame.columns:
+                        index = int(frame.columns.get_loc(column))
+                        sheet.set_column(index, index, float(width))
     except (ImportError, ModuleNotFoundError):
         from openpyxl.utils import get_column_letter
 
         with pd.ExcelWriter(path, engine="openpyxl") as w:
             for name, frame in sheets.items():
-                frame.to_excel(w, index=False, sheet_name=name[:31])
+                sheet_name = name[:31]
+                frame.to_excel(w, index=False, sheet_name=sheet_name)
+                sheet = w.sheets[sheet_name]
                 if autofilter and len(frame.columns):
-                    sheet = w.sheets[name[:31]]
                     sheet.auto_filter.ref = (f"A1:"
                                              f"{get_column_letter(len(frame.columns))}"
                                              f"{len(frame) + 1}")
+                for column, width in (widths or {}).get(name, {}).items():
+                    if column in frame.columns:
+                        index = int(frame.columns.get_loc(column)) + 1
+                        sheet.column_dimensions[
+                            get_column_letter(index)].width = float(width)
 
 
 def parquet_safe(df: pd.DataFrame) -> pd.DataFrame:
@@ -144,7 +159,8 @@ def write_table(df: pd.DataFrame, path: str | Path, *,
 
 
 def write_sheets(sheets: Dict[str, pd.DataFrame], path: str | Path, *,
-                 target: str = "download", autofilter: bool = False) -> WriteResult:
+                 target: str = "download", autofilter: bool = False,
+                 widths: Optional[Dict[str, Dict[str, float]]] = None) -> WriteResult:
     """多表落盘。target 决定格式：
 
     - `archive`：每张表一个 parquet（`<stem>_<sheet>.parquet`）
@@ -186,7 +202,7 @@ def write_sheets(sheets: Dict[str, pd.DataFrame], path: str | Path, *,
                            hint=too_large_hint(biggest),
                            sheet_rows=rows_by_sheet)
 
-    _write_xlsx(sheets, path, autofilter=autofilter)
+    _write_xlsx(sheets, path, autofilter=autofilter, widths=widths)
     hint = ""
     for frame in sheets.values():
         hint = _slow_hint(frame)

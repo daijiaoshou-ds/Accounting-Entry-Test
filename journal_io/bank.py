@@ -881,18 +881,23 @@ def _fill_preamble_account(bank: Bank) -> Dict[str, Any]:
 def normalize(bank: Bank, ordinal: int = 0, source: str = "") -> pd.DataFrame:
     """一份流水 → 规范列。不丢行号、不丢来源文件，账号归一成纯数字。"""
     name = source or Path(bank.source).name
-    account = bank.keys("account").map(lambda value: clean_account(value)[0])
+    # 账号 / 流水号 / 交易方 / 摘要是**文本**，显式用 StringDtype：
+    # 否则 `parquet_safe` 会把「长得像数字」的列（纯数字账号、流水号）转成
+    # int/float，长账号在 Excel 里变成 7.56E+14，19 位还会丢前导零和尾数。
+    account = (bank.keys("account")
+               .map(lambda value: clean_account(value)[0])
+               .astype("string"))
     frame = pd.DataFrame({
         "_file": int(ordinal),
         "_source": name,
         "_row": list(range(len(bank.df))),
         "account": account,
         "date": bank.dates("tx_date"),
-        "party": bank.keys("counterparty"),
+        "party": bank.keys("counterparty").astype("string"),
         "income": bank.money("income"),
         "expense": bank.money("expense"),
-        "summary": bank.keys("summary"),
-        "serial": bank.keys("serial_no"),
+        "summary": bank.keys("summary").astype("string"),
+        "serial": bank.keys("serial_no").astype("string"),
         "balance": bank.money("balance"),
     })
     return frame

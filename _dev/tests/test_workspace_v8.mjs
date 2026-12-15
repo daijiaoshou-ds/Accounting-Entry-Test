@@ -333,12 +333,13 @@ print(len(pd.read_parquet(sys.argv[1])))
   // 对方名称(按方向)）：这些列原表里没有、读表时才兑现，保存门槛必须放行，
   // 且整条链（保存 → 起跑 → 合并）要能兑现出账号、收支和交易方。
   const synthBook = join(work, '来账往账.xlsx')
+  const synthAccount = '0075591859311050318'
   const synthBuilt = spawnSync(PYTHON, ['-X', 'utf8', '-c', `
 import sys
 import pandas as pd
 rows = [
     ["某银行流水"],
-    ["查询账号", "621700001"],
+    ["查询账号", ${JSON.stringify(synthAccount)}],
     [None, None],
     ["交易日期", "交易类型", "交易金额", "付款人名称", "收款人名称"],
     ["2025-01-03", "来账", 1000, "甲公司", "本公司"],
@@ -353,7 +354,7 @@ pd.DataFrame(rows).to_excel(sys.argv[1], sheet_name="流水", index=False, heade
   }, null)
   const synthSheet = (synthScan.sheets || [])[0] || {}
   const synthGroup = (synthScan.groups || [])[0] || {}
-  check(synthSheet.account?.value === '621700001',
+  check(synthSheet.account?.value === synthAccount,
     `表头区账号没扫出来：${JSON.stringify(synthSheet.account)}`)
   const synthMap = await ops.mapRaw({
     kind: 'bank', columns: synthGroup.columns,
@@ -410,7 +411,7 @@ pd.DataFrame(rows).to_excel(sys.argv[1], sheet_name="流水", index=False, heade
     check(facts.rows === 3, `合成列合并该读 3 行：${facts.rows}`)
     check(facts.bad_dates === 0, `合成列合并不该有解析不出的日期：${facts.bad_dates}`)
     const stored = facts.per_sheet?.[0] || {}
-    check(stored.account_source?.value === '621700001',
+    check(stored.account_source?.value === synthAccount,
       `表头区账号没兑现：${JSON.stringify(stored.account_source)}`)
     check(stored.direction_source?.column === '交易类型',
       `收支方向没兑现：${JSON.stringify(stored.direction_source)}`)
@@ -423,6 +424,7 @@ import json, sys, pandas as pd
 df = pd.read_parquet(sys.argv[1])
 print(json.dumps({
     "rows": len(df),
+    "account_dtype": str(df["account"].dtype),
     "accounts": sorted({str(x) for x in df["account"].tolist()}),
     "income": float(df["income"].sum()),
     "expense": float(df["expense"].sum()),
@@ -433,13 +435,44 @@ print(json.dumps({
     check(probe.status === 0, `读合并结果失败：${probe.stderr?.slice(-300)}`)
     const got = probe.status === 0 ? JSON.parse(probe.stdout.trim()) : {}
     check(got.rows === 3, `合并结果该 3 行：${got.rows}`)
-    check(JSON.stringify(got.accounts) === JSON.stringify(['621700001']),
+    check(got.account_dtype?.startsWith('string'),
+      `合并结果里的账号该是文本类型（不能变数字）：${got.account_dtype}`)
+    check(JSON.stringify(got.accounts) === JSON.stringify([synthAccount]),
       `合并结果的账号不对：${JSON.stringify(got.accounts)}`)
     check(got.income === 1000 && got.expense === 250,
       `合并结果的收入/支出不对：${got.income}/${got.expense}`)
     check(JSON.stringify(got.party) === JSON.stringify(['甲公司', '乙公司', '']),
       `合并结果的交易方不对：${JSON.stringify(got.party)}`)
     check(got.dates?.[0] === '2025-01-03', `合并结果的日期不对：${JSON.stringify(got.dates)}`)
+    // 导出的 xlsx：账号列要写文本格、列宽撑开（否则 Excel 里显示成 7.56E+14）
+    const exportDir = join(jobs, '.tasks', synthTask.id, 'jobs', synthMerge.job_id,
+      'features', 'bank_merge', 'out', 'export')
+    const exportFile = readdirSync(exportDir).find((name) => name.endsWith('.xlsx'))
+    check(!!exportFile, `合并结果没导出 xlsx：${readdirSync(exportDir)}`)
+    if (exportFile) {
+      const xlProbe = spawnSync(PYTHON, ['-X', 'utf8', '-c', `
+import json, sys
+from openpyxl import load_workbook
+from openpyxl.utils import get_column_letter
+wb = load_workbook(sys.argv[1])
+ws = wb["流水"]
+col = [c.value for c in ws[1]].index("账号") + 1
+cell = ws.cell(row=2, column=col)
+out = {
+    "value": cell.value,
+    "type": cell.data_type,
+    "width": ws.column_dimensions[get_column_letter(col)].width,
+    "filter": bool(ws.auto_filter.ref),
+}
+wb.close()
+print(json.dumps(out, ensure_ascii=False))
+`, join(exportDir, exportFile)], { cwd: REPO, encoding: 'utf8' })
+      check(xlProbe.status === 0, `读导出 xlsx 失败：${xlProbe.stderr?.slice(-300)}`)
+      const xl = xlProbe.status === 0 ? JSON.parse(xlProbe.stdout.trim()) : {}
+      check(xl.value === synthAccount && xl.type === 's',
+        `导出的账号不是完整文本格：${JSON.stringify(xl)}`)
+      check((xl.width || 0) >= 22, `导出的账号列宽不够显示整串：${JSON.stringify(xl)}`)
+    }
   }
   // 合成列放行不等于放开校验：指向表里真没有的列仍然要拒
   let badColumn = ''

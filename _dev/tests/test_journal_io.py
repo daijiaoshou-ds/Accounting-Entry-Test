@@ -767,6 +767,55 @@ def check_direction_and_party():
               "标题区账号没兑现")
 
 
+def check_account_text_roundtrip():
+    """账号是文本标识不是数字：parquet 落盘、Excel 导出都要保住整串数字。
+
+    露出来的样子：导出的「账号」列显示成 7.56E+14，筛选里只剩科学计数法。
+    根因是 parquet_safe 把纯数字字符串转成了 int/float，导出又原样写回 Excel。
+    """
+    print("\n=== 账号按文本落盘与导出 ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        cases = ["0075591859311050318", "755918593110503"]
+        book = Path(tmp) / "长账号.xlsx"
+        pd.DataFrame({
+            "交易日期": ["2025-01-03", "2025-01-04"],
+            "交易方": ["甲", "乙"],
+            "收入金额": [100, 0],
+            "支出金额": [0, 200],
+            "摘要": ["1001", "2002"],
+            "流水号": ["1234567890123456789", "1234567890123456790"],
+            "账号": cases,
+        }).to_excel(book, index=False)
+
+        table, _ = J.load_bank_files([{"path": str(book), "name": book.name}])
+        check(list(table["account"]) == cases,
+              f"合并表账号该是字符串且保留前导零：{list(table['account'])}")
+        merged = Path(tmp) / "merged.parquet"
+        J.write_table(table, merged, target="archive")
+        back = pd.read_parquet(merged)
+        check(list(back["account"]) == cases,
+              f"parquet 落盘后账号变了：{list(back['account'])}（类型 {back['account'].dtype}）")
+        check("string" in str(back["account"].dtype),
+              f"parquet 落盘后账号不该变成数字类型：{back['account'].dtype}")
+        check(list(back["serial"]) == ["1234567890123456789", "1234567890123456790"],
+              f"长流水号落盘后变了：{list(back['serial'])}")
+
+        # 导出 xlsx：账号是文本单元格、列宽足够显示整串账号
+        xlsx = Path(tmp) / "导出.xlsx"
+        J.write_sheets(
+            {"流水": pd.DataFrame({"账号": back["account"]})}, xlsx,
+            target="download", widths={"流水": {"账号": 24}})
+        from openpyxl import load_workbook
+        wb = load_workbook(xlsx)
+        ws = wb["流水"]
+        check(ws["A2"].value == cases[0] and ws["A2"].data_type == "s",
+              f"导出的账号不是文本格：{ws['A2'].value!r} / {ws['A2'].data_type}")
+        check(ws["A3"].value == cases[1], f"导出第二行账号不对：{ws['A3'].value!r}")
+        check((ws.column_dimensions["A"].width or 0) >= 22,
+              f"账号列宽不够显示长账号：{ws.column_dimensions['A'].width}")
+        wb.close()
+
+
 def check_journal_header():
     """账的表头不在第一行：读表层自己找，列名照常认出来。
 
@@ -894,6 +943,7 @@ def main() -> int:
     check_bank_preamble()
     check_preamble_account_plan()
     check_direction_and_party()
+    check_account_text_roundtrip()
     check_journal_header()
     check_bank_plan_from_options()
     check_real_file()

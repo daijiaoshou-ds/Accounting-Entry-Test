@@ -172,6 +172,13 @@ def _export_rows(table: pd.DataFrame) -> pd.DataFrame:
         if key == "date":
             column = pd.to_datetime(column, errors="coerce")
             column = column.dt.strftime("%Y-%m-%d").where(column.notna(), "")
+        elif key == "account":
+            # 账号必须写成文本：数字格式在 Excel 里会显示成 7.56E+14，
+            # 19 位还会丢尾数。这里再洗一遍，老 parquet 里是数字的也转回文本。
+            column = column.map(lambda value: journal_io.clean_account(value)[0])
+        elif key in ("party", "summary", "serial"):
+            column = column.map(
+                lambda value: "" if value is None or pd.isna(value) else str(value))
         out[label] = column.tolist() if hasattr(column, "tolist") else column
     return out
 
@@ -214,7 +221,8 @@ def run_export(ctx: Ctx) -> StageResult:
     written = journal_io.write_sheets(
         {"流水": stream, "文件清单": manifest, "账号清单": account_rows},
         out_dir / f"{stem}_银行流水合并.xlsx",
-        target="download", autofilter=True)
+        target="download", autofilter=True,
+        widths={"流水": {"账号": 24}, "账号清单": {"账号": 24}})
 
     facts = {
         "rows": int(len(stream)),
