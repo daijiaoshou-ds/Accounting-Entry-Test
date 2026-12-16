@@ -27,7 +27,7 @@ REQUIRES = journal_io.BANK_REQUIRED
 # 导出列：给用户看的名字（库里仍是 canonical 列名）
 EXPORT_COLUMNS = [
     ("_source", "来源文件"), ("_row", "来源行"), ("account", "账号"),
-    ("date", "日期"), ("party", "交易方"), ("income", "收入金额"),
+    ("date", "日期"), ("party", "交易方"), ("currency", "币种"), ("income", "收入金额"),
     ("expense", "支出金额"), ("summary", "摘要"), ("serial", "流水号"),
     ("balance", "余额"),
 ]

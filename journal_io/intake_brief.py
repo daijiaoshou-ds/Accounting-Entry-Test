@@ -4,7 +4,8 @@
 输入是一次 AI 上传批次的扫描结果（`journal scan`）+ 批次元信息；输出：
 
     文件清单 / 工作区已有类型 / 资料类型契约与字段目录
-    每个字段组：来源表、样例行、警告、各 kind 的建议映射、历史沉淀
+    每个字段组：来源表（0 基 + Excel 1 基行号）、样例行、警告/提示、
+    只给字段覆盖够的 kind 的建议映射（含 synthetic/sources/confidence）、历史沉淀
     账号 / 收支方向 / 交易方提示（来自扫描）
 
 `journal_io` 不 import features：字段门槛由 CLI 从
@@ -21,6 +22,7 @@ from .fields import FIELDS
 from .intake_library import IntakeLibrary
 from .kinds import all as all_kinds
 from .kinds import reader_of
+from .schema import detect_with
 
 
 def _fields_of(kind: str):
@@ -74,6 +76,9 @@ def build_brief(plan: Mapping[str, Any], gates: Mapping[str, Mapping[str, Sequen
     for group in scan_groups:
         gid = str(group.get("id") or "")
         columns = [str(column) for column in (group.get("columns") or [])]
+        # 表内已经有账号列时，标题区多个账号只是背景信息（按行区分即可），
+        # 不能再当「表头冲突」警告把 AI 吓得整组 ignore。
+        real_account_column = detect_with(columns, BANK_FIELDS).get("account", "")
         items = [item for item in scan_sheets
                  if str(item.get("group_id") or "") == gid
                  or (gid and str(item.get("group") if item.get("group") is not None else "")
@@ -85,6 +90,7 @@ def build_brief(plan: Mapping[str, Any], gates: Mapping[str, Mapping[str, Sequen
 
         sheets_out: List[Dict[str, Any]] = []
         warnings: List[str] = []
+        notes: List[str] = []
         for item in items:
             has_columns = bool(item.get("columns")) and not item.get("error")
             header_row = int(item.get("header_row") or 0)
@@ -92,6 +98,8 @@ def build_brief(plan: Mapping[str, Any], gates: Mapping[str, Mapping[str, Sequen
                 "file": str(item.get("file") or ""),
                 "sheet": str(item.get("sheet") or ""),
                 "header_row": header_row,
+                # 与 0 基的 header_row 并列给出 Excel 实际行号，免得 AI 读偏一行
+                "header_row_1based": header_row + 1,
                 "header_rows": max(int(item.get("header_rows") or 1), 1),
                 "include": bool(has_columns),
                 "hidden": bool(item.get("hidden")),
@@ -116,7 +124,14 @@ def build_brief(plan: Mapping[str, Any], gates: Mapping[str, Mapping[str, Sequen
         if group.get("account_conflict"):
             values = "、".join(str(item.get("value") or "")
                               for item in (group.get("accounts") or []))
-            warnings.append(f"表头区有多个不同账号：{values}")
+            if real_account_column:
+                notes.append(
+                    f"表头区有多个账号：{values}；表内有账号列「{real_account_column}」，"
+                    "映射到该列按行区分即可")
+            else:
+                warnings.append(
+                    f"表头区有多个不同账号：{values}；表内没有账号列，"
+                    "不要自动猜标题区账号，需要确认账号来源或检查是否缺账号列")
         if group.get("direction_conflict"):
             warnings.append("组内不同表的收支方向列不一致")
         if group.get("party_conflict"):
@@ -153,18 +168,36 @@ def build_brief(plan: Mapping[str, Any], gates: Mapping[str, Mapping[str, Sequen
         party = dict(party) if isinstance(party, Mapping) else None
 
         suggestions: Dict[str, Any] = {}
+        omitted_kinds: List[str] = []
         for spec in all_kinds():
             gate = gates.get(spec.id) or {}
             required = [str(key) for key in gate.get("required") or ()]
             suggested = library.suggest(
                 columns, spec.id, required,
                 account=account, direction=direction, party=party)
+            missing = [str(key) for key in (suggested.get("missing") or [])]
+            total = len(required)
+            matched = total - len(missing)
+            # 必须字段覆盖率不到 3/4 的 kind 不摆建议：流水表硬配成序时账/采购，
+            # 看似像样的 mapping 只会把模型带偏；保留的那几项标 high / medium。
+            if total and matched * 4 < total * 3:
+                omitted_kinds.append(spec.id)
+                continue
+            mapping = dict(suggested.get("mapping") or {})
             labels = _labels_of(spec.id)
+            synthetic = sorted({str(column) for column in mapping.values()
+                                if str(column) not in set(columns)})
             suggestions[spec.id] = {
-                "mapping": suggested["mapping"],
-                "missing": suggested["missing"],
-                "missing_labels": [labels.get(key, key)
-                                   for key in suggested["missing"]],
+                "mapping": mapping,
+                "sources": dict(suggested.get("sources") or {}),
+                "synthetic": synthetic,
+                "confidence": "high" if not missing else "medium",
+                "matched_required": matched,
+                "required_total": total,
+                "missing": missing,
+                "missing_labels": [labels.get(key, key) for key in missing],
+                "from_history": bool(suggested.get("from_history")),
+                "source": str(suggested.get("source") or "auto"),
             }
         history = [{
             "kind": str(item.get("kind") or ""),
@@ -180,7 +213,13 @@ def build_brief(plan: Mapping[str, Any], gates: Mapping[str, Mapping[str, Sequen
             "sheets": sheets_out,
             "samples": samples,
             "warnings": list(dict.fromkeys(warnings)),
+            "notes": list(dict.fromkeys(notes)),
+            "accounts": [{
+                "value": str(item.get("value") or ""),
+                "label": str(item.get("label") or ""),
+            } for item in accounts],
             "suggestions": suggestions,
+            "suggestions_omitted": omitted_kinds,
             "history": history,
             "account": account,
             "direction": direction,

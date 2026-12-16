@@ -65,7 +65,11 @@ export function createTools(ops, intake) {
       name: 'journal_intake_brief',
       description: 'AI 上传批次的第一步：拿字段组、资料类型契约、字段目录、建议映射与历史沉淀。'
         + '返回 JSON：kinds（每类资料要哪些必须/可选字段）、field_catalog、groups（每组的列、'
-        + '来源表、样例、警告、各 kind 的建议、历史命中）。拿到后可自由读批次目录里的原始文件'
+        + '来源表、样例、warnings/notes、suggestions、历史命中）。sheets 里 header_row 是 0 基，'
+        + 'header_row_1based 是 Excel 行号（1 基），warnings 里的「第 N 行」也是 1 基。'
+        + 'suggestions 只给必须字段基本对得上的 kind（含 confidence / missing），其余在 '
+        + 'suggestions_omitted；mapping 可以指向保留合成列（不在 columns 里），'
+        + '依据见该 suggestion 的 synthetic 与 sources。拿到后可自由读批次目录里的原始文件'
         + '（用任何工具），判断每组 kind 并配 mapping，然后用 journal_intake_submit 提交。'
         + '只读，不改工作区。',
       parameters: {
@@ -88,7 +92,9 @@ export function createTools(ops, intake) {
       description: '提交 AI 上传批次的字段配置草稿（不是 journal_submit：不碰复核待办、'
         + '不推进任何运行、不保存工作区）。groups 必须覆盖扫描出的全部 group_id，每组一条：'
         + 'kind = ledger / bank / purchase / ignore，非 ignore 必须给 mapping（canonical 字段 → '
-        + '该组真实列名，必须字段来自 brief 的 kinds[].fields.required）；ignore 不需要 mapping。'
+        + '该组真实列名，或 brief suggestions 里的 synthetic 保留合成列，如 收入金额(折算)、'
+        + '账号(标题区)、对方名称(按方向)，来源见 suggestions[kind].sources；'
+        + '必须字段来自 brief 的 kinds[].fields.required）；ignore 不需要 mapping。'
         + '校验通过只写草稿（status=proposed），等用户在页面点「加入工作区」；'
         + '校验不过返回 {"ok":false,"rejected":[{group_id,field?,code,message,columns?,allowed_kinds?}]}，'
         + '按错误改完再交。不改工作区、不写文件副本。',
@@ -107,7 +113,7 @@ export function createTools(ops, intake) {
                 kind: { type: 'string', description: 'ledger / bank / purchase / ignore' },
                 mapping: {
                   type: 'object',
-                  description: 'canonical 字段 key → 该组真实列名（ignore 可省）',
+                  description: 'canonical 字段 key → 该组真实列名，或 brief suggestions 列出的 synthetic 保留合成列（依据见 sources；ignore 可省）',
                 },
                 note: { type: 'string', description: '给用户看的一句说明，可选' },
               },

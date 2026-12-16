@@ -161,12 +161,12 @@ def check_words_and_suggest() -> None:
 
 def _write_bank(path: Path) -> None:
     rows = [
-        ["某银行账户交易明细"] + [None] * 6,
-        ["查询账号", "6217000010001234"] + [None] * 5,
-        [None] * 7,
-        ["交易日期", "交易方名称", "借方金额", "贷方金额", "摘要", "流水号", "账号"],
-        ["2025-01-05", "甲", 100, 0, "货款", "S1", "6217000010001234"],
-        ["2025-01-06", "乙", 0, 200, "收款", "S2", "6217000010001234"],
+        ["某银行账户交易明细"] + [None] * 7,
+        ["查询账号", "6217000010001234"] + [None] * 6,
+        [None] * 8,
+        ["交易日期", "交易方名称", "借方金额", "贷方金额", "摘要", "流水号", "账号", "币种"],
+        ["2025-01-05", "甲", 100, 0, "货款", "S1", "6217000010001234", "人民币"],
+        ["2025-01-06", "乙", 0, 200, "收款", "S2", "6217000010001234", "人民币"],
     ]
     with pd.ExcelWriter(path) as writer:
         pd.DataFrame(rows).to_excel(writer, sheet_name="流水", index=False, header=False)
@@ -186,6 +186,7 @@ def check_cli_and_brief() -> None:
             "tx_date": "交易日期", "counterparty": "交易方名称",
             "expense": "借方金额", "income": "贷方金额",
             "summary": "摘要", "serial_no": "流水号", "account": "账号",
+            "currency": "币种",
         }
         learn_plan = Path(tmp) / "learn.json"
         learn_plan.write_text(json.dumps({
@@ -266,20 +267,31 @@ def check_cli_and_brief() -> None:
         bg = groups[0]
         check(bg.get("signature") == group["signature"], "brief 签名没带")
         check(bg.get("sheets") and bg["sheets"][0].get("header_row") == 3
+              and bg["sheets"][0].get("header_row_1based") == 4
               and bg["sheets"][0].get("include") is True,
               f"brief sheets 不对：{bg.get('sheets')}")
         check(len(bg.get("samples") or []) == 2, f"brief 样例不对：{bg.get('samples')}")
         check(isinstance(bg.get("warnings"), list), "brief warnings 应是数组")
-        check((bg.get("suggestions", {}).get("bank", {}).get("mapping") or {}).get("tx_date")
-              == "交易日期",
-              f"brief 建议映射不对：{bg.get('suggestions', {}).get('bank')}")
+        bank_sug = bg.get("suggestions", {}).get("bank", {})
+        check((bank_sug.get("mapping") or {}).get("tx_date") == "交易日期"
+              and (bank_sug.get("mapping") or {}).get("currency") == "币种"
+              and bank_sug.get("confidence") == "high"
+              and bank_sug.get("matched_required") == 4
+              and bank_sug.get("required_total") == 4,
+              f"brief 建议映射不对：{bank_sug}")
+        check(isinstance(bank_sug.get("sources"), dict)
+              and isinstance(bank_sug.get("synthetic"), list),
+              f"brief 建议缺 sources/synthetic：{bank_sug}")
         check((bg.get("history") or [{}])[0].get("kind") == "bank"
               and (bg.get("history") or [{}])[0].get("source") == "ai-confirmed",
               f"brief history 不对：{bg.get('history')}")
         check((bg.get("account") or {}).get("value") == "6217000010001234",
               f"brief 账号提示不对：{bg.get('account')}")
-        check("ledger" in bg.get("suggestions", {}) and "purchase" in bg.get("suggestions", {}),
-              f"brief 应给所有 kind 的建议：{list(bg.get('suggestions') or {})}")
+        check("ledger" not in bg.get("suggestions", {})
+              and "purchase" not in bg.get("suggestions", {})
+              and set(bg.get("suggestions_omitted") or []) == {"ledger", "purchase"},
+              f"流水组不该给 ledger/purchase 建议：{list(bg.get('suggestions') or {})} "
+              f"omitted={bg.get('suggestions_omitted')}")
 
         # 忘了这条签名 → 库清空
         proc = subprocess.run(
@@ -300,10 +312,109 @@ def check_cli_and_brief() -> None:
               or libdir != ROOT / "_storage_jobs" / ".intake", "JOURNAL_INTAKE_LIB 隔离没生效")
 
 
+def check_brief_hints_and_currency() -> None:
+    """brief 的合成列解释、多账号区分、行号基准与 bank 可选币种。"""
+    print("\n=== brief：sources / 多账号提示 / header_row_1based / 可选币种 ===")
+    with tempfile.TemporaryDirectory() as tmp:
+        lib = IntakeLibrary(Path(tmp) / "lib")
+        gates = {kind.id: declarations.gate_of(kind.id) for kind in J.kinds.all()}
+
+        def brief_of(columns, *, accounts, account_conflict=False,
+                     direction=None, party=None):
+            sheet = {
+                "file": "x.xlsx", "sheet": "流水", "header_row": 8,
+                "header_rows": 1, "hidden": False, "confident": True,
+                "columns": list(columns), "rows_head": 2, "samples": [["样例"]],
+                "reason": "", "error": "", "group": 0, "group_id": "g1",
+                "account": None, "direction": direction, "party": party,
+            }
+            group = {
+                "id": "g1", "group": 0, "signature": "sig-x",
+                "columns": list(columns), "sheets": ["x.xlsx!流水"],
+                "files": ["x.xlsx"], "accounts": accounts,
+                "account_conflict": account_conflict, "direction": direction,
+                "direction_conflict": False, "party": party,
+                "party_conflict": False, "count": 1, "hidden": 0, "confident": 1,
+            }
+            plan = {
+                "scan": {"files": [], "sheets": [sheet], "groups": [group]},
+                "task": "task_x", "task_name": "测试", "batch": "b_test",
+                "dir": str(Path(tmp)),
+            }
+            return J.build_brief(plan, gates, library=lib)
+
+        columns = ["交易日期", "交易类型", "交易金额", "付款人名称", "收款人名称"]
+        direction = {
+            "basis": "column", "column": "交易类型",
+            "income": ["来账"], "expense": ["往账"], "coverage": 1.0, "rows": 2,
+        }
+        party = {
+            "by": "交易类型", "basis": "column",
+            "income": "付款人名称", "expense": "收款人名称",
+        }
+        brief = brief_of(columns, accounts=[{"value": "621700001", "label": "查询账号"}],
+                         direction=direction, party=party)
+        bg = brief["groups"][0]
+        check(bg["sheets"][0]["header_row"] == 8
+              and bg["sheets"][0]["header_row_1based"] == 9,
+              f"brief 没同时给出 0 基与 1 基表头行：{bg['sheets'][0]}")
+        bank = (bg.get("suggestions") or {}).get("bank") or {}
+        mapping = bank.get("mapping") or {}
+        check(mapping.get("income") == J.DERIVED_INCOME
+              and mapping.get("expense") == J.DERIVED_EXPENSE
+              and mapping.get("account") == J.PREAMBLE_ACCOUNT
+              and mapping.get("counterparty") == J.PARTY_BY_DIRECTION,
+              f"折叠金额/标题区账号/按方向取交易方没落合成列：{mapping}")
+        check({J.DERIVED_INCOME, J.DERIVED_EXPENSE,
+               J.PREAMBLE_ACCOUNT, J.PARTY_BY_DIRECTION}
+              <= set(bank.get("synthetic") or []),
+              f"建议没列出用到的合成列：{bank.get('synthetic')}")
+        sources = bank.get("sources") or {}
+        check((sources.get("income") or {}).get("basis") == "column"
+              and (sources.get("account") or {}).get("column") == J.PREAMBLE_ACCOUNT
+              and (sources.get("counterparty") or {}).get("column")
+              == J.PARTY_BY_DIRECTION,
+              f"建议没带合成列来源依据：{sources}")
+        check("ledger" in (bg.get("suggestions_omitted") or [])
+              and "purchase" in (bg.get("suggestions_omitted") or []),
+              f"缺很多必须字段的 kind 还被建议了：{bg.get('suggestions_omitted')}")
+
+        # 表里已有账号列：标题区两个账号只算 notes，不算 warnings；mapping 用账号列
+        two = ["交易日期", "交易金额", "付款人名称", "收款人名称", "账号", "币种"]
+        accounts = [
+            {"value": "755918593110000", "label": "银行账号"},
+            {"value": "755918593110503", "label": "银行账号"},
+        ]
+        bg2 = brief_of(two, accounts=accounts, account_conflict=True,
+                       direction=direction, party=party)["groups"][0]
+        check(not any("多个不同账号" in item for item in bg2.get("warnings") or []),
+              f"表内有账号列还被标成账号冲突警告：{bg2.get('warnings')}")
+        check(any("按行区分" in item for item in bg2.get("notes") or []),
+              f"多账号没有降级成 notes 提示：{bg2.get('notes')}")
+        check(((bg2.get("suggestions") or {}).get("bank") or {}).get("mapping", {})
+              .get("account") == "账号",
+              f"表内有账号列时建议该映射账号列：{bg2.get('suggestions')}")
+        check([item["value"] for item in bg2.get("accounts") or []] == [
+            "755918593110000", "755918593110503"],
+            f"brief 没带出标题区多账号：{bg2.get('accounts')}")
+
+        bank_gate = declarations.gate_of("bank")
+        check("currency" in bank_gate["optional"]
+              and "currency" not in bank_gate["required"],
+              f"币种应作为 bank 可选字段：{bank_gate}")
+        cur = J.mapping_for(
+            ["交易日期", "账号", "收入金额", "支出金额",
+             "交易货币[ Trade Currency ]"],
+            "bank", bank_gate["required"])
+        check((cur.get("mapping") or {}).get("currency") == "交易货币[ Trade Currency ]",
+              f"交易货币没认成 currency：{cur.get('mapping')}")
+
+
 def main() -> int:
     check_learn_and_history()
     check_words_and_suggest()
     check_cli_and_brief()
+    check_brief_hints_and_currency()
     if FAILS:
         print(f"\n❌ {len(FAILS)} 项失败：")
         for item in FAILS:

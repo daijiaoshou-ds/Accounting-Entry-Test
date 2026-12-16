@@ -485,6 +485,7 @@ def check_bank_layout():
             "账号": ["755918593110503"],
             "交易日": ["2025-01-07"], "交易方名称": ["丁"],
             "收入金额": [200], "支出金额": [0], "摘要": ["收"], "流水号": ["SN4"],
+            "币种": ["人民币"],
         }).to_excel(cmb, index=False)
         table, report = J.load_bank_files([
             {"path": str(ccb), "name": "建行.xlsx"},
@@ -495,6 +496,9 @@ def check_bank_layout():
               f"规范列不对：{list(table.columns)}")
         check(set(table["_source"]) == {"建行.xlsx", "招行.xlsx"},
               f"来源文件没留住：{set(table['_source'])}")
+        check(table.loc[table["_source"] == "招行.xlsx", "currency"].tolist()
+              == ["人民币"],
+              f"可选币种没带进规范表：{table['currency'].tolist()}")
         check(report["rows"] == 3 and len(report["files"]) == 2,
               f"合并报告不对：{report['files']}")
         check(report["files"][0]["date_from"] == "2025-01-05",

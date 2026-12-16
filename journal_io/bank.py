@@ -140,6 +140,12 @@ BANK_FIELDS: Tuple[FieldSpec, ...] = (
         key="balance", label="余额", kind="money",
         aliases=("账户余额", "余额", "balance"),
     ),
+    FieldSpec(
+        key="currency", label="币种", kind="text",
+        # 招行/中行的多账户查询导出带「币种」「交易货币[ Trade Currency ]」；
+        # 多币种流水核对时不能把币种丢掉，但不强求每份流水都有。
+        aliases=("交易货币", "结算币种", "币种", "币别", "货币", "currency"),
+    ),
 )
 
 BANK_FIELD_BY_KEY: Dict[str, FieldSpec] = {f.key: f for f in BANK_FIELDS}
@@ -153,7 +159,8 @@ BANK_HEADER_WORDS: Tuple[str, ...] = tuple(BANK_WORDS) + tuple(
 # **交易方不是必需**：有些银行导出根本没有对方名称；核对里它只参与相似度择优，
 # 缺了照样按金额+日期配。少一个交易方不该让整份流水进不了工作区。
 BANK_REQUIRED: Tuple[str, ...] = ("tx_date", "account", "income", "expense")
-BANK_OPTIONAL: Tuple[str, ...] = ("counterparty", "summary", "serial_no", "balance")
+BANK_OPTIONAL: Tuple[str, ...] = (
+    "counterparty", "summary", "serial_no", "balance", "currency")
 
 
 def label_of(key: str) -> str:
@@ -906,7 +913,7 @@ def _derive_income_expense(df: pd.DataFrame, schema: BankSchema
 # 合并之后还追得回"这笔来自哪个文件第几行"。
 MERGED_COLUMNS: Tuple[str, ...] = (
     "_idx", "_file", "_source", "_row", "account", "date", "party",
-    "income", "expense", "summary", "serial", "balance",
+    "currency", "income", "expense", "summary", "serial", "balance",
 )
 
 
@@ -984,6 +991,7 @@ def normalize(bank: Bank, ordinal: int = 0, source: str = "") -> pd.DataFrame:
         "account": account,
         "date": bank.dates("tx_date"),
         "party": bank.keys("counterparty").astype("string"),
+        "currency": bank.keys("currency").astype("string"),
         "income": bank.money("income"),
         "expense": bank.money("expense"),
         "summary": bank.keys("summary").astype("string"),

@@ -203,12 +203,21 @@ class IntakeLibrary:
         # 词票只给「映射里还没有」的字段补候选（不覆盖自动/历史结果）
         mapping = self.word_fill(kind, clean, mapping)
         used = set(mapping.values())
+        # sources 只解释最终映射里仍指向合成列的字段：历史覆盖成真实列后，
+        # 不能再拿旧提示说「这里来自折算/标题区」，否则 brief 和映射自相矛盾。
+        sources: Dict[str, Any] = {}
+        for key, info in (base.get("sources") or {}).items():
+            if not isinstance(info, Mapping):
+                continue
+            column = str(info.get("column") or "")
+            if column and mapping.get(str(key)) == column:
+                sources[str(key)] = dict(info)
         return {
             "kind": base.get("kind") or kind,
             "mapping": mapping,
             "missing": [key for key in (required or ()) if not mapping.get(key)],
             "unmapped": [column for column in clean if column not in used],
-            "sources": base.get("sources") or {},
+            "sources": sources,
             "from_history": from_history,
             "source": "history" if from_history else "auto",
         }

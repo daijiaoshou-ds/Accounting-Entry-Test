@@ -171,7 +171,7 @@ DECLARATIONS: Tuple[Decl, ...] = (
             # 相似度择优，没它也能按金额 + 日期配对。
             required=("tx_date", "account", "income", "expense"),
             optional=("counterparty", "summary", "serial_no", "balance",
-                      "amount", "dc_flag"),
+                      "amount", "dc_flag", "currency"),
         )},
     ),
     Decl(
@@ -191,7 +191,7 @@ DECLARATIONS: Tuple[Decl, ...] = (
                 # 与 bank_merge 同一份口径：交易方可选（只用于相似度排序）
                 required=("tx_date", "account", "income", "expense"),
                 optional=("counterparty", "summary", "serial_no", "balance",
-                          "amount", "dc_flag"),
+                          "amount", "dc_flag", "currency"),
             ),
         },
         upstream_required=("bank_merge",),
