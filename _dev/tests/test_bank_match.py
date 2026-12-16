@@ -17,7 +17,7 @@
     ⑫ 自动入账     按账号配上后写台账；人工指定优先生效
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_match.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_match.py
 """
 import json
 import os

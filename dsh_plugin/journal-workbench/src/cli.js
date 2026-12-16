@@ -23,7 +23,7 @@ export function explainPythonError(text) {
   return `${raw}
 
 缺 Python 包「${missing[1]}」：到「环境配置」页把对应步骤装齐`
-    + '（基础依赖 → 模型依赖 → 模型文件），或者把插件配置的 python 指到本项目的 venv。'
+    + '（基础依赖 → 模型依赖 → 模型文件），或者把插件配置的 python 指到本项目的 .venv。'
 }
 
 export function journalPath(repo) {
@@ -141,7 +141,7 @@ export function runPython({
 
     child.on('error', (error) => {
       const hint = error?.code === 'ENOENT'
-        ? `找不到 Python 解释器：${python}。把插件配置的 python 指到 venv\\Scripts\\python.exe。`
+        ? `找不到 Python 解释器：${python}。把插件配置的 python 指到 .venv\\Scripts\\python.exe。`
         : `启动 Python 失败：${error.message}`
       finish({ ok: false, error: hint, stdout: '', stderr: '' })
     })

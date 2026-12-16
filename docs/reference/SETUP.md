@@ -11,18 +11,18 @@
 ## 一、装环境
 
 ```cmd
-:: ① 建 venv（在仓库根目录里，一次）
-python -m venv venv
+:: ① 建 .venv（在仓库根目录里，一次）
+python -m venv .venv
 
 :: ② 装 torch（Windows 上 PyPI/阿里云给的就是 CPU 版，约 106MB）
-venv\Scripts\python.exe -m pip install torch --index-url https://mirrors.aliyun.com/pypi/simple/
+.venv\Scripts\python.exe -m pip install torch --index-url https://mirrors.aliyun.com/pypi/simple/
 
 :: ③ 装其余依赖
-venv\Scripts\python.exe -m pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple/
-venv\Scripts\python.exe -m pip install -r requirements-nn.txt -i https://mirrors.aliyun.com/pypi/simple/
+.venv\Scripts\python.exe -m pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple/
+.venv\Scripts\python.exe -m pip install -r requirements-nn.txt -i https://mirrors.aliyun.com/pypi/simple/
 
 :: ④ 自检：映射表自洽 + 模型 4 件齐
-venv\Scripts\python.exe -X utf8 -m features.cashflow.cli status
+.venv\Scripts\python.exe -X utf8 -m features.cashflow.cli status
 ```
 
 `status` 要看到三件事：
@@ -62,10 +62,10 @@ venv\Scripts\python.exe -X utf8 -m features.cashflow.cli status
 
 ```cmd
 :: 期望：版本号后带 +cpu，CUDA 为 None
-venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.version.cuda)"
+.venv\Scripts\python.exe -c "import torch; print(torch.__version__, torch.version.cuda)"
 
 :: GPU 版：期望 True
-venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available())"
+.venv\Scripts\python.exe -c "import torch; print(torch.cuda.is_available())"
 ```
 
 设备是**自动**选的（`core/classify/config.py::NN_INFERENCE_DEVICE = "auto"`）：
@@ -97,7 +97,7 @@ core/nn/_storage/
 ## 三、`status` 输出怎么看
 
 ```cmd
-venv\Scripts\python.exe -X utf8 -m features.cashflow.cli status
+.venv\Scripts\python.exe -X utf8 -m features.cashflow.cli status
 ```
 
 | 字段 | 含义 |
@@ -141,10 +141,10 @@ venv\Scripts\python.exe -X utf8 -m features.cashflow.cli status
 
 ```cmd
 :: 1) 认列名：哪些认出来了、哪些没认出来（只读，不建任务）
-venv\Scripts\python.exe -X utf8 journal.py inspect "序时账.xlsx" --domain ledger
+.venv\Scripts\python.exe -X utf8 journal.py inspect "序时账.xlsx" --domain ledger
 
 :: 2) 把确认后的映射写成文件（形如 {"subject_l1": "科目"}），建任务时带上
-venv\Scripts\python.exe -X utf8 journal.py run "序时账.xlsx" --feature cashflow --mapping @mapping.json
+.venv\Scripts\python.exe -X utf8 journal.py run "序时账.xlsx" --feature cashflow --mapping @mapping.json
 ```
 
 `journal` 命令行与插件走同一套识别和同一次配置。

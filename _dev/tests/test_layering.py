@@ -16,7 +16,7 @@
 
 反过来是允许的：`tools/` 可以 import `core/`（训练脚本读内核的模块）。
 
-    ..\\venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_layering.py
+    ..\\.venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_layering.py
 """
 from __future__ import annotations
 

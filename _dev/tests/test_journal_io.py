@@ -5,7 +5,7 @@
 所以这里钉的是"识别结果"，不是"实现方式"。
 
 用法：
-    venv\Scripts\python.exe -X utf8 _dev\tests\test_journal_io.py
+    .venv\Scripts\python.exe -X utf8 _dev\tests\test_journal_io.py
 """
 import sys
 import tempfile

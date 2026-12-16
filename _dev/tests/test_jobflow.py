@@ -5,7 +5,7 @@
 真功能的端到端在 `test_service_api.py` 和手工流程里验证。
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_jobflow.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_jobflow.py
 """
 import json
 import sys

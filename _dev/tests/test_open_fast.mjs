@@ -16,9 +16,9 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const ROOT = process.cwd()
-const PY = join(ROOT, 'venv', 'Scripts', 'python.exe')
+const PY = join(ROOT, '.venv', 'Scripts', 'python.exe')
 if (!existsSync(PY)) {
-  console.error(`找不到 ${PY}：请在项目根用项目 venv 跑这个测试`)
+  console.error(`找不到 ${PY}：请在项目根用项目 .venv 跑这个测试`)
   process.exit(1)
 }
 

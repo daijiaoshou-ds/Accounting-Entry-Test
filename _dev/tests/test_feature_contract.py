@@ -11,7 +11,7 @@
 
 跑法：
 
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_feature_contract.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_feature_contract.py
 """
 
 from __future__ import annotations

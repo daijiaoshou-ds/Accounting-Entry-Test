@@ -8,7 +8,7 @@
     ③ 同一条线、同一份输入的新功能并进已有 Run（contra 跑完后加 cleaning）
     ④ bank_merge 只拿它需要的流水，账不塞进它的输入/哈希
 
-    venv\\\\Scripts\\\\python.exe -X utf8 _dev\\\\tests\\\\test_run_pipeline.py
+    .venv\\\\Scripts\\\\python.exe -X utf8 _dev\\\\tests\\\\test_run_pipeline.py
 """
 from __future__ import annotations
 

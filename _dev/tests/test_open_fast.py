@@ -8,7 +8,7 @@
     ② `core.classify` 的配置子模块可单独导入，包初始化不再 eager 加载 pipeline/classifier/torch；
     ③ `journal env` 走这条轻量链，输出的路径仍来自原配置文件、功能清单完整，但 torch 没被导入。
 
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_open_fast.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_open_fast.py
 """
 from __future__ import annotations
 

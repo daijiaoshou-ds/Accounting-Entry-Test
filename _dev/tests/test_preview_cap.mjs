@@ -22,7 +22,7 @@ const check = (ok, message) => { if (!ok) fails.push(message) }
 const dir = mkdtempSync(join(tmpdir(), 'preview_cap_'))
 const settings = {
   repoFor: async () => ROOT,
-  pythonFor: () => join(ROOT, 'venv', 'Scripts', 'python.exe'),
+  pythonFor: () => join(ROOT, '.venv', 'Scripts', 'python.exe'),
 }
 const previewOf = (path, name) => createPreview({
   ops: { resolveDownload: async () => ({ path, filename: name }) },

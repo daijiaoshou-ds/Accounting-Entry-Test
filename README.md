@@ -126,9 +126,9 @@ git clone <仓库地址>
 cd Accounting-Entry-Test
 
 # 创建并激活虚拟环境
-python -m venv venv
-venv\Scripts\Activate.ps1   # Windows
-source venv/bin/activate     # macOS/Linux
+python -m venv .venv
+.venv\Scripts\Activate.ps1   # Windows
+source .venv/bin/activate     # macOS/Linux
 
 # ① 基础依赖（阿里云镜像源，国内快）
 pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple/
@@ -212,7 +212,7 @@ plugin_manager install_bundle
   name: dsh-journal-workbench
   config:
     repoRoot: <仓库绝对路径>
-    python: <仓库绝对路径>/venv/Scripts/python.exe
+    python: <仓库绝对路径>/.venv/Scripts/python.exe
 ```
 
 改 Host 代码（`src/*.js`）要关一次再开插件；改 `client.js` 刷新页面即可。
@@ -589,7 +589,7 @@ journal report <run_id>         # 匹配数、AI 指认、两侧未匹配、产�
 老用户更新代码后（`git pull`），依赖可能已变化，请重装：
 
 ```bash
-# 激活 venv 后（阿里云镜像源）
+# 激活 .venv 后（阿里云镜像源）
 pip install -r requirements.txt -i https://mirrors.aliyun.com/pypi/simple/
 # 模型版用户再补一句：
 pip install -r requirements-nn.txt -i https://mirrors.aliyun.com/pypi/simple/

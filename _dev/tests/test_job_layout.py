@@ -9,7 +9,7 @@
 
 旧根布局 `<jobs>/<id>/` 只做读取兼容，不在这个测试里重造。
 
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_job_layout.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_job_layout.py
 """
 from __future__ import annotations
 

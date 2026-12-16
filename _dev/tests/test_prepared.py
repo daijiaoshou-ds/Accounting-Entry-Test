@@ -19,7 +19,7 @@
    两个假运行。
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_prepared.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_prepared.py
 """
 import sys
 import tempfile

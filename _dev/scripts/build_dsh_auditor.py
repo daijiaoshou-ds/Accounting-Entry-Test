@@ -84,7 +84,7 @@ PATCH_YML = """# 审计工作台（dsh-auditor）—— bundle patch
 #         name: dsh-auditor
 #         config:
 #           repoRoot: D:\\path\\to\\engine        # 想用自己那份引擎时指过去
-#           python: D:\\path\\to\\venv\\Scripts\\python.exe
+#           python: D:\\path\\to\\.venv\\Scripts\\python.exe
 #           jobsDir: D:\\path\\to\\_storage_jobs
 #           reviewLimit: 20
 #           autoWake: false

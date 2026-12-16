@@ -35,9 +35,9 @@
 （接口层的 test_flow_api 与真 HTTP 的 e2e_flow_http 依赖旧 api/，已随旧界面归档。）
 
 用法：
-    ..\\venv\\Scripts\\python.exe -X utf8 _dev\\tests\\run_all.py
-    ..\\venv\\Scripts\\python.exe -X utf8 _dev\\tests\\run_all.py --quick
-    ..\\venv\\Scripts\\python.exe -X utf8 _dev\\tests\\run_all.py test_journal_io.py
+    ..\\.venv\\Scripts\\python.exe -X utf8 _dev\\tests\\run_all.py
+    ..\\.venv\\Scripts\\python.exe -X utf8 _dev\\tests\\run_all.py --quick
+    ..\\.venv\\Scripts\\python.exe -X utf8 _dev\\tests\\run_all.py test_journal_io.py
 """
 import subprocess
 import sys
@@ -45,7 +45,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-PY = ROOT / "venv" / "Scripts" / "python.exe"
+PY = ROOT / ".venv" / "Scripts" / "python.exe"
 
 # --quick 要跳过的慢测试；旧的真 HTTP 端到端已归档，暂时没有
 SLOW = set()

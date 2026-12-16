@@ -7,8 +7,8 @@
       的清单，同时往往暴露真错标
 
 用法：
-    ./venv/Scripts/python.exe _dev/scripts/check_label_conflicts.py
-    ./venv/Scripts/python.exe _dev/scripts/check_label_conflicts.py --full
+    ./.venv/Scripts/python.exe _dev/scripts/check_label_conflicts.py
+    ./.venv/Scripts/python.exe _dev/scripts/check_label_conflicts.py --full
 """
 import json
 import re

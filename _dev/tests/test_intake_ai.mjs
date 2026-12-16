@@ -22,7 +22,7 @@ import { clearUploads, cleanupUpload, registerRoutes } from '../../dsh_plugin/jo
 import { createTools } from '../../dsh_plugin/journal-workbench/src/tools.js'
 
 const REPO = process.cwd()
-const PYTHON = join(REPO, 'venv', 'Scripts', 'python.exe')
+const PYTHON = join(REPO, '.venv', 'Scripts', 'python.exe')
 const work = mkdtempSync(join(tmpdir(), 'intake-ai-'))
 const jobs = join(work, 'jobs')
 const libDir = join(work, 'intake_lib')

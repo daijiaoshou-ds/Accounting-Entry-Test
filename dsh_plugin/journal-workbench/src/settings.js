@@ -198,7 +198,7 @@ export function makeSettings(ctx, config) {
    */
   function venvFor(repo) {
     const onEngine = sameDir(repo, engineHome()) || (!!bundledRepo && sameDir(repo, bundledRepo))
-    const own = onEngine ? venvHome() : join(repo, 'venv')
+    const own = onEngine ? venvHome() : join(repo, '.venv')
     const candidates = [own]
     for (const dir of [join(repo, 'venv'), join(repo, '.venv'), venvHome()]) {
       if (!sameDir(dir, own) && !candidates.some((seen) => sameDir(seen, dir))) candidates.push(dir)

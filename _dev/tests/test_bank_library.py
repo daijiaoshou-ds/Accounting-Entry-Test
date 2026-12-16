@@ -11,7 +11,7 @@
     ⑧ 内置种子      已知银行整行签名 → 映射；学到之后盖过种子
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_library.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_library.py
 """
 import json
 import os

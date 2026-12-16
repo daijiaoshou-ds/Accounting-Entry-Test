@@ -52,7 +52,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 
 ## 配置（都可省）
 
-默认：**项目根 = 当前会话的工作目录**，解释器自动找 `venv/Scripts/python.exe`，
+默认：**项目根 = 当前会话的工作目录**，解释器自动找 `.venv/Scripts/python.exe`（兼容旧 `venv`），
 任务目录用 `<项目根>/_storage_jobs`。工作台在侧边栏、没有会话可用，所以
 **用页面的话必须配 `repoRoot`**（否则页面不知道去哪个仓库跑）：
 
@@ -61,7 +61,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
   name: dsh-journal-workbench
   config:
     repoRoot: D:\path\to\Accounting-Entry-Test
-    python: D:\path\to\venv\Scripts\python.exe
+    python: D:\path\to\.venv\Scripts\python.exe
     jobsDir: D:\path\to\_storage_jobs
     timeoutMs: 1800000     # 单次后台跑的上限，默认 30 分钟
     reviewLimit: 20        # 每次内联多少条待办
@@ -274,7 +274,7 @@ agent.followup(message)   → 投进 inbox 的 next-turn 并唤醒 driver
 
 ## 前提
 
-- 目标仓库里有 `journal.py` 与 `venv`（或配置 `python`）；
+- 目标仓库里有 `journal.py` 与 `.venv`（兼容旧 `venv`，或配置 `python`）；
 - 分类阶段要模型交付物（`core/nn/_storage/`）齐备，否则 `clean` 阶段会失败并写明原因；
 - 后台跑并发固定 1（分类吃 GPU），排队执行。
 

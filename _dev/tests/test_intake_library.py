@@ -12,7 +12,7 @@
   - `JOURNAL_INTAKE_LIB` 隔离（不碰真实库）。
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_intake_library.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_intake_library.py
 """
 from __future__ import annotations
 

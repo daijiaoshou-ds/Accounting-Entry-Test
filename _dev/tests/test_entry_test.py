@@ -14,7 +14,7 @@
 --option upstream=…`），这里只守住"数字对不对"。
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_entry_test.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_entry_test.py
 """
 import re
 import sys

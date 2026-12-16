@@ -81,15 +81,22 @@ mkdirSync(engine, { recursive: true })
   check(near(settings.pythonFor(engine), join(venvHome(), 'Scripts', 'python.exe')), 'pythonFor 该指向新位置')
 }
 
-// ── ④ 开发版（项目根就是仓库根）：venv 就地，跟命令行同一份 ───────────
+// ── ④ 开发版（项目根就是仓库根）：默认 .venv，旧 venv 仍兼容 ──────────
 {
   const project = join(scratch, 'project')
-  fakeVenv(join(project, 'venv'))
+  fakeVenv(join(project, '.venv'))
   mkdirSync(project, { recursive: true })
   const plan = settings.venvFor(project)
-  check(near(plan.create, join(project, 'venv')), '开发版 venv 该建在仓库根')
-  check(near(plan.found, join(project, 'venv')), '开发版该认出仓库里的 venv')
+  check(near(plan.create, join(project, '.venv')), '开发版 .venv 该建在仓库根')
+  check(near(plan.found, join(project, '.venv')), '开发版该认出仓库里的 .venv')
   check(plan.elsewhere === false, '开发版不该要求迁移')
+
+  const oldProject = join(scratch, 'old-project')
+  fakeVenv(join(oldProject, 'venv'))
+  const oldPlan = settings.venvFor(oldProject)
+  check(near(oldPlan.found, join(oldProject, 'venv')), '还没改名的老项目 venv 仍该被认出来')
+  check(near(settings.pythonFor(oldProject), join(oldProject, 'venv', 'Scripts', 'python.exe')),
+    '老项目 venv 里的解释器仍该被选中')
 }
 
 // ── ⑤ 探测失败怎么说：装没装、被挡住、还是别的问题 ──────────────────

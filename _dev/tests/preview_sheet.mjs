@@ -44,7 +44,7 @@ const file = process.argv[2] ? resolve(process.argv[2]) : join(repo, 'case', 'åº
 const wanted = process.argv[3] || ''
 const preview = createPreview({
   ops: { resolveDownload: async () => ({ path: file, filename: basename(file) }) },
-  settings: { repoFor: async () => repo, pythonFor: () => join(repo, 'venv', 'Scripts', 'python.exe') },
+  settings: { repoFor: async () => repo, pythonFor: () => join(repo, '.venv', 'Scripts', 'python.exe') },
 })
 const data = await preview.sheetView({ job_id: 'demo', key: 'result', sheet: wanted, offset: 0, limit: 200 }, undefined)
 const layout = I.columnLayout(data.header, data.rows.slice(0, 40))

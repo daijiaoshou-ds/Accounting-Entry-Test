@@ -11,7 +11,7 @@
 - `mapping_for` 是纯函数，账和流水各用各的字段空间。
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_intake.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_intake.py
 """
 import json
 import subprocess

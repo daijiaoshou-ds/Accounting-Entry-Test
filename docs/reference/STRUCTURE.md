@@ -267,22 +267,22 @@ review-guide.md  AI 复核指导（候选怎么读、什么情况判未达）
 
 ```cmd
 :: 东西在哪：仓库 / 任务目录 / 模型 / 桶表 / 复核指导（插件问的就是这一条）
-venv\Scripts\python.exe -X utf8 journal.py env --pretty
+.venv\Scripts\python.exe -X utf8 journal.py env --pretty
 
 :: 五个功能都在
-venv\Scripts\python.exe journal.py features
+.venv\Scripts\python.exe journal.py features
 
 :: 模型能加载（从 core/nn/_storage）
-venv\Scripts\python.exe -X utf8 -c "from core.classify.classifier import JournalClassifier; from core.classify.config import load_subject_list; c=JournalClassifier(subject_list=load_subject_list()); c._load_nn_if_available(); print('model_available=', c._nn_available)"
+.venv\Scripts\python.exe -X utf8 -c "from core.classify.classifier import JournalClassifier; from core.classify.config import load_subject_list; c=JournalClassifier(subject_list=load_subject_list()); c._load_nn_if_available(); print('model_available=', c._nn_available)"
 
 :: 现金流映射表自洽 + 模型四件齐
-venv\Scripts\python.exe -X utf8 -m features.cashflow.cli status
+.venv\Scripts\python.exe -X utf8 -m features.cashflow.cli status
 
 :: 回归测试（9 个文件；第 1 个是分层规则，秒级）
-venv\Scripts\python.exe _dev\tests\run_all.py
+.venv\Scripts\python.exe _dev\tests\run_all.py
 
 :: 真账跑一遍
-venv\Scripts\python.exe journal.py run case/序时账1.xlsx --feature cleaning
+.venv\Scripts\python.exe journal.py run case/序时账1.xlsx --feature cleaning
 ```
 
 插件侧不拼引擎的目录：模型目录、桶表、复核指导、任务目录都由

@@ -12,7 +12,7 @@
 对不上（日期/摘要/明细科目）都只在真数据上炸。
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_contra.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_contra.py
 """
 import json
 import sys

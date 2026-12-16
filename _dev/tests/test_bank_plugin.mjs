@@ -19,7 +19,7 @@ import { createOps } from '../../dsh_plugin/journal-workbench/src/ops.js'
 import { createTasks } from '../../dsh_plugin/journal-workbench/src/tasks.js'
 
 const REPO = process.cwd()
-const PYTHON = join(REPO, 'venv', 'Scripts', 'python.exe')
+const PYTHON = join(REPO, '.venv', 'Scripts', 'python.exe')
 const work = mkdtempSync(join(tmpdir(), 'bank-plugin-'))
 const jobs = join(work, 'jobs')
 

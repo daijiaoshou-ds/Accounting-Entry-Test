@@ -5,7 +5,7 @@
 自己探一遍；同一组只能拼同表头的表，列名不一致要报出来而不是悄悄错位。
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_prepare_plan.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_prepare_plan.py
 """
 import json
 import subprocess
@@ -144,7 +144,7 @@ def check_cli_plan():
         out = root / "out"
 
         proc = subprocess.run(
-            [str(ROOT / "venv" / "Scripts" / "python.exe"), "-X", "utf8",
+        [str(ROOT / ".venv" / "Scripts" / "python.exe"), "-X", "utf8",
              str(ROOT / "journal.py"), "prepare", "--plan", str(plan_path),
              "--out", str(out), "--gate"],
             cwd=ROOT, capture_output=True, text=True, encoding="utf-8")

@@ -10,7 +10,7 @@
 3. 老数据（没有组列 / 直接按凭证号交）照样能用。
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_group_review.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_group_review.py
 """
 import sys
 from pathlib import Path

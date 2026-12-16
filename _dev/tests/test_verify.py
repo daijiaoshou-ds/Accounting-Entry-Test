@@ -11,7 +11,7 @@
   - CLI `journal verify` 注入 features 的门槛并输出同样结构。
 
 用法：
-    venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_verify.py
+    .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_verify.py
 """
 from __future__ import annotations
 

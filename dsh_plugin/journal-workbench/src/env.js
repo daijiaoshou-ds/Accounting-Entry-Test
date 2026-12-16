@@ -184,7 +184,7 @@ export function createEnv({ settings }) {
 
     const venv = settings.venvFor
       ? settings.venvFor(repo)
-      : { create: join(repo, 'venv'), found: '', python: '', elsewhere: false }
+      : { create: join(repo, '.venv'), found: '', python: '', elsewhere: false }
     const venvOk = !!venv.found
     // venv 目录里 `pyvenv.cfg` 在不在：在的话，"启动器说读不到它"就只能是路径被挡住了
     const cfgExists = venvOk && existsSync(join(venv.found, 'pyvenv.cfg'))
@@ -414,7 +414,7 @@ export function createEnv({ settings }) {
     }
 
     if (action === 'venv') {
-      const target = current.venv?.create || join(repo, 'venv')
+      const target = current.venv?.create || join(repo, '.venv')
       const found = current.venv?.found || ''
       // 能跑就别折腾：venv 在老位置但一直好用，不强行搬家
       if (found && current.pythonOk) {
