@@ -14,22 +14,50 @@
 
 from __future__ import annotations
 
-from . import pipeline
-from .bucket_rules import (  # noqa: F401
-    calibrated_prob,
-    merge_alias_probs,
-    postprocess,
-    remap_bucket,
-    reset_stats,
-    rules_summary,
-)
-from .classifier import (HARD_RULE_BUCKETS, SENTINEL_BUCKETS,  # noqa: F401
-                         JournalClassifier, get_classifier)
-from .config import (BUCKET_CLARITY, BUCKET_REGISTRY, DEFAULT_CLARITY,  # noqa: F401
-                     MERGED_BUCKETS, SUBJECT_CLARITY, get_bucket_names,
-                     get_nn_storage_dir, load_buckets_json, load_subject_list)
-from .errors import EngineNotReady  # noqa: F401
-from .fingerprint import compute_fingerprint  # noqa: F401
+import importlib
+
+# 对外属性按需加载：导入 `.config` / `.bucket_registry_v10` 这类纯静态子模块时，
+# 包初始化不该先加载 pipeline / classifier（连带 torch 与整个推理链）。
+# 属性值在第一次访问时从原子模块取一次并缓存在 globals 里，和原来 eager 导出等价。
+_LAZY = {
+    "pipeline": (".pipeline", None),
+    "calibrated_prob": (".bucket_rules", "calibrated_prob"),
+    "merge_alias_probs": (".bucket_rules", "merge_alias_probs"),
+    "postprocess": (".bucket_rules", "postprocess"),
+    "remap_bucket": (".bucket_rules", "remap_bucket"),
+    "reset_stats": (".bucket_rules", "reset_stats"),
+    "rules_summary": (".bucket_rules", "rules_summary"),
+    "HARD_RULE_BUCKETS": (".classifier", "HARD_RULE_BUCKETS"),
+    "SENTINEL_BUCKETS": (".classifier", "SENTINEL_BUCKETS"),
+    "JournalClassifier": (".classifier", "JournalClassifier"),
+    "get_classifier": (".classifier", "get_classifier"),
+    "BUCKET_CLARITY": (".config", "BUCKET_CLARITY"),
+    "BUCKET_REGISTRY": (".config", "BUCKET_REGISTRY"),
+    "DEFAULT_CLARITY": (".config", "DEFAULT_CLARITY"),
+    "MERGED_BUCKETS": (".config", "MERGED_BUCKETS"),
+    "SUBJECT_CLARITY": (".config", "SUBJECT_CLARITY"),
+    "get_bucket_names": (".config", "get_bucket_names"),
+    "get_nn_storage_dir": (".config", "get_nn_storage_dir"),
+    "load_buckets_json": (".config", "load_buckets_json"),
+    "load_subject_list": (".config", "load_subject_list"),
+    "EngineNotReady": (".errors", "EngineNotReady"),
+    "compute_fingerprint": (".fingerprint", "compute_fingerprint"),
+}
+
+
+def __getattr__(name: str):
+    hit = _LAZY.get(name)
+    if hit is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    where, attr = hit
+    module = importlib.import_module(where, __name__)
+    value = module if attr is None else getattr(module, attr)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
 
 __all__ = [
     "pipeline",

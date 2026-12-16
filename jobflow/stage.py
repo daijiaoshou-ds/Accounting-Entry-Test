@@ -18,8 +18,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Dict, List, Optional, Tuple
 
-import pandas as pd
-
 if TYPE_CHECKING:                       # 避免循环 import（job → stage → job）
     from .job import Job
 
@@ -194,6 +192,7 @@ class Ctx:
         return p.with_suffix(".parquet")
 
     def load(self, name: str, stage_id: Optional[str] = None) -> pd.DataFrame:
+        import pandas as pd
         p = self.path(stage_id or self.stage.id, name)
         if p.suffix != ".parquet":
             p = p.with_suffix(".parquet")

@@ -44,6 +44,10 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 改完 Host 代码要 `set_plugin` 关一次再开；改 `client.js` 要刷新页面。
 **改引擎的目录结构不用动插件**：模型目录、桶表、复核指导的位置都由
 `journal env` 报出来（`src/layout.js`，缓存 10 分钟）。
+环境探测只读包元数据与 `torch/version.py`，不为一个 CUDA 版本号导入 torch；
+`journal env` 只取布局与路径，不加载模型或推理链。功能清单（`/features`）是静态的，
+按功能/内核源码与分类资产的指纹缓存（内存 + `%LOCALAPPDATA%\dsh-auditor\cache\features`），
+源码没改就一直命中、不再重跑 Python；改了源码/资产才重新生成。
 
 
 ## 配置（都可省）

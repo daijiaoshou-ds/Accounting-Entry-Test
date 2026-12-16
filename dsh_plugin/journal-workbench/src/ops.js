@@ -1,6 +1,10 @@
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import {
+  appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync,
+  renameSync, rmSync, statSync, writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
-import { isAbsolute, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 
 import { JournalError, runJournal } from './cli.js'
 import {
@@ -17,31 +21,90 @@ import {
   formatSubmit,
   formatTodos,
 } from './format.js'
-
-/** `journal features` 要把每个功能都 import 一遍（连带 torch，约 2s），缓存一会儿。 */
-const FEATURES_TTL_MS = 10 * 60 * 1000
+import { dataHome } from './settings.js'
 
 /**
- * 缓存指纹：契约文件一改就失效。
+ * 功能清单的缓存指纹：清单里的名称 / 说明 / 阶段 / 导出都可能在构建功能对象时
+ * 从源码或分类资产里算出来（例如清洗的说明带可指派桶数）。
  *
- * 只按时间缓存的话，改了 `features/declarations.py` 之后页面上还是旧的门槛与依赖，
- * 得等 10 分钟或者重启插件——改声明正是最常做的一件事，不能靠等。
+ * 所以不靠一个定时器到期去重跑 Python（那会在工作中间突然拉起 torch），
+ * 而是按**会决定清单内容的源码与资产**做指纹：没改就一直有效，改了才重算。
+ * 清单在仓库代码不变时是静态的，算出来的值可以跨页面、跨插件重启复用。
  */
-const CONTRACT_FILES = [
-  join('features', 'declarations.py'),
-  join('journal_io', 'kinds.py'),
-]
+const MANIFEST_ROOTS = ['features', 'jobflow', 'journal_io', 'core', 'accounting_domain']
 
-function contractStamp(repo) {
-  const parts = []
-  for (const rel of CONTRACT_FILES) {
-    try {
-      parts.push(String(statSync(join(repo, rel)).mtimeMs))
-    } catch {
-      parts.push('-')
+function collectManifestFiles(dir, out) {
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+  for (const entry of entries) {
+    if (entry.name === '__pycache__' || entry.name.startsWith('.')) continue
+    const full = join(dir, entry.name)
+    if (entry.isDirectory()) {
+      collectManifestFiles(full, out)
+    } else if (entry.isFile() && (
+      entry.name.endsWith('.py')
+      || (entry.name.endsWith('.json') && /[\\/]assets[\\/]/i.test(full))
+    )) {
+      out.push(full)
     }
   }
-  return parts.join(':')
+}
+
+function manifestStamp(repo) {
+  const files = []
+  for (const name of MANIFEST_ROOTS) collectManifestFiles(join(repo, name), files)
+  const hash = createHash('sha1')
+  for (const file of files) {
+    const rel = relative(repo, file).replace(/\\/g, '/')
+    try {
+      const info = statSync(file)
+      hash.update(`${rel}\0${info.size}:${info.mtimeMs}\n`)
+    } catch {
+      hash.update(`${rel}\0missing\n`)
+    }
+  }
+  return hash.digest('hex')
+}
+
+function validManifest(value) {
+  return Boolean(
+    value && value.ok !== false
+    && Array.isArray(value.features) && Array.isArray(value.kinds),
+  )
+}
+
+function manifestCacheFile(repo) {
+  const same = process.platform === 'win32' ? String(repo).toLowerCase() : String(repo)
+  const key = createHash('sha1').update(same).digest('hex')
+  return join(dataHome(), 'cache', 'features', `${key}.json`)
+}
+
+function readManifestCache(repo, stamp) {
+  try {
+    const doc = JSON.parse(readFileSync(manifestCacheFile(repo), 'utf8'))
+    if (doc?.v === 1 && doc.stamp === stamp && validManifest(doc.value)) return doc.value
+  } catch {
+    // 没有缓存 / 文件写坏了：退回现算，写成功时会覆盖
+  }
+  return null
+}
+
+function writeManifestCache(repo, stamp, value) {
+  if (!validManifest(value)) return
+  const file = manifestCacheFile(repo)
+  const tmp = `${file}.${process.pid}.tmp`
+  try {
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(tmp, JSON.stringify({ v: 1, stamp, value }), 'utf8')
+    renameSync(tmp, file)
+  } catch {
+    try { rmSync(tmp, { force: true }) } catch { /* 尽力而为 */ }
+  }
 }
 
 /** `journal_next` 在任务跑着时最多等多久：够一次读表+一段分类推进。 */
@@ -64,10 +127,44 @@ const STATUS_WORD = { created: '刚建', running: '正在跑', awaiting_review: 
  */
 export function createOps(settings, runner, notifier, tasks) {
   const featureCache = new Map()
+  const featurePending = new Map()
 
   async function ctxFor(agent) {
     const repo = await settings.repoFor(agent)
     return { repo, python: settings.pythonFor(repo), jobs: settings.jobsFor(repo) }
+  }
+
+  /**
+   * 功能清单：内存 → 本地缓存 → `journal features`（真正会 import 各功能，2~3 秒）。
+   *
+   * 同一进程里并发要清单（页面 /features 与 agent 的 journal_features）共用一次
+   * 调用；成功后按指纹落本地缓存，下次重新打开页面或者 DSH 重启都直接命中。
+   */
+  async function featureManifest(ctx) {
+    const stamp = manifestStamp(ctx.repo)
+    const hit = featureCache.get(ctx.repo)
+    if (hit && hit.stamp === stamp) return hit.value
+    const disk = readManifestCache(ctx.repo, stamp)
+    if (disk) {
+      featureCache.set(ctx.repo, { stamp, value: disk })
+      return disk
+    }
+    const pending = featurePending.get(ctx.repo)
+    if (pending && pending.stamp === stamp) return pending.promise
+    const promise = (async () => {
+      const value = await call(ctx, ['features'])
+      if (validManifest(value)) {
+        featureCache.set(ctx.repo, { stamp, value })
+        writeManifestCache(ctx.repo, stamp, value)
+      }
+      return value
+    })()
+    featurePending.set(ctx.repo, { stamp, promise })
+    try {
+      return await promise
+    } finally {
+      if (featurePending.get(ctx.repo)?.promise === promise) featurePending.delete(ctx.repo)
+    }
   }
 
   async function call(ctx, args, timeoutMs = 180_000) {
@@ -129,14 +226,7 @@ export function createOps(settings, runner, notifier, tasks) {
 
   async function features(agent) {
     const ctx = await ctxFor(agent)
-    const cached = featureCache.get(ctx.repo)
-    if (cached && Date.now() - cached.at < FEATURES_TTL_MS
-        && cached.stamp === contractStamp(ctx.repo)) {
-      return clamp(formatFeatures(cached.value))
-    }
-    const value = await call(ctx, ['features'])
-    featureCache.set(ctx.repo, { at: Date.now(), stamp: contractStamp(ctx.repo), value })
-    return clamp(formatFeatures(value))
+    return clamp(formatFeatures(await featureManifest(ctx)))
   }
 
   async function inspect({ file, feature, kind, role, bank, sheet, header_row,
@@ -676,14 +766,7 @@ export function createOps(settings, runner, notifier, tasks) {
   /** 功能清单原文（页面用它画功能卡与阶段链）。 */
   async function featuresRaw(agent) {
     const ctx = await ctxFor(agent)
-    const stamp = contractStamp(ctx.repo)
-    const cached = featureCache.get(ctx.repo)
-    if (cached && Date.now() - cached.at < FEATURES_TTL_MS && cached.stamp === stamp) {
-      return cached.value
-    }
-    const value = await call(ctx, ['features'])
-    featureCache.set(ctx.repo, { at: Date.now(), stamp, value })
-    return value
+    return featureManifest(ctx)
   }
 
   /** 下载白名单：只有 state 里登记过的产物才给。（页面用） */

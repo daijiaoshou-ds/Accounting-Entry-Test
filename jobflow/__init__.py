@@ -37,11 +37,35 @@
     journal submit <run_id> --file decisions.json
 """
 
-from .config import JOBS_DIR, REPO_ROOT  # noqa: F401
-from .stage import Ctx, ReviewRequest, Stage, StageResult  # noqa: F401
-from .job import Job, read_json  # noqa: F401
-from .run import Run  # noqa: F401
-from .scan import scan_jobs  # noqa: F401
+import importlib
+
+# 对外属性按需加载：`from jobflow import config` / `from jobflow.feature import Feature`
+# 只是用配置或类型，不该先把 Job / Run 以及它们带的 pandas 全部拉起来。
+_LAZY = {
+    "JOBS_DIR": ".config",
+    "REPO_ROOT": ".config",
+    "Ctx": ".stage",
+    "ReviewRequest": ".stage",
+    "Stage": ".stage",
+    "StageResult": ".stage",
+    "Job": ".job",
+    "read_json": ".job",
+    "Run": ".run",
+    "scan_jobs": ".scan",
+}
+
+
+def __getattr__(name: str):
+    where = _LAZY.get(name)
+    if where is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(importlib.import_module(where, __name__), name)
+    globals()[name] = value
+    return value
+
+
+def __dir__():
+    return sorted(set(globals()) | set(__all__))
 
 __version__ = "0.3.0"
 

@@ -78,7 +78,8 @@ const TASK_TTL_MS = 6 * 60 * 60 * 1000
 const INSTALL_ORDER = ['python', 'venv', 'base', 'nn', 'model']
 
 const PROBE = `
-import json, sys, importlib.metadata as md
+import ast, importlib.metadata as md, importlib.util, json, sys
+from pathlib import Path
 names = ${JSON.stringify([...BASE_PACKAGES, ...NN_PACKAGES, 'torch'])}
 out = {"python": sys.version.split()[0], "exe": sys.executable, "packages": {}}
 for n in names:
@@ -86,11 +87,35 @@ for n in names:
         out["packages"][n] = md.version(n)
     except Exception:
         out["packages"][n] = None
-try:
-    import torch
-    out["torch_cuda"] = torch.version.cuda or ""
-except Exception:
-    out["torch_cuda"] = ""
+
+def torch_cuda():
+    # 只为一个版本号 import torch 要 1.5~2 秒，打开页面每次环境探测都白等。
+    # torch/version.py 是安装时生成的纯文本（cuda = '12.6'），直接读它；
+    # 读不到/非标准安装才退回真导入，不能把 GPU 环境误报成 CPU。
+    try:
+        spec = importlib.util.find_spec("torch")
+        origin = (getattr(spec, "origin", None) or "") if spec else ""
+        if origin.endswith("__init__.py"):
+            tree = ast.parse((Path(origin).parent / "version.py")
+                             .read_text(encoding="utf-8"))
+            for node in tree.body:
+                if isinstance(node, ast.Assign):
+                    if any(isinstance(t, ast.Name) and t.id == "cuda"
+                           for t in node.targets):
+                        return ast.literal_eval(node.value) or ""
+                elif (isinstance(node, ast.AnnAssign)
+                      and isinstance(node.target, ast.Name)
+                      and node.target.id == "cuda"):
+                    return (ast.literal_eval(node.value) or "") if node.value else ""
+    except Exception:
+        pass
+    try:
+        import torch
+        return torch.version.cuda or ""
+    except Exception:
+        return ""
+
+out["torch_cuda"] = torch_cuda() if out["packages"]["torch"] else ""
 print(json.dumps(out, ensure_ascii=False))
 `
 

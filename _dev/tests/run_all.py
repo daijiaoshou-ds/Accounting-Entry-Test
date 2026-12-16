@@ -4,6 +4,7 @@
 **为什么有 runner**：测试之间有代价差，改一处不必跑全套。
 
     1. test_layering.py       分层：运行时不 import tools、功能之间不互相 import —— 秒级
+       test_open_fast.py      打开工作台快路径：jobflow/classify 懒加载、journal env 不碰 torch —— 秒级
        test_feature_contract.py 功能契约：needs/fields/upstream 齐全且与门槛一致 —— 2 秒
     2. test_journal_io.py     数据层契约（列名识别 / 视图 / 折算 / 落盘）—— 秒级
         test_bank_library.py  银行流水全局库（表头映射 / 词票 / 账号台账）—— 秒级
@@ -28,6 +29,8 @@
     （不进这个 runner，需要 node）。上传中转的生命周期（保存/清空/删工作区/超时兜底）
     在 `node _dev/tests/test_upload_cleanup.mjs`，改了 `src/http.js` 的上传或
     `tasks.remove` 就顺手跑一下。
+    功能清单缓存（并发合并 / 内存与本地命中 / 源码和资产指纹失效）在
+    `node _dev/tests/test_open_fast.mjs`。
     `bank_matcher/` 是匹配算法的旧单测，需要 pytest，默认 runner 不收集。
 （接口层的 test_flow_api 与真 HTTP 的 e2e_flow_http 依赖旧 api/，已随旧界面归档。）
 
@@ -50,6 +53,8 @@ SLOW = set()
 ORDER = [
     # 分层规则（运行时不 import tools、功能之间不互相 import）—— 秒级
     "test_layering.py",
+    # 打开工作台第一屏的快路径：只问布局不加载 torch，模块属性按需加载 —— 秒级
+    "test_open_fast.py",
     # 功能契约：每个功能都声明了要什么资料/字段/依赖，门槛是声明并出来的 —— 2 秒
     "test_feature_contract.py",
     "test_journal_io.py",
