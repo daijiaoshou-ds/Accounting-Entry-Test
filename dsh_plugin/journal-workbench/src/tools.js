@@ -1,5 +1,10 @@
 /**
- * 8 个工具 —— agent 侧的 `journal` 命令（功能/建任务/看进度/翻待办/交结论/看结果/记经验）。
+ * 10 个 journal_* 工具 + 一个按需加载器 journal_load。
+ *
+ * 工具不直接全量注册到 DSH 根作用域：插件常驻的只有 journal_load，它只把指定
+ * 分组的工具注册进**调用者自己的 agent scope**。否则任何会话（包括根本不碰
+ * 审计的）每轮都背着 10 个完整 schema；同 Excel Use 的 xl_load，只是这里按
+ * intake / review / workflow 分组，复核和 AI 上传还会再省掉用不到的工具。
  *
  * 每个工具只做两件事：校验参数、调 `ops` 排版。真正的动作在 `lib/ops.js`，
  * M2 的页面路由会复用同一批函数（一个操作只实现一次）。
@@ -269,6 +274,128 @@ export function createTools(ops, intake) {
       },
     }, (args, agent) => ops.report(args, agent)),
   ]
+}
+
+/**
+ * 工具的按用途分组（组间可以有交集：journal_features、复核工具在 review 与
+ * workflow 都会出现；同一 agent 重复加载只登记一次）。
+ *
+ * intake 是 AI 上传专用的两个工具；review 是叫醒后的复核会话真正要用的那一组；
+ * workflow 是从读表/起功能一路干到复核、汇报的完整操作（不含 intake）。
+ */
+const TOOL_GROUPS = {
+  intake: ['journal_intake_brief', 'journal_intake_submit'],
+  review: [
+    'journal_next', 'journal_todos', 'journal_submit', 'journal_report',
+    'journal_lessons', 'journal_features',
+  ],
+  workflow: [
+    'journal_features', 'journal_inspect', 'journal_start', 'journal_next',
+    'journal_todos', 'journal_submit', 'journal_report', 'journal_lessons',
+  ],
+}
+
+/**
+ * 按需加载器。模仿 dsh-excel-use 的 xl_load / DSH MCP 的 on-demand：
+ *
+ * - 根上只注册 journal_load；
+ * - 调用后把该分组的工具注册到 exec.agent.ctx.tools（agent-local scope），
+ *   别的会话看不见；返回实际加载了哪些名字，不重复输出工具说明；
+ * - 同一 agent 重复调用/交叉加载不同分组都不会重复注册；
+ * - agent 销毁时 forget 清掉记录；插件卸载时 disposeAll 主动回收注册。
+ *
+ * 加载结果文本可能丢掉（模型没照做/会话重建），所以返回里明确提醒：工具仅在
+ * 当前会话有效，之后调用若报未知工具，再调 journal_load 即可。
+ */
+export function createToolLoader(ops, intake) {
+  const allTools = createTools(ops, intake)
+  const byName = new Map(allTools.map((tool) => [tool.name, tool]))
+  const groups = { ...TOOL_GROUPS, all: allTools.map((tool) => tool.name) }
+  const loaded = new Map()
+
+  function forget(agent) {
+    const state = loaded.get(agent)
+    if (!state) return
+    loaded.delete(agent)
+    for (const dispose of state.disposers) {
+      try { dispose() } catch { /* agent scope 可能已先回收 */ }
+    }
+  }
+
+  function disposeAll() {
+    for (const agent of [...loaded.keys()]) forget(agent)
+  }
+
+  const loader = textTool({
+    name: 'journal_load',
+    description: '会计分录工作台加载器：要把资料交给审计工作台配置（AI 上传）、读表起功能、'
+      + '看进度/待办、复核或汇报时，先调用本工具加载对应的 journal_* 工具。'
+      + '加载前其他 journal_* 工具不在工具列表里；工具只加载到当前会话。',
+    parameters: {
+      type: 'object',
+      properties: {
+        group: {
+          type: 'string',
+          enum: ['all', 'intake', 'review', 'workflow'],
+          description: '要加载哪一组，默认 all。'
+            + 'intake＝AI 上传字段方案（journal_intake_brief、journal_intake_submit）；'
+            + 'review＝复核会话（journal_next、journal_todos、journal_submit、journal_report、journal_lessons、journal_features）；'
+            + 'workflow＝从读表、起功能到复核汇报的完整操作（除 intake 外的 8 个）；'
+            + 'all＝全部 10 个。',
+        },
+      },
+      additionalProperties: false,
+    },
+  }, (args, agent) => {
+    const group = String(args.group || 'all')
+    if (!Object.prototype.hasOwnProperty.call(groups, group)) {
+      throw new Error(`未知分组 ${JSON.stringify(group)}；可选 all / intake / review / workflow。`)
+    }
+    if (!agent?.ctx?.tools || typeof agent.ctx.tools.register !== 'function') {
+      throw new Error('journal_load 需要在可注册工具的 DSH Agent 会话里调用')
+    }
+
+    let state = loaded.get(agent)
+    if (!state) {
+      state = { names: new Set(), disposers: [] }
+      loaded.set(agent, state)
+    }
+    const added = []
+    const present = []
+    const failed = []
+    for (const name of groups[group]) {
+      if (state.names.has(name)) {
+        present.push(name)
+        continue
+      }
+      try {
+        const dispose = agent.ctx.tools.register(byName.get(name))
+        if (typeof dispose === 'function') state.disposers.push(dispose)
+        state.names.add(name)
+        added.push(name)
+      } catch (error) {
+        failed.push(`${name}: ${String(error?.message || error)}`)
+      }
+    }
+    if (!added.length && !present.length) {
+      throw new Error(`未能加载任何工具：${failed.join('；')}`)
+    }
+
+    const lines = []
+    if (added.length) {
+      lines.push(`已加载到当前会话：${added.join(', ')}。下一步可直接调用这些工具。`)
+    }
+    if (present.length) {
+      lines.push(added.length
+        ? `此前已加载，可直接调用：${present.join(', ')}。`
+        : `这些工具此前已加载，可直接调用：${present.join(', ')}。`)
+    }
+    if (failed.length) lines.push(`以下工具未能加载：${failed.join('；')}`)
+    lines.push('工具只在当前会话有效；若后续调用报未知工具，再调用 journal_load 重新加载即可。')
+    return lines.join('\n')
+  })
+
+  return { loader, forget, disposeAll }
 }
 
 function textTool(definition, run) {

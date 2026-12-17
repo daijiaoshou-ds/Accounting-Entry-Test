@@ -12,7 +12,7 @@
 
 两半，同一个操作层：
 
-- **agent 侧**：8 个 `journal_*` 工具，整条链在对话里就能跑完；
+- **agent 侧**：10 个 `journal_*` 工具，全部按需加载（见「工具按需加载」），整条链在对话里就能跑完；
 - **人这侧**：会话视图里的「会计分录」页签，选功能、传账、确认字段映射、
   看阶段时间线、在复核表里改几条、跑完在页面上直接看产物表、下载产物。
 
@@ -37,7 +37,7 @@
 plugin_manager install_bundle  target = <本目录绝对路径>
 ```
 
-装完是新 bundle，`cordis.patch.yml` 插入一行 Host 插件，8 个工具立刻可用；
+装完是新 bundle，`cordis.patch.yml` 插入一行 Host 插件，工具表里先只多一个 `journal_load`；
 `package.json` 的 `dsh.client` 让页面那半边加载进 Web UI（**左侧边栏多一个
 「审计工作台」图标，对话里也多一个页签**——两处是同一个工作台）。
 
@@ -48,6 +48,24 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 `journal env` 只取布局与路径，不加载模型或推理链。功能清单（`/features`）是静态的，
 按功能/内核源码与分类资产的指纹缓存（内存 + `%LOCALAPPDATA%\dsh-auditor\cache\features`），
 源码没改就一直命中、不再重跑 Python；改了源码/资产才重新生成。
+
+## 工具按需加载（省上下文）
+
+插件在 DSH 根工具表里只常驻一个 `journal_load`（与 Excel Use 的 `xl_load` 同一思路），
+**不把 10 个 `journal_*` 的完整 schema 默认注入每个会话**。需要审计能力时调用它，
+它才把对应分组的工具注册进**调用者自己的 agent scope**，别的会话看不见：
+
+| `group` | 加载的工具 | 用在什么时候 |
+|---|---|---|
+| `intake` | `journal_intake_brief`、`journal_intake_submit` | AI 上传资料出字段方案 |
+| `review` | `journal_next`、`journal_todos`、`journal_submit`、`journal_report`、`journal_lessons`、`journal_features` | 复核会话看进度/待办、交结论、记经验、汇报 |
+| `workflow` | `journal_features`、`journal_inspect`、`journal_start`、`journal_next`、`journal_todos`、`journal_submit`、`journal_report`、`journal_lessons` | 从读表、起功能一路干到复核汇报（除 intake 外的 8 个） |
+| `all`（默认） | 全部 10 个 | 不确定会用到哪组，或自己要在对话里走完整条链 |
+
+同一会话重复调用或交叉加载不同分组不会重复注册；工具只在当前进程的本会话有效，
+agent 销毁或插件卸载时回收。**重启、新建会话或后续调用报未知工具时，再调一次
+`journal_load` 即可。** AI 上传和复核的叫醒消息、页面上的可复制指令都已自带
+「先调用 `journal_load(group=…)`」的引导；自己写提示词时记得先让 AI 加载对应分组。
 
 
 ## 配置（都可省）
@@ -194,6 +212,8 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 
 ## 工具
 
+`journal_load` 加载后的 10 个工具（分组见上表）：
+
 | 工具 | 什么时候用 |
 |---|---|
 | `journal_features` | 先看有哪些功能、每个功能的阶段链与必需字段 |
@@ -212,6 +232,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 典型一轮：
 
 ```text
+journal_load     group=workflow          → 先加载从读表到复核汇报的工具
 journal_features                       → 知道有哪些功能（cleaning / cashflow / contra / entry_test / bank_merge / bank_match）
 journal_inspect  case/序时账1.xlsx      → 确认映射（--feature 决定要哪些字段）
 journal_start    feature=cleaning file=case/序时账1.xlsx
@@ -247,7 +268,7 @@ agent.followup(message)   → 投进 inbox 的 next-turn 并唤醒 driver
 |---|---|---|---|
 | **复核指导**：任务、流程、工具、判定口径、交付 | `features/<功能>/review-guide.md` | 人（改完下一次叫醒就生效，不用发版） | 功能之间**隔离**，所有会话共享同一份 |
 | **经验**：跨任务攒下来的"怎么判" | `_storage_jobs/.lessons/<功能>.md` | 复核会话自己追加 | 功能之间**隔离**，所有会话共享 |
-| **工具**：`journal_next/submit/report` + 读写文件 / grep / shell / python | `reviewPreset`（默认 standard）给的组合 | DSH | 功能与会话**都共享** |
+| **工具**：`journal_load(group="review")` 加载的 `journal_next/submit/report/todos/lessons/features` + 读写文件 / grep / shell / python | `reviewPreset`（默认 standard）给的组合 + 工具加载器 | DSH / 插件 | preset 共享；加载结果只在**当前复核会话**有效 |
 
 指导文件里用 `{{feature}}` `{{ledger}}` `{{task}}` `{{job_id}}` `{{stage}}`
 `{{stage_id}}` `{{count}}` `{{dir}}` `{{request}}` `{{lessons}}` 占位，叫醒时替换成

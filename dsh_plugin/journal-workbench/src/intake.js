@@ -209,6 +209,8 @@ export function createIntake({ settings, notify, tasks }) {
   function promptFor({ taskName, taskId, batch, dir }) {
     return [
       `工作区「${taskName}」（${taskId}）新上传了一批资料（批次 ${batch}，目录 ${dir}）。`,
+      '若工具列表里还没有 journal_intake_brief / journal_intake_submit，先调用 '
+        + 'journal_load(group="intake") 加载 AI 上传所需工具（只影响当前会话）。',
       '请用 journal_intake_brief 拿字段组、字段契约和建议映射；需要时可自己读目录里的原始文件'
         + '（任何工具都行）。判断每组的 kind（ledger/bank/purchase/ignore）并配好 mapping，'
         + '再用 journal_intake_submit 提交。',

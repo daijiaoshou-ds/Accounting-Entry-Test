@@ -243,6 +243,14 @@ const DRIVE_WINDOW_MS = 90_000
 const STALE_HINT = '（这是排队投递的提醒，可能已经过时——先 journal_next 看当前状态；'
   + '任务已经跑完就忽略本条。）'
 
+/**
+ * 复核工具现在是按需加载的：普通会话的工具列表里只有加载器 journal_load。
+ * 新叫醒的复核会话或重建的会话里还没有 journal_next 等工具，所以提醒里必须先说
+ * 怎么加载；同一会话已经加载过时工具就在列表里，条件句让它跳过这一步。
+ */
+const REVIEW_TOOL_HINT = '若工具列表里还没有 journal_next / journal_todos / journal_submit 等复核工具，'
+  + '先调用 journal_load(group="review") 加载（只加载到当前会话；已加载过会直接返回）。'
+
 /** 复核经验：一个功能一份，跨任务共享。看的是"怎么判"，不是"这张凭证判成什么"。 */
 const LESSON_TEMPLATE = `# 复核经验（%s）
 
@@ -315,6 +323,7 @@ function reviewText(state, stage, count, { jobsDir, lessons, request, layout } =
     // 页面上给的是 task_…（账套），调工具要的是 job_id。两种都能解析，但先说明白
     `调工具用运行号 job_id=${state?.job_id || ''}`
       + (task ? `；${task} 是页面上的任务号，插件会替你解析。` : '。'),
+    REVIEW_TOOL_HINT,
     guide
       ? `\n—— 复核指导（源文件 ${guide.file}）——\n${guide.text}`
       : FALLBACK_STEPS(stage),
@@ -431,6 +440,7 @@ function failedText(state) {
   return [
     `【会计分录工作台】任务 ${state.job_id}（${name}${file ? ` · ${file}` : ''}）跑失败了：`,
     String(state.error || '（没有 error 字段）').slice(0, 400),
+    REVIEW_TOOL_HINT,
     '用 journal_next 看停在哪一步与阶段时间线；如果只是进程没了，可以 resume 重试。',
     STALE_HINT,
   ].join('\n')

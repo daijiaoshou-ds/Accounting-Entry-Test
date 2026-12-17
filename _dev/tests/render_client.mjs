@@ -888,6 +888,8 @@ check(aiTimeout.includes('等待超时') && aiTimeout.includes('还没收到 AI 
   '超时状态没提示')
 check(aiTimeout.includes('journal_intake_submit') && aiTimeout.includes('复制指令'),
   '超时状态没给可复制的本地指令')
+check(aiTimeout.includes('journal_load(group='),
+  '超时状态的默认可复制指令没让新会话先加载 AI 上传工具')
 check(aiTimeout.includes('重新让 AI 配置') && aiTimeout.includes('取消这次上传'),
   '超时状态缺重新叫 AI / 取消')
 

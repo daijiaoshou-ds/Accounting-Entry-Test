@@ -356,6 +356,7 @@ const run = async () => {
   check(notifyCalls.length === 1, 'ask 没叫醒工作区会话')
   const promptText = notifyCalls[0]?.[2] || ''
   check(promptText.includes('AI 上传测试') && promptText.includes(opened.batch)
+    && promptText.includes('journal_load(group="intake")')
     && promptText.includes('journal_intake_brief') && promptText.includes('journal_intake_submit')
     && promptText.includes('不要改工作区') && promptText.includes(opened.dir)
     && promptText.includes('加入工作区'),

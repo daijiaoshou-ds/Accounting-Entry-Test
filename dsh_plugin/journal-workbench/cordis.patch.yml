@@ -1,6 +1,6 @@
 # 会计分录工作台 —— bundle patch
 #
-# 一行 Host 插件：注册 journal_* 工具（M1 不含页面）。
+# 一行 Host 插件：根上只注册 journal_load，journal_* 工具由它按需加载进当前会话。
 # 安装：plugin_manager install_bundle，target 指到本目录的绝对路径。
 #
 # 可选项（都不给也能跑：默认用会话的工作目录当项目根、自动找 .venv，兼容旧 venv）：

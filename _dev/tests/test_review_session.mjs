@@ -141,6 +141,8 @@ check(text.includes('逐条确认它属于哪个业务桶'), '叫醒消息里没
 check(text.includes('11,604 行'), '叫醒消息里没有账的规模')
 check(text.includes('review_bucket.request.json'), '叫醒消息里没给全量待办的路径（它有工具，可以直接读）')
 check(text.includes('调工具用运行号 job_id=job1'), '叫醒消息没写清"调工具要用 job_id"，AI 会拿 task_… 去调')
+check(text.includes('journal_load(group="review")'),
+  '叫醒消息里没让新复核会话先加载复核工具（journal_* 是按需注册的）')
 
 // ── 老会话没有 preset：不能接着用，要换一个 ──
 sessions.set('task_c', 'session-legacy')

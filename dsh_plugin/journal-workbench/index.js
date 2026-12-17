@@ -7,7 +7,7 @@ import { createPreview } from './src/preview.js'
 import { createRunner } from './src/runner.js'
 import { makeSettings } from './src/settings.js'
 import { createTasks } from './src/tasks.js'
-import { createTools } from './src/tools.js'
+import { createToolLoader } from './src/tools.js'
 
 /**
  * 会计分录工作台（Host 半）。
@@ -47,9 +47,16 @@ export function apply(ctx, config) {
   // 结果页的表格预览：产物 → 文字矩阵，按文件缓存；跑完不用下载也能看内容
   const preview = createPreview({ ops, settings })
 
+  // 根上只常驻 journal_load 一个加载器：它按调用者把所需分组的 journal_* 工具
+  // 注册进那个 agent 自己的 scope（别的会话看不见），避免全量 schema 每轮注入。
+  const toolset = createToolLoader(ops, intake)
+  ctx.on('agent/disposed', ({ agent }) => toolset.forget(agent))
   ctx.effect(() => {
-    const disposers = createTools(ops, intake).map((tool) => ctx.tools.register(tool))
-    return () => disposers.forEach((dispose) => dispose())
+    const disposeLoader = ctx.tools.register(toolset.loader)
+    return () => {
+      disposeLoader()
+      toolset.disposeAll()
+    }
   }, 'journal-workbench: tools')
 
   installRoutes(ctx, { ops, settings, env, tasks, preview, intake })
