@@ -31,6 +31,8 @@
     `tasks.remove` 就顺手跑一下。
     功能清单缓存（并发合并 / 内存与本地命中 / 源码和资产指纹失效）在
     `node _dev/tests/test_open_fast.mjs`。
+    环境管理（组件清单 / 真实占用 / 依赖阻断 / 托管边界 / pip 卸载与目录清理）在
+    `node _dev/tests/test_env_manage.mjs`。
     `bank_matcher/` 是匹配算法的旧单测，需要 pytest，默认 runner 不收集。
 （接口层的 test_flow_api 与真 HTTP 的 e2e_flow_http 依赖旧 api/，已随旧界面归档。）
 

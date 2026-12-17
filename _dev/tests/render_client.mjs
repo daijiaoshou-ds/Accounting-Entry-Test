@@ -194,6 +194,79 @@ check(envPanel.includes('jw-installbar'), '一键安装没做成独立横幅')
 check(envCard.includes('Python 3.13.5'), '环境卡没显示解释器')
 check(envCard.includes('CUDA 12.6'), '环境卡没显示 CUDA')
 
+// 已安装内容管理：每项状态/位置/占用一出，托管组件有删除、缺失组件有安装，
+// 依赖阻断和非托管环境都写明原因，而不是给一个点了才报错的按钮。
+const MB = 1024 * 1024
+const inventory = {
+  checkedAt: '2026-12-17T13:00:00.000Z',
+  totalBytes: 1730 * MB,
+  components: [
+    { id: 'python', label: 'Python 解释器', installed: false, ready: true, managed: false,
+      deletable: false, detail: 'Python 3.13.5', path: 'C:\\Python313\\python.exe', bytes: null,
+      blockedReason: '' },
+    { id: 'venv', label: '虚拟环境', installed: true, ready: true, managed: true,
+      deletable: true, detail: 'C:\\dsh-auditor\\venv', path: 'C:\\dsh-auditor\\venv',
+      bytes: 1108 * MB, blockedReason: '' },
+    { id: 'base', label: '基础依赖', installed: true, ready: true, managed: true,
+      deletable: false, detail: '5 个包齐', path: '', bytes: null,
+      blockedReason: '模型依赖已经安装并依赖这些基础包：请先删除模型依赖。' },
+    { id: 'nn', label: '模型依赖', installed: true, ready: true, managed: true,
+      deletable: true, detail: 'torch 2.16.0+cpu · CPU 版', path: '', bytes: null, blockedReason: '' },
+    { id: 'model', label: '模型文件', installed: true, ready: true, managed: true,
+      deletable: true, detail: 'daijiaoshou/hajishou-V2.0',
+      path: 'C:\\dsh-auditor\\engine\\core\\nn\\_storage', bytes: 622 * MB, blockedReason: '' },
+  ],
+}
+const managedPanel = render(React.createElement(I.EnvPanel, {
+  api, t, env, onReload() {}, onError() {}, initialInventory: inventory,
+}))
+check(managedPanel.includes('已安装内容管理') && managedPanel.includes('托管占用约 1.69 GB'),
+  '环境管理卡没渲染标题/总占用（GB 格式）')
+for (const label of ['Python 解释器', '虚拟环境（venv）', '基础依赖', '模型依赖', '模型文件']) {
+  check(managedPanel.includes(label), `环境管理卡漏了组件：${label}`)
+}
+check(managedPanel.includes('1.08 GB') && managedPanel.includes('622.0MB')
+  && managedPanel.includes('计入 venv'),
+  '环境管理卡没显示组件占用或“计入 venv”说明')
+check(managedPanel.includes('系统已有') && managedPanel.includes('不提供删除'),
+  '系统已有的 Python 没标成非托管/不可删')
+check(managedPanel.includes('模型依赖已经安装并依赖这些基础包'),
+  '被依赖挡住的基础依赖没显示阻断原因')
+const mgrHtml = managedPanel.slice(managedPanel.indexOf('已安装内容管理'))
+const deleteButtons = (mgrHtml.match(/删除<\/button>/g) || []).length
+check(deleteButtons === 3, `只有 venv / nn / model 该出现删除按钮，实际 ${deleteButtons} 个`)
+check(!mgrHtml.includes('jw-mgr-unmanaged'), '不该出现空的占位样式')
+check(managedPanel.includes('data-component="venv"') && managedPanel.includes('data-component="model"'),
+  '环境管理行缺少组件标识')
+
+// 缺组件/半装：显示「安装」「补齐安装」，装完的给「删除」，不用等交互才看得到按钮。
+const partialPanel = render(React.createElement(I.EnvPanel, {
+  api, t, env, onReload() {}, onError() {}, initialInventory: {
+    totalBytes: 64 * MB,
+    components: [
+      { id: 'python', installed: true, ready: false, managed: true, deletable: true,
+        detail: '解释器文件不完整', path: 'C:\\dsh-auditor\\python', bytes: 64 * MB, blockedReason: '' },
+      { id: 'venv', installed: false, ready: false, managed: false, deletable: false,
+        detail: '还没有 venv', path: 'C:\\dsh-auditor\\venv', bytes: null, blockedReason: '' },
+      { id: 'base', installed: true, ready: false, managed: true, deletable: true,
+        detail: '缺 pyarrow', path: '', bytes: null, blockedReason: '' },
+      { id: 'nn', installed: false, ready: false, managed: true, deletable: false,
+        detail: '缺 torch', path: '', bytes: null, blockedReason: '',
+        installBlockedReason: '还没有可用的虚拟环境：先创建或修复虚拟环境，再装模型依赖。' },
+      { id: 'model', installed: true, ready: false, managed: true, deletable: true,
+        detail: '缺 finance_classifier.pt', path: 'C:\\dsh-auditor\\model', bytes: null, blockedReason: '',
+        installBlockedReason: '模型依赖还没装齐：先装模型依赖（含 modelscope），再下载模型。' },
+    ],
+  },
+}))
+check(partialPanel.includes('安装不完整') && partialPanel.includes('未安装'),
+  '半装/未装状态标签没区分')
+check(partialPanel.includes('补齐安装') && partialPanel.includes('>安装</button>'),
+  '半装组件没有「补齐安装」或缺失组件没有「安装」')
+check(partialPanel.includes('先创建或修复虚拟环境') && partialPanel.includes('disabled="" title="还没有可用的虚拟环境'),
+  '依赖未满足的安装按钮没禁用或没写明原因')
+check(partialPanel.includes('>删除</button>'), '已装的半成品组件没有删除出口')
+
 const rail = render(React.createElement(I.TaskRail, {
   api, t, tasks, features, activeId: 'task_a',
   onChanged: async () => {}, onUse() {}, onOpenFeature() {}, onNew() {}, onError() {},

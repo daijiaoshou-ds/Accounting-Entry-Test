@@ -310,6 +310,7 @@ window.__ModuleLoader__.load({
         envManual: '也可以单独装某一步（已经就绪的会跳过）',
         envCancel: '取消',
         envStop: '中止',
+        envNoCancel: '正在删除文件，这一步不能中途停止，请等它完成。',
         envCancelled: '已中止',
         envDo_python: '下载并安装 Python 3.13.5（约 28MB）',
         envDo_venv: '准备 venv：数据目录里创建；已有旧 venv 就改名迁过去（依赖不重装）',
@@ -317,6 +318,36 @@ window.__ModuleLoader__.load({
         envDo_nn: '安装模型版依赖（torch + transformers 等，按上面的模式与源）',
         envDo_model: '从 ModelScope 下载模型 daijiaoshou/hajishou-V2.0',
         envDo_all: '按顺序把缺的步骤装完（解释器 → venv → 依赖 → 模型，可以先离开页面）',
+        envManageTitle: '已安装内容管理',
+        envManageHint: '按组件查看安装状态、位置和占用。可删除插件托管的 Python、虚拟环境、依赖包和模型，再按需重新安装；账与工作区不会被删除。正在跑审计任务时先别删环境。',
+        envManageLoading: '正在读取组件和磁盘占用…',
+        envManageFailed: '读取组件信息失败：',
+        envManageTotal: '托管占用约 {size}',
+        envRemovedDone: '已清理',
+        envMgr_python: 'Python 解释器',
+        envMgr_venv: '虚拟环境（venv）',
+        envMgr_base: '基础依赖',
+        envMgr_nn: '模型依赖',
+        envMgr_model: '模型文件',
+        envMgrInstalled: '已安装',
+        envMgrPartial: '安装不完整',
+        envMgrMissing: '未安装',
+        envMgrSystem: '系统已有',
+        envMgrExternal: '外部环境',
+        envMgrInVenv: '计入 venv',
+        envMgrUnmanaged: '由系统或外部环境管理，这里不提供删除。',
+        envMgrInstall: '安装',
+        envMgrRepair: '补齐安装',
+        envMgrDelete: '删除',
+        envMgrConfirmDelete: '确认删除',
+        envMgrDeleteAsk: '确认永久删除「{name}」？',
+        envMgrDeleteFree: '约可释放 {size}。',
+        envMgrDeleteNoUndo: '删除后不可恢复，需要时可重新安装；账和任务不受影响。',
+        envMgrEffect_python: '会删除插件下载的 Python 解释器。',
+        envMgrEffect_venv: '虚拟环境里装的全部依赖包也会一起删除（包括模型依赖）；模型文件、账和任务保留。',
+        envMgrEffect_base: '会从虚拟环境中卸载基础依赖包；模型文件、模型依赖和任务保留。',
+        envMgrEffect_nn: '会从虚拟环境中卸载模型依赖（含 torch）；模型文件保留，之后可重新安装并选择 CPU/GPU。',
+        envMgrEffect_model: '会删除已下载的模型交付物；Python 虚拟环境和依赖包保留，下次使用需重新下载。',
         back: '返回',
         sectionConfig: '配置',
         sectionFeature: '功能',
@@ -661,6 +692,7 @@ window.__ModuleLoader__.load({
         envManual: 'or install one step at a time (ready steps are skipped)',
         envCancel: 'Cancel',
         envStop: 'Abort',
+        envNoCancel: 'Files are being removed; this step cannot be stopped midway — please wait for it to finish.',
         envCancelled: 'Aborted',
         envDo_python: 'download and install Python 3.13.5 (~28MB)',
         envDo_venv: 'prepare the venv in the user data directory (an existing legacy one is renamed over, no reinstall)',
@@ -668,6 +700,36 @@ window.__ModuleLoader__.load({
         envDo_nn: 'install model packages (torch + transformers, per mode and index above)',
         envDo_model: 'download daijiaoshou/hajishou-V2.0 from ModelScope',
         envDo_all: 'run the missing steps in order (Python → venv → packages → model; you can leave this page)',
+        envManageTitle: 'Installed components',
+        envManageHint: 'See status, location and disk use per component. Delete plugin-managed Python, venv, packages or model files, then reinstall what you need. Ledgers and workspaces are never touched. Do not remove components while an audit task is running.',
+        envManageLoading: 'Reading components and disk usage…',
+        envManageFailed: 'Could not read components: ',
+        envManageTotal: 'Managed: about {size}',
+        envRemovedDone: 'Cleaned',
+        envMgr_python: 'Python interpreter',
+        envMgr_venv: 'Virtual environment (venv)',
+        envMgr_base: 'Base packages',
+        envMgr_nn: 'Model packages',
+        envMgr_model: 'Model files',
+        envMgrInstalled: 'Installed',
+        envMgrPartial: 'Incomplete',
+        envMgrMissing: 'Not installed',
+        envMgrSystem: 'System Python',
+        envMgrExternal: 'External environment',
+        envMgrInVenv: 'counted in venv',
+        envMgrUnmanaged: 'Managed by the system or another environment; cannot be deleted here.',
+        envMgrInstall: 'Install',
+        envMgrRepair: 'Complete install',
+        envMgrDelete: 'Delete',
+        envMgrConfirmDelete: 'Delete permanently',
+        envMgrDeleteAsk: 'Delete “{name}” permanently?',
+        envMgrDeleteFree: 'Frees about {size}.',
+        envMgrDeleteNoUndo: 'This cannot be undone; you can reinstall it later. Ledgers and tasks are kept.',
+        envMgrEffect_python: 'removes the Python interpreter downloaded by the plugin.',
+        envMgrEffect_venv: 'removes the venv and every package installed inside it (including model packages). Model files, ledgers and tasks are kept.',
+        envMgrEffect_base: 'uninstalls the base packages from the venv. Model files, model packages and tasks are kept.',
+        envMgrEffect_nn: 'uninstalls the model packages (including torch) from the venv. Model files are kept; reinstall CPU or GPU later.',
+        envMgrEffect_model: 'removes the downloaded model artifacts. Python, the venv and packages are kept; the model must be downloaded again.',
         back: 'Back',
         sectionConfig: 'Setup',
         sectionFeature: 'Features',
@@ -1639,6 +1701,39 @@ window.__ModuleLoader__.load({
   gap:4px 12px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--jw-line);
   font-size:13px}
 .jw-env-row:last-child{border-bottom:0}
+
+/* ──  环境配置页：已安装组件管理  ─────────────────────────────────── */
+.jw-mgr-head{display:flex;align-items:flex-start;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.jw-mgr-head-main{min-width:210px;flex:1}
+.jw-mgr-head .jw-section{margin-top:0;margin-bottom:4px}
+.jw-mgr-list{display:flex;flex-direction:column;gap:8px}
+.jw-mgr-row{border:1px solid var(--jw-line);border-radius:12px;padding:10px 12px;
+  background:var(--jw-surface);transition:border-color .2s var(--jw-ease),background .2s var(--jw-ease)}
+.jw-mgr-row.off{background:var(--jw-sunken)}
+.jw-mgr-main{display:flex;align-items:flex-start;gap:10px}
+.jw-mgr-icon{width:28px;height:28px;flex:none;border-radius:9px;display:flex;align-items:center;
+  justify-content:center;color:var(--jw-brand);background:var(--jw-brand-soft);
+  border:1px solid color-mix(in srgb,var(--jw-brand) 16%,var(--jw-line))}
+.jw-mgr-info{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.jw-mgr-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.jw-mgr-name{font-size:13.5px;font-weight:650;color:var(--jw-ink)}
+.jw-mgr-detail{font-size:12.5px;line-height:1.55;color:var(--jw-dim);overflow-wrap:anywhere}
+.jw-mgr-path{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);
+  font-size:11.5px;line-height:1.5;color:var(--jw-dim);overflow-wrap:anywhere}
+.jw-mgr-meta{font-size:12px;line-height:1.5;color:var(--jw-dim)}
+.jw-mgr-block{font-size:12px;line-height:1.5;color:var(--jw-warn);margin-top:2px}
+.jw-mgr-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex:none}
+.jw-mgr-actions .jw-btn{min-height:30px;padding:4px 11px;font-size:12.5px}
+.jw-mgr-confirm{margin-top:9px;margin-left:38px;align-items:flex-start}
+.jw-mgr-confirm.danger{border-color:color-mix(in srgb,var(--jw-bad) 37%,var(--jw-line));
+  background:color-mix(in srgb,var(--jw-bad) 5%,var(--jw-surface))}
+.jw-mgr-confirm-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:180px;line-height:1.55}
+.jw-mgr-confirm-text .warn{color:var(--jw-warn)}
+@media (max-width:680px){
+  .jw-mgr-main{flex-wrap:wrap}
+  .jw-mgr-actions{width:100%;justify-content:flex-start;padding-left:38px}
+  .jw-mgr-confirm{margin-left:0}
+}
 
 /* ──  复核表：表头吸附、按内容自适应，不锁列宽  ───────────────────
    锁了就会顶出卡片（格子有 padding，算不准）。只保两件必须的：
@@ -2885,11 +2980,14 @@ window.__ModuleLoader__.load({
      * CPU / GPU 的差别只有 torch 的轮子（122MB vs 2.4GB），所以按模式分别看
      * 就绪状态：GPU 模式还要求当前 torch 是 CUDA 版。
      */
-    function EnvPanel({ api, t, env, onReload, onError }) {
+    function EnvPanel({ api, t, env, onReload, onError, initialInventory }) {
       const [mode, setMode] = useState('cpu')
       const [mirror, setMirror] = useState('aliyun')
       const [task, setTask] = useState(null)
       const [confirm, setConfirm] = useState('')
+      const [inventory, setInventory] = useState(initialInventory || null)
+      const [manageConfirm, setManageConfirm] = useState('')
+      const [manageError, setManageError] = useState('')
       const [busy, setBusy] = useState(false)
 
       // 离开页面再回来：Host 里可能还有一件在装，先把它接上，
@@ -2918,9 +3016,28 @@ window.__ModuleLoader__.load({
         return () => window.clearTimeout(id)
       }, [task, api, onReload])
 
+      // 管理面板的组件清单与占用单独拉：大小要遍历目录，不拖慢首页的 /env 探测。
+      // 安装/清理任务结束后父层 onReload 会换 env.checkedAt，这里随之重拉。
+      useEffect(() => {
+        if (initialInventory) {
+          setInventory(initialInventory)
+          return undefined
+        }
+        let alive = true
+        setManageError('')
+        api.get('/env/inventory').then((data) => {
+          if (!alive) return
+          if (data?.inventory) setInventory(data.inventory)
+        }).catch((error) => {
+          if (alive) setManageError(error?.message || String(error))
+        })
+        return () => { alive = false }
+      }, [api, env?.checkedAt, initialInventory])
+
       const run = useCallback(async (action) => {
         setBusy(true)
         setConfirm('')
+        setManageConfirm('')
         onError('')
         try {
           const data = await api.post('/env/start', { action, mode, mirror })
@@ -2943,6 +3060,22 @@ window.__ModuleLoader__.load({
         }
       }, [api, task, onError])
 
+      const removeComponent = useCallback(async (target) => {
+        setBusy(true)
+        setManageConfirm('')
+        setManageError('')
+        onError('')
+        try {
+          const data = await api.post('/env/remove', { target })
+          setTask(data.task)
+          if (data.task?.status !== 'running') onReload()
+        } catch (error) {
+          onError(error?.message || String(error))
+        } finally {
+          setBusy(false)
+        }
+      }, [api, onReload, onError])
+
       if (!env) {
         return h('div', { className: 'jw-card' }, h('span', { className: 'jw-muted' }, t('connecting')))
       }
@@ -2952,18 +3085,22 @@ window.__ModuleLoader__.load({
 
       const running = task?.status === 'running'
       const stepOf = (id) => (env.steps || []).find((step) => step.id === id) || { ok: false, detail: '' }
-      const nnReady = mode === 'gpu' ? !!env.modes?.gpu?.ready : !!stepOf('nn').ok
       const allReady = !!env.ready?.model
       const missing = (env.steps || []).filter((step) => !step.ok).length
-
-      const actions = [
-        { id: 'python', label: t('envPython'), ok: stepOf('python').ok, hint: '约 28MB' },
-        { id: 'venv', label: env.venv?.elsewhere && !env.venv?.ok ? t('envVenvMove') : t('envVenv'),
-          ok: stepOf('venv').ok, hint: env.venv?.elsewhere && !env.venv?.ok ? '不重装依赖' : '' },
-        { id: 'base', label: t('envBase'), ok: stepOf('base').ok, hint: '' },
-        { id: 'nn', label: t('envNn'), ok: nnReady, hint: mode === 'cpu' ? '约 122MB' : '约 2.4GB' },
-        { id: 'model', label: t('envModel'), ok: stepOf('model').ok, hint: '' },
-      ]
+      const sizeText = (bytes) => {
+        if (!bytes) return '0KB'
+        if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
+        return fmtBytes(bytes)
+      }
+      const mgrIcon = { python: 'terminal', venv: 'layers', base: 'folder', nn: 'cpu', model: 'download' }
+      const mgrStatus = (item) => {
+        if (item.ready) {
+          if (!item.installed) return t('envMgrSystem')
+          if (!item.managed) return t('envMgrExternal')
+          return t('envMgrInstalled')
+        }
+        return item.installed ? t('envMgrPartial') : t('envMgrMissing')
+      }
 
       const readyTag = (ok) => h('span', { className: `jw-tag${ok ? ' on' : ''}` },
         h(Icon, { name: ok ? 'check' : 'x', size: 12 }),
@@ -3046,30 +3183,102 @@ window.__ModuleLoader__.load({
               onChange: (event) => setMirror(event.target.value),
             }, (env.mirrors || []).map((item) => h('option', { key: item.id, value: item.id }, item.name)))),
 
-          h('div', { className: 'jw-muted jw-small', style: { marginTop: 14 } }, t('envManual')),
-          h('div', { className: 'jw-actions' },
-            actions.map((action) => h('button', {
-              key: action.id,
-              className: `jw-btn${action.ok ? '' : ' jw-btn-primary'}`,
-              disabled: busy || running || (action.ok && !confirm),
-              title: action.ok ? t('envAlready') : '',
-              onClick: () => setConfirm(confirm === action.id ? '' : action.id),
-            }, action.label,
-            action.hint && h('span', { className: 'jw-btn-hint' }, action.hint),
-            action.ok && h('span', { className: 'jw-btn-hint ok' }, t('envAlready')))),
-
-            h('button', { className: 'jw-btn', disabled: busy || running, onClick: () => onReload() },
-              t('envRecheck'))),
-
-          confirm && confirm !== 'all' && h('div', { className: 'jw-confirm' },
-            h('span', null, `${t('envConfirmTip')}${t(`envDo_${confirm}`)}`),
-            h('button', { className: 'jw-btn jw-btn-primary', disabled: busy, onClick: () => run(confirm) },
-              t('envStart')),
-            h('button', { className: 'jw-btn', onClick: () => setConfirm('') }, t('envCancel'))),
-
           running && h('div', { className: 'jw-confirm' },
             h('span', { className: 'jw-muted' }, task?.label || ''),
-            h('button', { className: 'jw-btn jw-btn-danger', onClick: stop }, t('envStop')))),
+            task?.cancellable === false
+              ? h('span', { className: 'jw-muted jw-small' }, t('envNoCancel'))
+              : h('button', { className: 'jw-btn jw-btn-danger', onClick: stop }, t('envStop')))),
+
+        // 已安装内容管理：每个组件一行，能装的给「安装」、能删的给「删除」。
+        // 删除前一定二次确认；只有插件托管路径才出现删除按钮，开发版项目 .venv /
+        // 系统 Python / 别人的模型目录不在这里动。
+        h('div', { className: 'jw-card jw-mgr' },
+          h('div', { className: 'jw-mgr-head' },
+            h('div', { className: 'jw-mgr-head-main' },
+              h('div', { className: 'jw-section' }, t('envManageTitle')),
+              h('div', { className: 'jw-muted jw-small' }, t('envManageHint'))),
+            h('span', { className: 'jw-spacer' }),
+            inventory && h('span', { className: 'jw-tag on' },
+              fill(t('envManageTotal'), { size: sizeText(inventory.totalBytes) })),
+            h('button', {
+              className: 'jw-btn', disabled: busy || running, onClick: () => onReload(),
+            }, h(Icon, { name: 'refresh', size: 13 }), t('envRecheck'))),
+
+          !inventory
+            ? h('div', { className: 'jw-sheet-msg' },
+              manageError ? `${t('envManageFailed')}${manageError}` : t('envManageLoading'))
+            : h('div', { className: 'jw-mgr-list' },
+              (inventory.components || []).map((item) => {
+                const name = t(`envMgr_${item.id}`)
+                const installOpen = manageConfirm === `install:${item.id}`
+                const deleteOpen = manageConfirm === `delete:${item.id}`
+                const statusText = mgrStatus(item)
+                const showUnmanaged = (item.installed || item.ready) && !item.managed
+                const installBlocked = !item.ready && !!item.installBlockedReason
+                const metaParts = []
+                if (item.installed && item.bytes != null) metaParts.push(sizeText(item.bytes))
+                if (item.installed && (item.id === 'base' || item.id === 'nn')) metaParts.push(t('envMgrInVenv'))
+                const showPath = item.path && !String(item.detail || '').includes(item.path)
+                return h('div', {
+                  key: item.id,
+                  className: `jw-mgr-row${item.ready ? '' : ' off'}`,
+                  'data-component': item.id,
+                },
+                h('div', { className: 'jw-mgr-main' },
+                  h('span', { className: 'jw-mgr-icon', 'aria-hidden': 'true' },
+                    h(Icon, { name: mgrIcon[item.id] || 'folder', size: 15 })),
+                  h('div', { className: 'jw-mgr-info' },
+                    h('div', { className: 'jw-mgr-title' },
+                      h('span', { className: 'jw-mgr-name' }, name),
+                      h('span', { className: `jw-tag${item.ready ? ' on' : ''}` }, statusText),
+                      metaParts.length > 0 && h('span', { className: 'jw-mgr-meta' }, metaParts.join(' · '))),
+                    item.detail && h('div', { className: 'jw-mgr-detail' }, item.detail),
+                    showPath && h('div', { className: 'jw-mgr-path', title: item.path }, item.path),
+                    item.installed && item.managed && item.blockedReason
+                      && h('div', { className: 'jw-mgr-block' }, item.blockedReason),
+                    installBlocked && h('div', { className: 'jw-mgr-block' }, item.installBlockedReason),
+                    showUnmanaged && h('div', { className: 'jw-muted jw-small jw-mgr-block' }, t('envMgrUnmanaged'))),
+                  (!item.ready || item.deletable) && h('div', { className: 'jw-mgr-actions' },
+                    !item.ready && h('button', {
+                      className: 'jw-btn jw-btn-primary',
+                      disabled: busy || running || installBlocked,
+                      title: installBlocked ? item.installBlockedReason : '',
+                      onClick: () => setManageConfirm(installOpen ? '' : `install:${item.id}`),
+                    }, item.installed ? t('envMgrRepair') : t('envMgrInstall')),
+                    item.deletable && h('button', {
+                      className: 'jw-btn jw-btn-danger',
+                      disabled: busy || running,
+                      onClick: () => setManageConfirm(deleteOpen ? '' : `delete:${item.id}`),
+                    }, h(Icon, { name: 'trash', size: 13 }), t('envMgrDelete')))),
+
+                installOpen && h('div', { className: 'jw-confirm jw-mgr-confirm' },
+                  h('span', { className: 'jw-mgr-confirm-text' },
+                    `${t('envConfirmTip')}${t(`envDo_${item.id}`)}`),
+                  h('button', {
+                    className: 'jw-btn jw-btn-primary', disabled: busy,
+                    onClick: () => run(item.id),
+                  }, t('envStart')),
+                  h('button', {
+                    className: 'jw-btn', disabled: busy,
+                    onClick: () => setManageConfirm(''),
+                  }, t('envCancel'))),
+
+                deleteOpen && h('div', { className: 'jw-confirm danger jw-mgr-confirm' },
+                  h('div', { className: 'jw-mgr-confirm-text' },
+                    h('strong', null, fill(t('envMgrDeleteAsk'), { name })),
+                    h('span', { className: 'jw-muted' }, t(`envMgrEffect_${item.id}`)),
+                    item.bytes > 0 && h('span', { className: 'warn' },
+                      fill(t('envMgrDeleteFree'), { size: sizeText(item.bytes) })),
+                    h('span', { className: 'jw-muted' }, t('envMgrDeleteNoUndo'))),
+                  h('button', {
+                    className: 'jw-btn jw-btn-danger', disabled: busy,
+                    onClick: () => removeComponent(item.id),
+                  }, t('envMgrConfirmDelete')),
+                  h('button', {
+                    className: 'jw-btn', disabled: busy,
+                    onClick: () => setManageConfirm(''),
+                  }, t('envCancel'))))
+              }))),
 
         h('div', { className: 'jw-card' },
           // 日志做成终端面板：标题栏带状态，正文等宽、限高、跟着滚到底
@@ -3084,7 +3293,8 @@ window.__ModuleLoader__.load({
                     : task.status === 'cancelled' ? h(Icon, { name: 'minus', size: 12 })
                       : h(Icon, { name: 'x', size: 12 }),
                 task.status === 'running' ? t('envRunning')
-                  : task.status === 'done' ? t('envReady')
+                  : task.status === 'done'
+                    ? t(String(task.action || '').startsWith('remove:') ? 'envRemovedDone' : 'envReady')
                     : task.status === 'cancelled' ? t('envCancelled')
                       : (task.error || ''))),
             task?.log?.length

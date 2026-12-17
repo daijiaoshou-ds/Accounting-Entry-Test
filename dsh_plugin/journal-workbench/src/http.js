@@ -147,6 +147,11 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake }, reque
       return json({ ok: true, env: await env.status(agent, { fresh }) })
     }
 
+    if (method === 'GET' && route === '/env/inventory') {
+      const fresh = url.searchParams.get('fresh') === '1'
+      return json({ ok: true, inventory: await env.inventory(agent, { fresh }) })
+    }
+
     if (method === 'GET' && route === '/env/task') {
       const id = param(url, 'id')
       // 不带 id＝问"现在有什么任务"：页面重新打开时用它接上还在装的那件
@@ -262,6 +267,9 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake }, reque
       }
       if (route === '/env/start') {
         return json({ ok: true, task: await env.start(who, payload) })
+      }
+      if (route === '/env/remove') {
+        return json({ ok: true, task: await env.remove(who, payload) })
       }
       if (route === '/env/cancel') {
         return json({ ok: true, cancelled: env.cancel(payload.id) })

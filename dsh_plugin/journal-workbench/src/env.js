@@ -1,8 +1,11 @@
 import { spawn, execFile } from 'node:child_process'
 import { cpSync, existsSync, mkdirSync, renameSync, writeFileSync, rmSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { lstat, readdir, rm as rmAsync } from 'node:fs/promises'
+import { dirname, join, resolve } from 'node:path'
 
-import { basePythonOf, managedPython, managedPythonRoot, venvPythonIn } from './settings.js'
+import {
+  basePythonOf, engineHome, managedPython, managedPythonRoot, venvHome, venvPythonIn,
+} from './settings.js'
 import { loadLayout } from './layout.js'
 
 /**
@@ -76,6 +79,45 @@ const TASK_TTL_MS = 6 * 60 * 60 * 1000
 
 /** 一键安装的顺序：解释器 → venv → 依赖 → 模型；每装完一类重新探测一次。 */
 const INSTALL_ORDER = ['python', 'venv', 'base', 'nn', 'model']
+const COMPONENT_IDS = [...INSTALL_ORDER]
+const COMPONENT_LABELS = {
+  python: 'Python 解释器',
+  venv: '虚拟环境',
+  base: '基础依赖',
+  nn: '模型依赖',
+  model: '模型文件',
+}
+const SIZE_TTL_MS = 30 * 1000
+
+/** 两个路径是不是同一个位置（Windows 不分大小写）。 */
+function sameDirectory(a, b) {
+  if (!a || !b) return false
+  const norm = (value) => {
+    try {
+      const full = resolve(value)
+      return process.platform === 'win32' ? full.toLowerCase() : full
+    } catch {
+      return ''
+    }
+  }
+  return norm(a) === norm(b)
+}
+
+/** child 是否位于 parent 这棵目录树下（用来认"依赖包是不是装在插件自己的 venv 里"）。 */
+function isInsideDirectory(child, parent) {
+  if (!child || !parent) return false
+  const norm = (value) => {
+    try {
+      const full = resolve(value)
+      return process.platform === 'win32' ? full.toLowerCase() : full
+    } catch {
+      return ''
+    }
+  }
+  const root = norm(parent).replace(/[\\/]+$/, '')
+  const target = norm(child)
+  return !!root && (target === root || target.startsWith(`${root}/`) || target.startsWith(`${root}\\`))
+}
 
 const PROBE = `
 import ast, importlib.metadata as md, importlib.util, json, sys
@@ -147,9 +189,14 @@ export function probeVerdict({ python, probe, venvDir = '', venvTarget = '', cfg
   return { ok: false, detail: `探测失败${exit}：${raw.slice(0, 200) || '没有输出'}`, hint: '' }
 }
 
-export function createEnv({ settings }) {
+export function createEnv({ settings, probeImpl, layoutImpl, commandRunner } = {}) {
   const tasks = new Map()
   let cached = { at: 0, key: '', value: null }
+  const sizeCache = new Map()
+  const invokeProbe = probeImpl || ((python, repo) => runProbe(python, repo))
+  const invokeLayout = layoutImpl || (({ repo, python }) => loadLayout({ repo, python }))
+  // 只有清理依赖包时要跑命令（pip uninstall）；测试可以换掉它，生产就是子进程。
+  const invokeCommand = commandRunner || ((task, command, args, repo) => spawnStep(task, command, args, repo))
 
   // ── ① 现状 ───────────────────────────────────────────────────────────
 
@@ -163,8 +210,8 @@ export function createEnv({ settings }) {
 
     const repoOk = existsSync(join(repo, 'journal.py'))
     // 布局（模型目录等）问引擎要，不在这里拼路径；问不到就明说，不猜
-    const layout = repoOk ? await loadLayout({ repo, python }) : null
-    const probe = repoOk ? await runProbe(python, repo) : { ok: false, error: `这里没有 journal.py：${repo}` }
+    const layout = repoOk ? await invokeLayout({ repo, python }) : null
+    const probe = repoOk ? await invokeProbe(python, repo) : { ok: false, error: `这里没有 journal.py：${repo}` }
     const packages = {}
     for (const name of [...BASE_PACKAGES, ...NN_PACKAGES, 'torch']) {
       const version = probe.packages?.[name] || null
@@ -265,6 +312,241 @@ export function createEnv({ settings }) {
     return value
   }
 
+  // ── 环境管理：已装了什么、占多少、能不能删、删了怎么重装 ─────────────
+
+  function invalidateEnvCache() {
+    cached.at = 0
+    sizeCache.clear()
+  }
+
+  function hasRunningTask() {
+    for (const task of tasks.values()) {
+      if (task.status === 'running') return true
+    }
+    return false
+  }
+
+  /** 目录占用：递归只数真实文件，遇到符号链接/联接不跟进去。结果短缓存，任务开始/结束清掉。 */
+  async function pathBytes(root, { fresh = false } = {}) {
+    if (!root) return 0
+    const hit = sizeCache.get(root)
+    if (!fresh && hit && Date.now() - hit.at < SIZE_TTL_MS) return hit.bytes
+    let total = 0
+    async function walk(dir) {
+      let entries
+      try {
+        entries = await readdir(dir, { withFileTypes: true })
+      } catch {
+        return
+      }
+      for (const entry of entries) {
+        const full = join(dir, entry.name)
+        if (entry.isSymbolicLink()) continue
+        if (entry.isDirectory()) await walk(full)
+        else if (entry.isFile()) {
+          try { total += (await lstat(full)).size } catch { /* 文件刚被移走 */ }
+        }
+      }
+    }
+    await walk(root)
+    sizeCache.set(root, { at: Date.now(), bytes: total })
+    return total
+  }
+
+  function managedPythonExe(root = managedPythonRoot()) {
+    return process.platform === 'win32' ? join(root, 'python.exe') : join(root, 'bin', 'python3')
+  }
+
+  async function buildInventory(current) {
+    const stepOf = (id) => (current.steps || []).find((step) => step.id === id) || { ok: false, detail: '' }
+
+    const pythonRoot = managedPythonRoot()
+    const pythonOwned = existsSync(managedPythonExe(pythonRoot))
+    const pythonInstalled = pythonOwned || !!current.managedPython?.installed
+    const pythonReady = !!stepOf('python').ok
+    const pythonBytes = pythonOwned ? await pathBytes(pythonRoot) : null
+
+    const venvDir = current.venv?.found || current.venv?.create || venvHome()
+    const venvPresent = !!venvDir && existsSync(venvDir)
+    const venvOwned = venvPresent && sameDirectory(venvDir, venvHome())
+    const venvReady = !!stepOf('venv').ok
+    const venvBytes = venvOwned ? await pathBytes(venvDir) : null
+
+    const envOwned = current.pythonOk && isInsideDirectory(current.python, venvHome())
+    const installedBase = BASE_PACKAGES.filter((name) => current.packages?.[name]?.ok)
+    const nnUninstallOrder = ['torch', ...NN_PACKAGES]
+    const installedNn = nnUninstallOrder.filter((name) => current.packages?.[name]?.ok)
+    const baseReady = !!stepOf('base').ok
+    const nnReady = !!stepOf('nn').ok
+
+    const modelDir = current.model?.dir || ''
+    const modelExpected = join(engineHome(), 'core', 'nn', '_storage')
+    const modelOwned = !!modelDir && sameDirectory(modelDir, modelExpected)
+    const modelReady = !!current.model?.ok
+    const modelBytes = modelOwned ? await pathBytes(modelDir) : null
+    const modelInstalled = modelReady || (current.model?.files || []).some((file) => file.ok)
+      || (modelOwned && (modelBytes || 0) > 0)
+    const modelPresent = existsSync(modelDir)
+
+    const blockedPython = pythonOwned && venvPresent
+      ? '虚拟环境还要用这个解释器：请先删除虚拟环境，再删除 Python。'
+      : ''
+    const blockedBase = installedBase.length && installedNn.length
+      ? '模型依赖已经安装并依赖这些基础包：请先删除模型依赖（或整个虚拟环境），再删除基础依赖。'
+      : ''
+
+    const raw = {
+      python: {
+        installed: pythonInstalled, ready: pythonReady, managed: pythonOwned,
+        detail: current.pythonVersion ? `Python ${current.pythonVersion}` : stepOf('python').detail,
+        path: pythonOwned ? pythonRoot : (pythonInstalled || pythonReady ? current.python : ''),
+        bytes: pythonBytes, blockedReason: blockedPython, installBlockedReason: '',
+      },
+      venv: {
+        installed: venvPresent, ready: venvReady, managed: venvOwned,
+        detail: stepOf('venv').detail, path: venvDir, bytes: venvBytes, blockedReason: '',
+        installBlockedReason: '',
+      },
+      base: {
+        installed: installedBase.length > 0, ready: baseReady, managed: envOwned,
+        detail: stepOf('base').detail, path: '', bytes: null, blockedReason: blockedBase,
+        installBlockedReason: baseReady || venvReady ? '' : '还没有可用的虚拟环境：先创建或修复虚拟环境，再装基础依赖。',
+        installedNames: installedBase,
+      },
+      nn: {
+        installed: installedNn.length > 0, ready: nnReady, managed: envOwned,
+        detail: stepOf('nn').detail, path: '', bytes: null, blockedReason: '',
+        installBlockedReason: nnReady ? ''
+          : (!venvReady ? '还没有可用的虚拟环境：先创建或修复虚拟环境，再装模型依赖。'
+            : (!baseReady ? '基础依赖还没装齐：先装基础依赖，再装模型依赖。' : '')),
+        installedNames: installedNn,
+      },
+      model: {
+        installed: modelInstalled, ready: modelReady, managed: modelOwned,
+        detail: stepOf('model').detail, path: modelPresent ? modelDir : '',
+        bytes: modelBytes, blockedReason: '',
+        installBlockedReason: modelReady || nnReady ? '' : '模型依赖还没装齐：先装模型依赖（含 modelscope），再下载模型。',
+      },
+    }
+
+    const components = COMPONENT_IDS.map((id) => {
+      const item = raw[id]
+      const { installedNames: _names, ...visible } = item
+      return {
+        id, label: COMPONENT_LABELS[id], ...visible,
+        deletable: !!item.installed && !!item.managed && !item.blockedReason,
+      }
+    })
+    const totalBytes = (pythonOwned ? (pythonBytes || 0) : 0)
+      + (venvOwned ? (venvBytes || 0) : 0)
+      + (modelOwned && modelInstalled ? (modelBytes || 0) : 0)
+    return {
+      checkedAt: new Date().toISOString(),
+      totalBytes,
+      components,
+      // 删除执行时用它拿当前各包的安装名单，不重新猜。
+      _current: { installedBase, installedNn },
+    }
+  }
+
+  async function snapshot(agent, { fresh = false } = {}) {
+    const current = await status(agent, { fresh })
+    return { current, built: await buildInventory(current) }
+  }
+
+  async function inventory(agent, { fresh = false } = {}) {
+    const { built } = await snapshot(agent, { fresh })
+    const { _current: _hidden, ...visible } = built
+    return visible
+  }
+
+  function mbText(bytes) {
+    return bytes > 0 ? `（约 ${(bytes / 1024 / 1024).toFixed(1)} MB）` : ''
+  }
+
+  async function removePath(task, path, { recreate = false } = {}) {
+    if (!path) throw new Error('不知道要删除哪个目录')
+    const bytes = await pathBytes(path, { fresh: true }).catch(() => 0)
+    task.log.push(`删除 ${path}${mbText(bytes)}…`)
+    try {
+      await rmAsync(path, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 })
+    } catch (error) {
+      throw new Error(`删除失败：${error.message}`)
+    }
+    if (existsSync(path)) throw new Error(`删除后路径仍然存在：${path}`)
+    if (recreate) mkdirSync(path, { recursive: true })
+    task.log.push(`✓ 已删除 ${path}${mbText(bytes)}`)
+  }
+
+  async function uninstallPackages(task, current, repo, label, names) {
+    if (!current.python) throw new Error('找不到当前环境的解释器，无法卸载依赖包')
+    const args = ['-m', 'pip', 'uninstall', '-y', ...names]
+    task.log.push(`▶ 卸载${label}：${names.join('、')}`)
+    await invokeCommand(task, current.python, args, repo)
+    task.log.push(`✓ 已卸载${label}：${names.join('、')}`)
+  }
+
+  async function runRemoval(task, target, current, built, repo) {
+    try {
+      if (target === 'python') {
+        await removePath(task, managedPythonRoot())
+      } else if (target === 'venv') {
+        // 先量再删：venv 的体积主要在依赖包里，删完就量不到了。
+        const dir = current.venv?.found || current.venv?.create || venvHome()
+        await removePath(task, dir)
+      } else if (target === 'base') {
+        await uninstallPackages(task, current, repo, COMPONENT_LABELS[target], built._current.installedBase)
+      } else if (target === 'nn') {
+        await uninstallPackages(task, current, repo, COMPONENT_LABELS[target], built._current.installedNn)
+      } else if (target === 'model') {
+        await removePath(task, current.model?.dir || '', { recreate: true })
+      } else {
+        throw new Error(`不认识的环境组件：${target}`)
+      }
+      if (task.status === 'cancelled') return
+      task.log.push(`✓ ${COMPONENT_LABELS[target]}已清理`)
+      finish(task)
+    } catch (error) {
+      fail(task, error)
+    } finally {
+      invalidateEnvCache()
+    }
+  }
+
+  /**
+   * 删除一个已安装组件。只动插件托管的位置（用户数据目录里的 Python / venv / 模型）；
+   * 项目自带 .venv、系统 Python、别人的模型目录一律拒绝，不拿用户环境冒险。
+   * 依赖顺序：venv 在不能删 Python；nn 在不能删 base（numpy 也是 torch 的依赖）。
+   */
+  async function remove(agent, spec = {}) {
+    const target = String(spec.target || '').trim()
+    if (!COMPONENT_IDS.includes(target)) {
+      throw new Error(`不认识的环境组件 ${JSON.stringify(target)}；可选 ${COMPONENT_IDS.join(' / ')}。`)
+    }
+    if (hasRunningTask()) throw new Error('已有安装或清理任务在进行，等它完成或先中止再操作。')
+
+    const { current, built } = await snapshot(agent, { fresh: true })
+    const component = built.components.find((item) => item.id === target)
+    if (!component?.installed) throw new Error(`没有已安装的${COMPONENT_LABELS[target]}可删除。`)
+    if (!component.managed) {
+      throw new Error(`当前${COMPONENT_LABELS[target]}不是插件托管的（或使用外部环境），这里不删它。`)
+    }
+    if (component.blockedReason) throw new Error(component.blockedReason)
+
+    const id = newTaskId()
+    const task = {
+      id, action: `remove:${target}`, target, mode: '', mirror: '',
+      label: `删除${COMPONENT_LABELS[target]}${component.bytes ? `（约 ${(component.bytes / 1024 / 1024).toFixed(1)} MB）` : ''}`,
+      status: 'running', log: [], startedAt: new Date().toISOString(),
+      finishedAt: '', exit: null, error: '', pid: null,
+    }
+    tasks.set(id, task)
+    invalidateEnvCache()
+    runRemoval(task, target, current, built, current.repo)
+    sweep(tasks)
+    return describe(task)
+  }
+
   async function runProbe(python, cwd) {
     return await new Promise((resolve) => {
       let out = ''
@@ -309,7 +591,7 @@ export function createEnv({ settings }) {
     return await moveVenv(task, {
       from,
       to,
-      probe: (python) => runProbe(python, repo),
+      probe: (python) => invokeProbe(python, repo),
     })
   }
 
@@ -393,6 +675,15 @@ export function createEnv({ settings }) {
         ? '解释器起不来，挡住的是 venv 那个路径：先点「迁移虚拟环境」，再回来装依赖'
         : '解释器起不来：先把「Python 解释器」「虚拟环境」两步修好，再回来装依赖')
     }
+    if ((action === 'base' || action === 'nn') && !current.venv?.ok) {
+      throw new Error('还没有可用的虚拟环境：先创建或修复虚拟环境，再安装依赖包。')
+    }
+    if (action === 'nn' && !current.steps?.find?.((step) => step.id === 'base')?.ok) {
+      throw new Error('基础依赖还没装齐：先安装基础依赖，再安装模型依赖。')
+    }
+    if (action === 'model' && !current.steps?.find?.((step) => step.id === 'nn')?.ok) {
+      throw new Error('模型依赖还没装齐：先安装模型依赖（含 modelscope），再下载模型。')
+    }
 
     if (action === 'python') {
       // 解释器在、只是 venv 那条路径被挡住时，装一个新 Python 不会被选中
@@ -436,7 +727,10 @@ export function createEnv({ settings }) {
       // pyvenv.cfg，site-packages 留着——这一步不下载任何依赖。
       const rebuild = current.pythonOk
         ? current.python
-        : (basePythonOf(found) || managedPython() || (process.platform === 'win32' ? 'python.exe' : 'python3'))
+        : (basePythonOf(found) || managedPython())
+      if (!rebuild) {
+        throw new Error('还没有可用的 Python 解释器：先安装或修复 Python，再创建虚拟环境。')
+      }
       return {
         skipLabel: '虚拟环境已经能用了',
         steps: [{
@@ -580,6 +874,7 @@ export function createEnv({ settings }) {
     task.status = 'done'
     task.exit = 0
     task.finishedAt = new Date().toISOString()
+    invalidateEnvCache()
   }
 
   function fail(task, error) {
@@ -588,6 +883,7 @@ export function createEnv({ settings }) {
     task.error = error.message
     task.log.push(`✗ ${error.message}`)
     task.finishedAt = new Date().toISOString()
+    invalidateEnvCache()
   }
 
   /** 跑一步：成功 true；失败或已中止 false（收尾交给调用方）。 */
@@ -677,17 +973,21 @@ export function createEnv({ settings }) {
   function cancel(id) {
     const hit = tasks.get(String(id || ''))
     if (!hit || hit.status !== 'running') return false
+    // 删文件的 fs.rm 不接信号：不能假装中止了实际还在删。pip 卸载有子进程 PID，可以杀。
+    if (String(hit.action || '').startsWith('remove:') && !hit.pid) return false
     hit.status = 'cancelled'
     hit.finishedAt = new Date().toISOString()
     hit.log.push('已中止')
     if (hit.pid) killTree(hit.pid)
+    invalidateEnvCache()
     return true
   }
 
   function describe(task) {
     return {
-      id: task.id, action: task.action, mode: task.mode, mirror: task.mirror,
+      id: task.id, action: task.action, target: task.target || '', mode: task.mode, mirror: task.mirror,
       label: task.label, status: task.status, exit: task.exit, error: task.error,
+      cancellable: String(task.action || '').startsWith('remove:') ? !!task.pid : true,
       startedAt: task.startedAt, finishedAt: task.finishedAt,
       log: (task.log || []).slice(-200),
     }
@@ -704,7 +1004,10 @@ export function createEnv({ settings }) {
     }
   }
 
-  return { status, start, task, latest, cancel, mirrors: MIRRORS, modelRepo: MODEL_REPO, modelFiles: MODEL_FILES }
+  return {
+    status, inventory, remove, start, task, latest, cancel,
+    mirrors: MIRRORS, modelRepo: MODEL_REPO, modelFiles: MODEL_FILES,
+  }
 }
 
 /**
