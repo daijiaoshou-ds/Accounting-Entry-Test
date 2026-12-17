@@ -80,12 +80,24 @@ const TASK_TTL_MS = 6 * 60 * 60 * 1000
 /** 一键安装的顺序：解释器 → venv → 依赖 → 模型；每装完一类重新探测一次。 */
 const INSTALL_ORDER = ['python', 'venv', 'base', 'nn', 'model']
 const COMPONENT_IDS = [...INSTALL_ORDER]
+// 旧版环境安装过第六项「基座模型（BGE）」；现在推理不读它、不再安装，但旧用户目录里
+// 可能还留着。只在缓存真的存在时作为可选的可清理项出现在清单里，不计入五步门槛。
+const REMOVABLE_IDS = [...COMPONENT_IDS, 'bge']
+const LEGACY_BGE_ENTRIES = [
+  'BAAI__bge-large-zh-v1.5',
+  'BAAI__bge-base-zh-v1.5',
+  join('models', 'BAAI--bge-large-zh-v1.5'),
+  join('models', 'BAAI--bge-base-zh-v1.5'),
+  'models--BAAI--bge-large-zh-v1.5',
+  'models--BAAI--bge-base-zh-v1.5',
+]
 const COMPONENT_LABELS = {
   python: 'Python 解释器',
   venv: '虚拟环境',
   base: '基础依赖',
   nn: '模型依赖',
   model: '模型文件',
+  bge: '旧版基座模型（BGE）',
 }
 const SIZE_TTL_MS = 30 * 1000
 
@@ -117,6 +129,12 @@ function isInsideDirectory(child, parent) {
   const root = norm(parent).replace(/[\\/]+$/, '')
   const target = norm(child)
   return !!root && (target === root || target.startsWith(`${root}/`) || target.startsWith(`${root}\\`))
+}
+
+/** 旧版 env 装过 BGE 缓存：ModelScope 快照目录或本地平铺目录都认。 */
+function hasLegacyBgeCache(dir) {
+  if (!dir) return false
+  return LEGACY_BGE_ENTRIES.some((entry) => existsSync(join(dir, entry)))
 }
 
 const PROBE = `
@@ -293,6 +311,8 @@ export function createEnv({ settings, probeImpl, layoutImpl, commandRunner } = {
       packages,
       torchCuda: probe.torch_cuda || '',
       model: { dir: modelDir, files, ok: modelOk, repo: MODEL_REPO },
+      // 旧版安装过 BGE 基座缓存的位置（新引擎仍会从 journal env 报出来）；仅用于识别历史残留。
+      modelCache: layout?.modelCache || '',
       steps,
       modes: {
         cpu: { ready: baseOk && torchOk && nnPkgsOk, detail: 'torch CPU 版（约 122MB，装完 540MB）' },
@@ -388,6 +408,11 @@ export function createEnv({ settings, probeImpl, layoutImpl, commandRunner } = {
       || (modelOwned && (modelBytes || 0) > 0)
     const modelPresent = existsSync(modelDir)
 
+    const legacyCacheDir = current.modelCache || ''
+    const legacyBgePresent = hasLegacyBgeCache(legacyCacheDir)
+    const legacyBgeOwned = legacyBgePresent && sameDirectory(legacyCacheDir, join(engineHome(), 'core', 'nn', 'models'))
+    const legacyBgeBytes = legacyBgePresent ? await pathBytes(legacyCacheDir) : null
+
     const blockedPython = pythonOwned && venvPresent
       ? '虚拟环境还要用这个解释器：请先删除虚拟环境，再删除 Python。'
       : ''
@@ -427,9 +452,16 @@ export function createEnv({ settings, probeImpl, layoutImpl, commandRunner } = {
         bytes: modelBytes, blockedReason: '',
         installBlockedReason: modelReady || nnReady ? '' : '模型依赖还没装齐：先装模型依赖（含 modelscope），再下载模型。',
       },
+      bge: {
+        // 历史缓存不是当前五步的一部分：只读导航语义由 legacy 标明，前端不提供安装入口。
+        legacy: true, installed: true, ready: false, managed: legacyBgeOwned,
+        detail: '旧版安装的 BGE 基座模型缓存（只有重新训练才可能用到，当前推理不读取）',
+        path: legacyCacheDir, bytes: legacyBgeBytes, blockedReason: '', installBlockedReason: '',
+      },
     }
 
-    const components = COMPONENT_IDS.map((id) => {
+    const componentIds = legacyBgePresent ? REMOVABLE_IDS : COMPONENT_IDS
+    const components = componentIds.map((id) => {
       const item = raw[id]
       const { installedNames: _names, ...visible } = item
       return {
@@ -440,6 +472,7 @@ export function createEnv({ settings, probeImpl, layoutImpl, commandRunner } = {
     const totalBytes = (pythonOwned ? (pythonBytes || 0) : 0)
       + (venvOwned ? (venvBytes || 0) : 0)
       + (modelOwned && modelInstalled ? (modelBytes || 0) : 0)
+      + (legacyBgeOwned ? (legacyBgeBytes || 0) : 0)
     return {
       checkedAt: new Date().toISOString(),
       totalBytes,
@@ -500,6 +533,8 @@ export function createEnv({ settings, probeImpl, layoutImpl, commandRunner } = {
         await uninstallPackages(task, current, repo, COMPONENT_LABELS[target], built._current.installedNn)
       } else if (target === 'model') {
         await removePath(task, current.model?.dir || '', { recreate: true })
+      } else if (target === 'bge') {
+        await removePath(task, current.modelCache || '')
       } else {
         throw new Error(`不认识的环境组件：${target}`)
       }
@@ -520,8 +555,8 @@ export function createEnv({ settings, probeImpl, layoutImpl, commandRunner } = {
    */
   async function remove(agent, spec = {}) {
     const target = String(spec.target || '').trim()
-    if (!COMPONENT_IDS.includes(target)) {
-      throw new Error(`不认识的环境组件 ${JSON.stringify(target)}；可选 ${COMPONENT_IDS.join(' / ')}。`)
+    if (!REMOVABLE_IDS.includes(target)) {
+      throw new Error(`不认识的环境组件 ${JSON.stringify(target)}；可选 ${REMOVABLE_IDS.join(' / ')}。`)
     }
     if (hasRunningTask()) throw new Error('已有安装或清理任务在进行，等它完成或先中止再操作。')
 

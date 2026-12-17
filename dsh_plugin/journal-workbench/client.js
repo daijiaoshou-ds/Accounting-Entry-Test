@@ -324,6 +324,9 @@ window.__ModuleLoader__.load({
         envManageFailed: '读取组件信息失败：',
         envManageTotal: '托管占用约 {size}',
         envUsageNote: '基础依赖、模型依赖装在 venv 里，已计入其中',
+        envUsageNone: '当前没有插件托管的已安装内容',
+        envUsageExternal: '现在用的是开发版或外部环境（例如项目自己的 .venv、系统 Python）：插件只读取状态，不计算托管占用，也不提供删除。npm 安装版装到用户数据目录里的组件，才会在这里显示占用和删除/重装入口。',
+        envUsageEmpty: '还没有由插件托管的已安装内容；装好组件后，会在这里显示占用和管理入口。',
         envRowRemoving: '正在删除…',
         envRowInstalling: '正在安装…',
         envRemovedDone: '已清理',
@@ -332,8 +335,10 @@ window.__ModuleLoader__.load({
         envMgr_base: '基础依赖',
         envMgr_nn: '模型依赖',
         envMgr_model: '模型文件',
+        envMgr_bge: '旧版基座模型（BGE）',
         envMgrInstalled: '已安装',
         envMgrPartial: '安装不完整',
+        envMgrLegacy: '旧版缓存',
         envMgrMissing: '未安装',
         envMgrSystem: '系统已有',
         envMgrExternal: '外部环境',
@@ -351,6 +356,7 @@ window.__ModuleLoader__.load({
         envMgrEffect_base: '会从虚拟环境中卸载基础依赖包；模型文件、模型依赖和任务保留。',
         envMgrEffect_nn: '会从虚拟环境中卸载模型依赖（含 torch）；模型文件保留，之后可重新安装并选择 CPU/GPU。',
         envMgrEffect_model: '会删除已下载的模型交付物；Python 虚拟环境和依赖包保留，下次使用需重新下载。',
+        envMgrEffect_bge: '会删除旧版环境安装的 BGE 基座模型缓存；当前版本推理不再需要它，只有重新训练时才可能用到。Python、venv、依赖和当前模型交付物保留。',
         back: '返回',
         sectionConfig: '配置',
         sectionFeature: '功能',
@@ -709,6 +715,9 @@ window.__ModuleLoader__.load({
         envManageFailed: 'Could not read components: ',
         envManageTotal: 'Managed: about {size}',
         envUsageNote: 'Base and model packages live inside the venv and are already counted there',
+        envUsageNone: 'No installed components are managed by the plugin',
+        envUsageExternal: 'This is the development or an external environment (such as the project’s own .venv or system Python). The plugin only reads its status; it does not count it as managed storage or delete it. Only components installed into the user data directory by the npm bundle appear here with delete/reinstall actions.',
+        envUsageEmpty: 'Nothing is installed under plugin management yet. Installed components will appear here with disk usage and management actions.',
         envRowRemoving: 'Removing…',
         envRowInstalling: 'Installing…',
         envRemovedDone: 'Cleaned',
@@ -717,8 +726,10 @@ window.__ModuleLoader__.load({
         envMgr_base: 'Base packages',
         envMgr_nn: 'Model packages',
         envMgr_model: 'Model files',
+        envMgr_bge: 'Legacy base model (BGE)',
         envMgrInstalled: 'Installed',
         envMgrPartial: 'Incomplete',
+        envMgrLegacy: 'Legacy cache',
         envMgrMissing: 'Not installed',
         envMgrSystem: 'System Python',
         envMgrExternal: 'External environment',
@@ -736,6 +747,7 @@ window.__ModuleLoader__.load({
         envMgrEffect_base: 'uninstalls the base packages from the venv. Model files, model packages and tasks are kept.',
         envMgrEffect_nn: 'uninstalls the model packages (including torch) from the venv. Model files are kept; reinstall CPU or GPU later.',
         envMgrEffect_model: 'removes the downloaded model artifacts. Python, the venv and packages are kept; the model must be downloaded again.',
+        envMgrEffect_bge: 'removes the legacy BGE base-model cache installed by older versions. Current inference no longer needs it; only retraining may use it. Python, the venv, packages and the current model artifacts are kept.',
         back: 'Back',
         sectionConfig: 'Setup',
         sectionFeature: 'Features',
@@ -1714,6 +1726,9 @@ window.__ModuleLoader__.load({
 .jw-usage-seg.venv,.jw-usage-legend i.venv{background:var(--jw-brand-2)}
 .jw-usage-seg.model,.jw-usage-legend i.model{
   background:color-mix(in srgb,#8a63c9 88%,var(--jw-ink) 12%)}
+.jw-usage-seg.bge,.jw-usage-legend i.bge{
+  background:color-mix(in srgb,#c78933 88%,var(--jw-ink) 12%)}
+.jw-usage-empty{margin-top:6px;line-height:1.65}
 .jw-usage-legend{display:flex;flex-wrap:wrap;gap:3px 14px;margin-top:8px;
   font-size:12px;line-height:1.6;color:var(--jw-dim)}
 .jw-usage-legend>span{display:inline-flex;align-items:center;gap:5px}
@@ -3140,8 +3155,9 @@ window.__ModuleLoader__.load({
         if (bytes >= 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`
         return fmtBytes(bytes)
       }
-      const mgrIcon = { python: 'terminal', venv: 'layers', base: 'folder', nn: 'cpu', model: 'download' }
+      const mgrIcon = { python: 'terminal', venv: 'layers', base: 'folder', nn: 'cpu', model: 'download', bge: 'clock' }
       const mgrStatus = (item) => {
+        if (item.legacy) return t('envMgrLegacy')
         if (item.ready) {
           if (!item.installed) return t('envMgrSystem')
           if (!item.managed) return t('envMgrExternal')
@@ -3173,6 +3189,7 @@ window.__ModuleLoader__.load({
         .filter((item) => item.managed && item.installed && item.bytes > 0)
         .map((item) => ({ id: item.id, name: t(`envMgr_${item.id}`), bytes: item.bytes }))
       const segTotal = segments.reduce((sum, item) => sum + item.bytes, 0)
+      const anyExternal = components.some((item) => (item.installed || item.ready) && !item.managed)
 
       return h('div', { className: 'jw-stack' },
         // 任务条粘在主区顶上：删除是在页面下半截点的，反馈得跟着人走，
@@ -3263,12 +3280,13 @@ window.__ModuleLoader__.load({
           h('div', { className: 'jw-usage' },
             h('div', { className: 'jw-usage-head' },
               h('span', { className: 'jw-usage-total' },
-                inventory ? fill(t('envManageTotal'), {
-                  size: sizeText(segTotal > 0 ? segTotal : inventory.totalBytes),
-                })
+                inventory
+                  ? (segTotal > 0 ? fill(t('envManageTotal'), { size: sizeText(segTotal) }) : t('envUsageNone'))
                   : t('envManageLoading')),
               h('span', { className: 'jw-spacer' }),
               segTotal > 0 && h('span', { className: 'jw-muted jw-small' }, t('envUsageNote'))),
+            inventory && components.length > 0 && segTotal === 0 && h('div', { className: 'jw-usage-empty jw-muted jw-small' },
+              anyExternal ? t('envUsageExternal') : t('envUsageEmpty')),
             segTotal > 0 && h('div', { className: 'jw-usage-bar' },
               segments.map((seg) => h('span', {
                 key: seg.id, className: `jw-usage-seg ${seg.id}`,
@@ -3285,6 +3303,8 @@ window.__ModuleLoader__.load({
               const name = t(`envMgr_${item.id}`)
               const installOpen = manageConfirm === `install:${item.id}`
               const deleteOpen = manageConfirm === `delete:${item.id}`
+              const installable = !item.ready && !item.legacy
+              const ownedReady = item.ready && item.managed && !item.legacy
               const statusText = item.listed ? mgrStatus(item)
                 : (item.ready ? t('envReady') : t('envNotReady'))
               const showUnmanaged = item.listed && (item.installed || item.ready) && !item.managed
@@ -3298,17 +3318,17 @@ window.__ModuleLoader__.load({
               const active = activeId === item.id
               return h('div', {
                 key: item.id,
-                className: `jw-mgr-row${item.ready ? '' : ' off'}${active ? ' active' : ''}`,
+                className: `jw-mgr-row${item.ready && !item.legacy ? '' : ' off'}${active ? ' active' : ''}${item.legacy ? ' legacy' : ''}`,
                 'data-component': item.id,
               },
               h('div', { className: 'jw-mgr-main' },
-                h('span', { className: `jw-mgr-icon${item.ready ? ' on' : ''}`, 'aria-hidden': 'true' },
+                h('span', { className: `jw-mgr-icon${ownedReady ? ' on' : ''}`, 'aria-hidden': 'true' },
                   active ? h(Icon, { name: 'loader', size: 15, className: 'spin' })
                     : h(Icon, { name: mgrIcon[item.id] || 'folder', size: 15 })),
                 h('div', { className: 'jw-mgr-info' },
                   h('div', { className: 'jw-mgr-title' },
                     h('span', { className: 'jw-mgr-name' }, name),
-                    h('span', { className: `jw-tag${item.ready ? ' on' : ''}` }, statusText),
+                    h('span', { className: `jw-tag${ownedReady ? ' on' : ''}` }, statusText),
                     active && h('span', { className: 'jw-tag busy' },
                       removing ? t('envRowRemoving') : t('envRowInstalling')),
                     metaParts.length > 0 && h('span', { className: 'jw-mgr-meta' }, metaParts.join(' · '))),
@@ -3322,8 +3342,8 @@ window.__ModuleLoader__.load({
                     h(Icon, { name: 'alert', size: 12 }), h('span', null, item.installBlockedReason)),
                   showUnmanaged && h('div', { className: 'jw-mgr-note' },
                     h(Icon, { name: 'shield-check', size: 12 }), h('span', null, t('envMgrUnmanaged')))),
-                (!item.ready || item.deletable) && h('div', { className: 'jw-mgr-actions' },
-                  !item.ready && h('button', {
+                (installable || item.deletable) && h('div', { className: 'jw-mgr-actions' },
+                  installable && h('button', {
                     className: 'jw-btn jw-btn-primary',
                     disabled: busy || running || installBlocked,
                     title: installBlocked ? item.installBlockedReason : '',
@@ -3335,7 +3355,7 @@ window.__ModuleLoader__.load({
                     onClick: () => setManageConfirm(deleteOpen ? '' : `delete:${item.id}`),
                   }, h(Icon, { name: 'trash', size: 13 }), t('envMgrDelete')))),
 
-              installOpen && h('div', { className: 'jw-confirm jw-mgr-confirm' },
+              installOpen && installable && h('div', { className: 'jw-confirm jw-mgr-confirm' },
                 h('span', { className: 'jw-mgr-confirm-text' },
                   `${t('envConfirmTip')}${t(`envDo_${item.id}`)}`),
                 h('button', {
@@ -3347,7 +3367,7 @@ window.__ModuleLoader__.load({
                   onClick: () => setManageConfirm(''),
                 }, t('envCancel'))),
 
-              deleteOpen && h('div', { className: 'jw-confirm danger jw-mgr-confirm' },
+              deleteOpen && item.deletable && h('div', { className: 'jw-confirm danger jw-mgr-confirm' },
                 h('div', { className: 'jw-mgr-confirm-text' },
                   h('strong', null, fill(t('envMgrDeleteAsk'), { name })),
                   h('span', { className: 'jw-muted' }, t(`envMgrEffect_${item.id}`)),

@@ -267,6 +267,77 @@ check(partialPanel.includes('先创建或修复虚拟环境') && partialPanel.in
   '依赖未满足的安装按钮没禁用或没写明原因')
 check(partialPanel.includes('>删除</button>'), '已装的半成品组件没有删除出口')
 
+// 旧版 npm 用户：第六项 BGE 只作为「旧版缓存」出现，可清理但不要求安装，也不占五步门槛。
+const MB_LEGACY = 1600 * MB
+const legacyInventory = {
+  ...inventory,
+  totalBytes: inventory.totalBytes + MB_LEGACY,
+  components: [
+    ...inventory.components,
+    { id: 'bge', legacy: true, installed: true, ready: false, managed: true, deletable: true,
+      detail: '旧版安装的 BGE 基座模型缓存（只有重新训练才可能用到，当前推理不读取）',
+      path: 'C:\\dsh-auditor\\engine\\core\\nn\\models', bytes: MB_LEGACY,
+      blockedReason: '', installBlockedReason: '' },
+  ],
+}
+const legacyPanel = render(React.createElement(I.EnvPanel, {
+  api, t, env, onReload() {}, onError() {}, initialInventory: legacyInventory,
+}))
+check(legacyPanel.includes('旧版基座模型（BGE）') && legacyPanel.includes('旧版缓存')
+  && legacyPanel.includes('当前推理不读取'),
+  '旧版 BGE 缓存行没显示名称/旧版状态/用途说明')
+check(legacyPanel.includes('托管占用约 3.25 GB') && legacyPanel.includes('jw-usage-seg bge')
+  && legacyPanel.includes('jw-usage-legend'),
+  '旧版 BGE 应计入托管占用分段并画出第三段')
+const legacyRowAt = legacyPanel.lastIndexOf('<div class="jw-mgr-row off legacy"', legacyPanel.indexOf('data-component="bge"'))
+const legacyRowHtml = legacyRowAt >= 0 ? legacyPanel.slice(legacyRowAt) : ''
+check(legacyRowHtml.includes('data-component="bge"') && legacyRowHtml.includes('删除</button>')
+  && !legacyRowHtml.includes('补齐安装') && !legacyRowHtml.includes('>安装</button>'),
+`旧版 BGE 应有删除入口、不能出现安装按钮，且用历史态样式：${legacyRowHtml.slice(0, 240)}`)
+check((legacyPanel.match(/删除<\/button>/g) || []).length === 4,
+  '旧版 BGE 应使可删按钮多一个（venv/nn/model/bge）')
+check(I.DICT.zh.envMgrEffect_bge.includes('重新训练') && !!I.DICT.en.envMgrEffect_bge,
+  '旧版 BGE 的删除确认说明缺失')
+
+// 开发版 / 外部环境（就是“0KB 且没有删除按钮”的那一屏）：不该显示成“托管占用约 0KB”
+// 让人以为接口断了；明确说明这是外部环境、只读不可删，npm 安装版才有托管入口。
+const externalInventory = {
+  totalBytes: 0,
+  components: [
+    { id: 'python', installed: false, ready: true, managed: false, deletable: false,
+      detail: 'Python 3.13.5', path: 'D:\\repo\\.venv\\Scripts\\python.exe', bytes: null,
+      blockedReason: '', installBlockedReason: '' },
+    { id: 'venv', installed: true, ready: true, managed: false, deletable: false,
+      detail: 'D:\\repo\\.venv', path: 'D:\\repo\\.venv', bytes: null,
+      blockedReason: '', installBlockedReason: '' },
+    { id: 'base', installed: true, ready: true, managed: false, deletable: false,
+      detail: '5 个包齐', path: '', bytes: null, blockedReason: '', installBlockedReason: '' },
+    { id: 'nn', installed: true, ready: true, managed: false, deletable: false,
+      detail: 'torch 2.13.0+cu126 · CUDA 12.6', path: '', bytes: null,
+      blockedReason: '', installBlockedReason: '' },
+    { id: 'model', installed: true, ready: true, managed: false, deletable: false,
+      detail: 'daijiaoshou/hajishou-V2.0', path: 'D:\\repo\\core\\nn\\_storage', bytes: null,
+      blockedReason: '', installBlockedReason: '' },
+    { id: 'bge', legacy: true, installed: true, ready: false, managed: false, deletable: false,
+      detail: '旧版安装的 BGE 基座模型缓存（只有重新训练才可能用到，当前推理不读取）',
+      path: 'D:\\repo\\core\\nn\\models', bytes: 1633 * MB,
+      blockedReason: '', installBlockedReason: '' },
+  ],
+}
+const externalPanel = render(React.createElement(I.EnvPanel, {
+  api, t, env, onReload() {}, onError() {}, initialInventory: externalInventory,
+}))
+check(externalPanel.includes('当前没有插件托管的已安装内容')
+  && !externalPanel.includes('托管占用约 0KB'),
+  '外部环境不该显示成“托管占用约 0KB”，应说明没有插件托管内容')
+check(externalPanel.includes('开发版或外部环境') && externalPanel.includes('.venv')
+  && externalPanel.includes('不提供删除') && externalPanel.includes('旧版基座模型（BGE）')
+  && externalPanel.includes('1.59 GB'),
+  '外部环境没说明只读边界，或没展示旧版 BGE 实际占用')
+check(!externalPanel.includes('jw-usage-bar') && !externalPanel.includes('jw-usage-seg')
+  && !externalPanel.includes('删除</button>') && !externalPanel.includes('>安装</button>'),
+  '外部环境不该画托管占用条，也不该出现删除/安装按钮')
+
 // 环境页只留一份清单：五步状态并进组件清单，安装选项压成一行，占用按托管组件分段。
 // 之前步骤条和管理卡各摆一遍五个组件，状态、路径、占用要对着看，页面还长一倍。
 check(!envPanel.includes('jw-vsteps') && !managedPanel.includes('jw-vsteps'),

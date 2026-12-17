@@ -11,7 +11,9 @@
  *   ④ 删除执行：模型目录清空并保留空目录；nn/base 真正走 pip uninstall 且状态刷新；
  *      venv / Python 目录被移除；其他内容不受影响；
  *   ⑤ 同一时间只允许一个安装/清理任务，运行中再次删除会被拒；
- *   ⑥ 删除完成后可按新状态重新安装（status 变缺、latest/target 正确）。
+ *   ⑥ 删除完成后可按新状态重新安装（status 变缺、latest/target 正确）；
+ *   ⑦ 旧版 npm 留下的 BGE 基座缓存：非必装第六步、不影响 ready；作为可选「旧版缓存」
+ *      出现在托管清单里可清理；开发版仓库缓存同样只读不可删。
  *
  *     node _dev/tests/test_env_manage.mjs
  */
@@ -274,6 +276,9 @@ try {
   put(join(devModel, 'fine_tuned', 'model.safetensors'), 64)
   put(join(devModel, 'subject_to_index.json'), 8)
   put(join(devModel, 'index_to_bucket.json'), 8)
+  const devCache = join(project, 'core', 'nn', 'models')
+  put(join(devCache, 'models', 'BAAI--bge-large-zh-v1.5', 'snapshots', 'master', 'config.json'), 32)
+  put(join(devCache, 'models', 'BAAI--bge-large-zh-v1.5', 'snapshots', 'master', 'model.safetensors'), 2048)
   const devSettings = makeSettings({ get: () => undefined }, { repoRoot: project })
   const devEnv = createEnv({
     settings: devSettings,
@@ -281,7 +286,7 @@ try {
       ok: true, python: '3.13.5', torch_cuda: '',
       packages: Object.fromEntries([...BASE, ...NN].map((name) => [name, '1.0'])),
     }),
-    layoutImpl: async () => ({ modelDir: devModel }),
+    layoutImpl: async () => ({ modelDir: devModel, modelCache: devCache }),
     commandRunner: async () => { throw new Error('非托管环境不该执行 pip uninstall') },
   })
   const devInv = await devEnv.inventory(null, { fresh: true })
@@ -294,11 +299,86 @@ try {
     && devById.python.managed === false && devById.python.ready && !devById.python.installed,
   `外部解释器/依赖/模型不该可删：${JSON.stringify({ p: devById.python, b: devById.base, m: devById.model })}`)
   check(devInv.totalBytes === 0, `外部环境不该计入插件托管占用：${devInv.totalBytes}`)
-  for (const target of ['venv', 'base', 'nn', 'model']) {
+  check(devById.bge?.legacy === true && devById.bge.installed && !devById.bge.ready
+    && devById.bge.managed === false && devById.bge.deletable === false
+    && devById.bge.bytes === dirBytes(devCache) && near(devById.bge.path, devCache)
+    && devById.bge.detail.includes('BGE'),
+  `开发版旧版 BGE 缓存应只展示、不计入托管：${JSON.stringify(devById.bge)}`)
+  for (const target of ['venv', 'base', 'nn', 'model', 'bge']) {
     const denied = await rejectOf(() => devEnv.remove(null, { target }), '')
     check(denied.includes('不是插件托管'), `外部组件 ${target} 删除没被拒：${denied}`)
   }
-  check(existsSync(devVenv) && existsSync(devModel), '被拒后项目 .venv / 模型文件都不该动')
+  check(existsSync(devVenv) && existsSync(devModel) && existsSync(devCache),
+    '被拒后项目 .venv / 模型文件 / BGE 缓存都不该动')
+
+  // ⑦ 旧版 npm 用户：plugin 托管的 BGE 基座缓存应作为可选「旧版缓存」出现，
+  //    不算第六步门槛，不阻挡 ready，可清理且释放占用，current model/others保留。
+  const legacyHome = join(scratch, 'legacy-home')
+  mkdirSync(legacyHome, { recursive: true })
+  process.env.LOCALAPPDATA = legacyHome
+  const legacyRepo = engineHome()
+  mkdirSync(legacyRepo, { recursive: true })
+  writeFileSync(join(legacyRepo, 'journal.py'), '# old npm engine\n', 'utf8')
+  const legacyVenv = venvHome()
+  put(join(legacyVenv, 'Scripts', 'python.exe'), 96)
+  writeFileSync(join(legacyVenv, 'pyvenv.cfg'), 'home = old\n', 'utf8')
+  const legacyModel = join(legacyRepo, 'core', 'nn', '_storage')
+  put(join(legacyModel, 'fine_tuned', 'model.safetensors'), 4096)
+  put(join(legacyModel, 'finance_classifier.pt'), 1024)
+  put(join(legacyModel, 'subject_to_index.json'), 64)
+  put(join(legacyModel, 'index_to_bucket.json'), 64)
+  const legacyCache = join(legacyRepo, 'core', 'nn', 'models')
+  put(join(legacyCache, 'models', 'BAAI--bge-large-zh-v1.5', 'snapshots', 'master', 'config.json'), 128)
+  put(join(legacyCache, 'models', 'BAAI--bge-large-zh-v1.5', 'snapshots', 'master', 'model.safetensors'), 8192)
+  put(join(legacyCache, '.lock', 'owner.pid'), 8)
+  const legacySettings = makeSettings({ get: () => undefined }, { repoRoot: legacyRepo })
+  const legacyEnv = createEnv({
+    settings: legacySettings,
+    probeImpl: async () => ({
+      ok: true, python: '3.13.5', torch_cuda: '',
+      packages: Object.fromEntries([...BASE, ...NN].map((name) => [name, '1.0'])),
+    }),
+    layoutImpl: async () => ({ modelDir: legacyModel, modelCache: legacyCache }),
+    commandRunner: async () => { throw new Error('删除旧版 BGE 缓存不该执行 pip') },
+  })
+  const legacyStatus = await legacyEnv.status(null, { fresh: true })
+  check(legacyStatus.ready.model === true && legacyStatus.steps.length === 5
+    && !legacyStatus.steps.some((step) => step.id === 'bge') && legacyStatus.blockers.length === 0,
+  `旧版 BGE 残留不该变成第六步门槛或让环境报错：${JSON.stringify({ ready: legacyStatus.ready, steps: legacyStatus.steps.map((s) => s.id), blockers: legacyStatus.blockers })}`)
+  const legacyInv = await legacyEnv.inventory(null, { fresh: true })
+  const legacyIds = legacyInv.components.map((item) => item.id)
+  const legacyBge = legacyInv.components.find((item) => item.id === 'bge')
+  const legacyCacheBytes = dirBytes(legacyCache)
+  check(legacyIds.join(',') === 'python,venv,base,nn,model,bge',
+    `旧用户的第六项应排在五步之后：${legacyIds.join(',')}`)
+  check(legacyBge?.legacy === true && legacyBge.installed === true && legacyBge.ready === false
+    && legacyBge.managed === true && legacyBge.deletable === true
+    && legacyBge.bytes === legacyCacheBytes && near(legacyBge.path, legacyCache)
+    && legacyBge.blockedReason === '' && legacyBge.installBlockedReason === '',
+  `旧版 BGE 行字段不对：${JSON.stringify(legacyBge)}`)
+  const legacyVenvBytes = dirBytes(legacyVenv)
+  const legacyModelBytes = dirBytes(legacyModel)
+  check(legacyInv.totalBytes === legacyVenvBytes + legacyModelBytes + legacyCacheBytes,
+    `旧版 BGE 应计入托管占用（不和 model 重复）：${legacyInv.totalBytes}`)
+
+  const removingBge = await legacyEnv.remove(null, { target: 'bge' })
+  check(removingBge.action === 'remove:bge' && removingBge.target === 'bge'
+    && removingBge.label.includes('旧版基座模型') && removingBge.label.includes('MB'),
+  `remove bge 任务不对：${JSON.stringify(removingBge)}`)
+  const bgeDone = await waitTask(legacyEnv, removingBge.id)
+  check(bgeDone.status === 'done' && bgeDone.log.some((line) => line.includes('旧版基座模型（BGE）已清理')),
+    `清理旧版 BGE 失败：${JSON.stringify(bgeDone)}`)
+  check(!existsSync(legacyCache), '旧版 BGE 缓存目录应被删除')
+  check(existsSync(legacyVenv) && existsSync(legacyModel)
+    && existsSync(join(legacyModel, 'fine_tuned', 'model.safetensors')),
+  '删旧版 BGE 缓存不该动 venv 或当前模型交付物')
+  const afterBge = await legacyEnv.inventory(null, { fresh: true })
+  check(!afterBge.components.some((item) => item.id === 'bge')
+    && afterBge.components.length === 5
+    && afterBge.totalBytes === legacyVenvBytes + legacyModelBytes,
+  `删完旧版 BGE 后行应消失、占用只减它自己：${JSON.stringify({ ids: afterBge.components.map((item) => item.id), total: afterBge.totalBytes })}`)
+  const bgeAgain = await rejectOf(() => legacyEnv.remove(null, { target: 'bge' }), '')
+  check(bgeAgain.includes('没有已安装的'), `没有旧版缓存时再次删应被拒：${bgeAgain}`)
 } finally {
   try { rmSync(scratch, { recursive: true, force: true }) } catch { /* 临时目录清理失败不影响断言 */ }
 }
@@ -308,4 +388,4 @@ if (failures.length) {
   for (const item of failures) console.error(`  - ${item}`)
   process.exit(1)
 }
-console.log('✅ 环境管理：五项清单/真实占用/托管边界/依赖阻断/单任务锁/pip 卸载/目录清理与状态刷新 全通过')
+console.log('✅ 环境管理：五项清单/旧版 BGE 缓存兼容/真实占用/托管边界/依赖阻断/单任务锁/pip 卸载与目录清理 全通过')
