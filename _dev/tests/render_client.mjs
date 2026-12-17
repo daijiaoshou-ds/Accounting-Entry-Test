@@ -267,6 +267,33 @@ check(partialPanel.includes('先创建或修复虚拟环境') && partialPanel.in
   '依赖未满足的安装按钮没禁用或没写明原因')
 check(partialPanel.includes('>删除</button>'), '已装的半成品组件没有删除出口')
 
+// 环境页只留一份清单：五步状态并进组件清单，安装选项压成一行，占用按托管组件分段。
+// 之前步骤条和管理卡各摆一遍五个组件，状态、路径、占用要对着看，页面还长一倍。
+check(!envPanel.includes('jw-vsteps') && !managedPanel.includes('jw-vsteps'),
+  '环境页还留着独立的五步步骤条（应并入组件清单）')
+check(managedPanel.includes('jw-usage-bar') && managedPanel.includes('jw-usage-seg venv')
+  && managedPanel.includes('jw-usage-seg model'),
+  '环境页没有按托管组件分段的占用条')
+check(managedPanel.includes('jw-btn-quiet') && !mgrHtml.includes('jw-btn-danger'),
+  '行内「删除」应是安静按钮，红色留给展开后的确认框')
+check(managedPanel.includes('jw-opts') && managedPanel.includes('jw-seg'),
+  '安装模式 / 安装源没有压成一行')
+
+// 占用还在读（要遍历目录）：清单先用五步状态顶上，不能整块空着等。
+const stepsOnlyPanel = render(React.createElement(I.EnvPanel, {
+  api, t, onReload() {}, onError() {},
+  env: {
+    ...env,
+    steps: [
+      { id: 'python', label: 'Python 解释器', ok: true, detail: 'v3.13.5', hint: '' },
+      { id: 'venv', label: '虚拟环境（venv）', ok: false, detail: '还没有 venv', hint: '建在数据目录里' },
+    ],
+  },
+}))
+check(stepsOnlyPanel.includes('data-component="venv"') && stepsOnlyPanel.includes('还不能用')
+  && stepsOnlyPanel.includes('建在数据目录里') && stepsOnlyPanel.includes('正在读取组件和磁盘占用'),
+  '占用还没读回来时，组件清单没有先用五步状态顶上')
+
 const rail = render(React.createElement(I.TaskRail, {
   api, t, tasks, features, activeId: 'task_a',
   onChanged: async () => {}, onUse() {}, onOpenFeature() {}, onNew() {}, onError() {},

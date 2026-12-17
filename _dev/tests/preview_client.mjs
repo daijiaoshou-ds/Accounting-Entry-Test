@@ -461,3 +461,146 @@ const configView = renderToStaticMarkup(React.createElement(I.ConfigEdit, {
 const outAi = join(process.env.TEMP || '/tmp', `jw_preview_ai${SUFFIX}.html`)
 writeFileSync(outAi, shell(`<div class="jw-stack">${aiScannedView}${aiAnalyzingView}${aiProposedView}${configView}</div>`), 'utf8')
 console.log(outAi)
+
+// ── 环境配置页：五步状态 + 已安装内容管理 + 日志，是全站最长的一页 ──
+// 交互态（删除确认、正在清理）靠把 useState 的初值换掉来拍：真组件、真样式，
+// 只改初值，不往 client.js 里加预览专用的 props。
+const TMP = process.env.TEMP || '/tmp'
+const MB = 1024 * 1024
+const seedClient = async (name, patches) => {
+  let src = readFileSync(CLIENT, 'utf8')
+  for (const [from, to] of patches) {
+    const hits = src.split(from).length - 1
+    if (hits !== 1) throw new Error(`预览种子应只出现一次，实际 ${hits} 次：${from}`)
+    src = src.replace(from, to)
+  }
+  const file = join(TMP, `jw_client_${name}.js`)
+  writeFileSync(file, src, 'utf8')
+  let cap = null
+  globalThis.window = { __ModuleLoader__: { load(spec) { cap = spec } } }
+  await import(pathToFileURL(file).href)
+  if (!cap) throw new Error('种子版 client.js 没有调用 __ModuleLoader__.load')
+  return cap.factory((n) => React)
+}
+const envFull = {
+  ...env,
+  repo: 'D:\\桌面\\公众号\\会计分录测试',
+  blockers: [],
+  checkedAt: '2026-12-17T13:00:00.000Z',
+  steps: [
+    { id: 'python', label: 'Python 解释器', ok: true, detail: 'v3.13.5 · C:\\Python313\\python.exe', hint: '' },
+    { id: 'venv', label: '虚拟环境（venv）', ok: true,
+      detail: 'C:\\Users\\11033\\AppData\\Roaming\\dsh-auditor\\venv', hint: '' },
+    { id: 'base', label: '基础依赖', ok: true, detail: '5 个包齐', hint: '' },
+    { id: 'nn', label: '模型依赖', ok: true, detail: 'torch 2.16.0+cpu · CPU 版', hint: '' },
+    { id: 'model', label: '模型文件', ok: true, detail: 'daijiaoshou/hajishou-V2.0', hint: '' },
+  ],
+  modes: {
+    cpu: { ready: true, detail: 'torch CPU 版（约 122MB，装完 540MB）' },
+    gpu: { ready: false, detail: 'torch CUDA 版（约 2.4GB；当前是 CPU 版，装 CUDA 版才能用显卡）' },
+  },
+  mirrors: [
+    { id: 'aliyun', name: '阿里云镜像' },
+    { id: 'tsinghua', name: '清华镜像' },
+    { id: 'pypi', name: 'PyPI 官方' },
+  ],
+}
+const inventoryFull = {
+  checkedAt: '2026-12-17T13:00:00.000Z',
+  totalBytes: 1730 * MB,
+  components: [
+    { id: 'python', label: 'Python 解释器', installed: false, ready: true, managed: false,
+      deletable: false, detail: 'Python 3.13.5', path: 'C:\\Python313\\python.exe', bytes: null,
+      blockedReason: '' },
+    { id: 'venv', label: '虚拟环境', installed: true, ready: true, managed: true,
+      deletable: true, detail: 'C:\\Users\\11033\\AppData\\Roaming\\dsh-auditor\\venv',
+      path: 'C:\\Users\\11033\\AppData\\Roaming\\dsh-auditor\\venv',
+      bytes: 1108 * MB, blockedReason: '' },
+    { id: 'base', label: '基础依赖', installed: true, ready: true, managed: true,
+      deletable: false, detail: '5 个包齐', path: '', bytes: null,
+      blockedReason: '模型依赖已经安装并依赖这些基础包：请先删除模型依赖（或整个虚拟环境），再删除基础依赖。' },
+    { id: 'nn', label: '模型依赖', installed: true, ready: true, managed: true,
+      deletable: true, detail: 'torch 2.16.0+cpu · CPU 版', path: '', bytes: null, blockedReason: '' },
+    { id: 'model', label: '模型文件', installed: true, ready: true, managed: true,
+      deletable: true, detail: 'daijiaoshou/hajishou-V2.0',
+      path: 'C:\\Users\\11033\\AppData\\Roaming\\dsh-auditor\\engine\\core\\nn\\_storage',
+      bytes: 622 * MB, blockedReason: '' },
+  ],
+}
+const envPartial = {
+  ...envFull,
+  ready: { basic: false, model: false },
+  steps: [
+    { id: 'python', label: 'Python 解释器', ok: true,
+      detail: 'v3.13.5 · C:\\Users\\11033\\AppData\\Roaming\\dsh-auditor\\python\\python.exe', hint: '' },
+    { id: 'venv', label: '虚拟环境（venv）', ok: false, detail: '还没有 venv', hint: '' },
+    { id: 'base', label: '基础依赖', ok: false, detail: '缺 pyarrow、openpyxl', hint: '' },
+    { id: 'nn', label: '模型依赖', ok: false, detail: '缺 torch', hint: '' },
+    { id: 'model', label: '模型文件', ok: false, detail: '缺 finance_classifier.pt', hint: '' },
+  ],
+  modes: {
+    cpu: { ready: false, detail: 'torch CPU 版（约 122MB，装完 540MB）' },
+    gpu: { ready: false, detail: 'torch CUDA 版（约 2.4GB；当前是 CPU 版，装 CUDA 版才能用显卡）' },
+  },
+}
+const inventoryPartial = {
+  totalBytes: 64 * MB,
+  components: [
+    { id: 'python', installed: true, ready: true, managed: true, deletable: true,
+      detail: 'Python 3.13.5', path: 'C:\\Users\\11033\\AppData\\Roaming\\dsh-auditor\\python',
+      bytes: 64 * MB, blockedReason: '' },
+    { id: 'venv', installed: false, ready: false, managed: false, deletable: false,
+      detail: '还没有 venv', path: 'C:\\Users\\11033\\AppData\\Roaming\\dsh-auditor\\venv',
+      bytes: null, blockedReason: '' },
+    { id: 'base', installed: false, ready: false, managed: false, deletable: false,
+      detail: '缺 pyarrow、openpyxl', path: '', bytes: null, blockedReason: '',
+      installBlockedReason: '还没有可用的虚拟环境：先创建或修复虚拟环境，再装基础依赖。' },
+    { id: 'nn', installed: false, ready: false, managed: false, deletable: false,
+      detail: '缺 torch', path: '', bytes: null, blockedReason: '',
+      installBlockedReason: '还没有可用的虚拟环境：先创建或修复虚拟环境，再装模型依赖。' },
+    { id: 'model', installed: true, ready: false, managed: true, deletable: true,
+      detail: '缺 finance_classifier.pt',
+      path: 'C:\\Users\\11033\\AppData\\Roaming\\dsh-auditor\\engine\\core\\nn\\_storage',
+      bytes: 512 * MB, blockedReason: '',
+      installBlockedReason: '模型依赖还没装齐：先装模型依赖（含 modelscope），再下载模型。' },
+  ],
+}
+// 真页面上环境页外面套着 Detail（返回 + 标题），预览照着套，别只拍里层
+const envPage = (mod, props) => renderToStaticMarkup(React.createElement(I.Detail, {
+  title: t('envTab'), t, onBack() {},
+}, React.createElement(mod.EnvPanel, { api, t, onReload() {}, onError() {}, ...props })))
+const outEnv = join(TMP, `jw_preview_env${SUFFIX}.html`)
+writeFileSync(outEnv, shell(envPage(I, { env: envFull, initialInventory: inventoryFull })), 'utf8')
+console.log(outEnv)
+const outEnvPartial = join(TMP, `jw_preview_env_partial${SUFFIX}.html`)
+writeFileSync(outEnvPartial, shell(envPage(I, { env: envPartial, initialInventory: inventoryPartial })), 'utf8')
+console.log(outEnvPartial)
+
+// 删除确认展开：点「删除」之后的那一屏
+const seededDelete = await seedClient('delete', [
+  ["const [manageConfirm, setManageConfirm] = useState('')",
+    "const [manageConfirm, setManageConfirm] = useState('delete:model')"],
+])
+const outEnvDelete = join(TMP, `jw_preview_env_delete${SUFFIX}.html`)
+writeFileSync(outEnvDelete, shell(envPage(seededDelete.__internals, {
+  env: envFull, initialInventory: inventoryFull,
+})), 'utf8')
+console.log(outEnvDelete)
+
+// 正在清理：任务条 + 日志
+const runningTask = {
+  id: 't1', action: 'remove:model', target: 'model',
+  label: '删除模型文件（约 622.0 MB）', status: 'running', cancellable: false,
+  log: [
+    '删除 C:\\Users\\11033\\AppData\\Roaming\\dsh-auditor\\engine\\core\\nn\\_storage（约 622.0 MB）…',
+  ],
+}
+const seededRunning = await seedClient('running', [
+  ['const [task, setTask] = useState(null)',
+    `const [task, setTask] = useState(${JSON.stringify(runningTask)})`],
+])
+const outEnvRunning = join(TMP, `jw_preview_env_running${SUFFIX}.html`)
+writeFileSync(outEnvRunning, shell(envPage(seededRunning.__internals, {
+  env: envFull, initialInventory: inventoryFull,
+})), 'utf8')
+console.log(outEnvRunning)
