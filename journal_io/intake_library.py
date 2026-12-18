@@ -177,16 +177,19 @@ class IntakeLibrary:
                 required: Sequence[str] = (), *,
                 account: Any = None,
                 direction: Optional[Mapping[str, Any]] = None,
-                party: Optional[Mapping[str, Any]] = None
+                party: Optional[Mapping[str, Any]] = None,
+                stats: Optional[Mapping[str, Any]] = None,
                 ) -> Dict[str, Any]:
         """生成建议映射：`mapping_for` + 扫描提示 → 历史签名覆盖 → 词票补缺。
 
+        `stats` 是扫描窗口里的逐列非空计数，只参与可选列（摘要/流水号）的
+        建议裁决；历史确认映射仍按签名覆盖，词票只给缺的字段补。
         返回与 `mapping_with_hints` 同形，另带 `from_history` / `source`。
         """
         clean = [str(column).strip() for column in columns or []]
         base = mapping_with_hints(
             clean, kind, required,
-            account=account, direction=direction, party=party)
+            account=account, direction=direction, party=party, stats=stats)
         mapping = dict(base.get("mapping") or {})
         stored = self.stored(kind, clean)
         from_history = False

@@ -3605,6 +3605,7 @@ window.__ModuleLoader__.load({
             account_by_sheet: group.account_by_sheet === undefined
               ? undefined : !!group.account_by_sheet,
             account_ambiguous: !!group.account_ambiguous,
+            column_stats: group.column_stats || null,
             direction: group.direction || null,
             direction_conflict: !!group.direction_conflict,
             party: group.party || null,
@@ -3692,6 +3693,7 @@ window.__ModuleLoader__.load({
         const party = group.party && !group.party_conflict ? group.party : null
         const data = await api.post("/map", {
           kind, columns: group.columns, account, direction, party,
+          column_stats: group.column_stats || undefined,
         })
         const value = data.map || {}
         if (value.ok === false) throw new Error(value.error || "映射失败")
@@ -3829,13 +3831,19 @@ window.__ModuleLoader__.load({
         "先用 journal_intake_brief 拿字段组、字段契约和建议映射，判断每组的 kind"
           + "（ledger/bank/purchase/ignore）并配好 mapping，再用 journal_intake_submit 提交。",
         "探查原始表格：首选当前会话可用的 xl_* 工具（dsh-excel-use 是可选的第三方插件；"
-          + "工具表里只有 xl_load 时可以先用它加载 xl 系列；没装、没挂或调用不了就跳过，"
+          + "工具表里只有 xl_load 时先用它加载 xl 系列——xl_load 只是加载入口，不等于已经"
+          + "用过 xl，加载后按实际需要真正调用 xl_*；没装、没挂或调用不了就跳过，"
           + "不影响流程，直接用其它可用方式即可）。",
         "xl 工具 + 自由发挥：xl 本身就可以批量盘点文件/工作簿/Sheet、看结构/表头/样例、"
           + "读值、查找/汇总等，能做什么、怎么组合都按实际需要来，不要人为限定它只做某类检查。"
           + "探查方式不设限、不规定分工：可以只用 xl，也可以把 xl 与 Python/openpyxl/pandas、"
           + "journal_inspect 或其它当前可用工具自由搭配；Python 不是必需，也不规定它专门负责"
           + "盘点文件或 Sheet。以可靠、高效地核实原表为准。"
+          + "某种读取方式给出可疑结果（大面积空表、只读到极少行、列明显缺失）时，先换读取"
+          + "方式或用另一工具交叉核实，例如 openpyxl read_only 可能受缓存 dimension 截断，"
+          + "可 reset_dimensions() 或换普通模式/其它工具，不要直接据第一次盘点判空或下结论。"
+          + "建议映射和历史命中也要核对原表实际值；可选字段、合成列在样本里为空或分布异常时，"
+          + "按实际数据选更合适的真实列或说明风险。"
           + "读取批次目录里的原件自由，但不要直接改原件或绕过插件校验改草稿。",
         "如果 brief 的表头/列不可信（如 confident=false、只有一列、缺建议、warning 或解析失败），"
           + "先核实原始文件；若只是表头行或表头层数识别不对，用 journal_intake_rescan 提交"

@@ -228,6 +228,22 @@ const run = async () => {
   const bankMap = await ops.mapRaw({ kind: 'bank', columns: group.columns }, null)
   check(bankMap.missing?.length === 0,
     `这些列应能映射出完整流水字段：${JSON.stringify(bankMap.missing)}`)
+  const hintColumns = [
+    '交易账户', '对方户名', '交易金额', '贷方发生额', '借方发生额', '记账日期',
+    '交易方向', '用途', '摘要', '流水号', '凭证号', '记账凭证号', '账户明细编号-交易流水号',
+  ]
+  const plainMap = await ops.mapRaw({ kind: 'bank', columns: hintColumns }, null)
+  const hintedMap = await ops.mapRaw({
+    kind: 'bank', columns: hintColumns,
+    column_stats: {
+      rows: 5,
+      nonblank: { 用途: 5, 摘要: 3, 流水号: 5, 凭证号: 0, 记账凭证号: 0, '账户明细编号-交易流水号': 5 },
+    },
+  }, null)
+  check(plainMap.mapping?.summary === '摘要' && plainMap.mapping?.serial_no === '账户明细编号-交易流水号',
+    `/map 无统计时摘要应保留列名优先项、流水号应优先真交易流水号：${JSON.stringify(plainMap.mapping)}`)
+  check(hintedMap.mapping?.summary === '用途' && hintedMap.mapping?.serial_no === '账户明细编号-交易流水号',
+    `/map 没把扫描非空计数转给建议规则：${JSON.stringify(hintedMap.mapping)}`)
   const asBank = await tasks.configure(null, {
     id: task.id,
     groups: [{ id: gid, kind: 'bank', mapping: bankMap.mapping }],
@@ -367,6 +383,9 @@ const run = async () => {
     && promptText.includes('批量盘点文件/工作簿/Sheet') && promptText.includes('xl 工具 + 自由发挥')
     && promptText.includes('不规定分工') && promptText.includes('Python 不是必需')
     && promptText.includes('openpyxl') && promptText.includes('journal_inspect')
+    && promptText.includes('xl_load 只是加载入口') && promptText.includes('真正调用 xl_*')
+    && promptText.includes('read_only') && promptText.includes('交叉核实')
+    && promptText.includes('历史命中也要核对')
     && !promptText.includes('自己写 Python 批量盘点')
     && promptText.includes('不要为可修正的结构问题直接 ignore'),
   `ask prompt 没写清 xl 可选优先 + 自由发挥及重扫纠错：${promptText}`)
@@ -394,6 +413,9 @@ const run = async () => {
     && String(briefTool?.description || '').includes('xl 工具 + 自由发挥')
     && String(briefTool?.description || '').includes('不规定分工')
     && String(briefTool?.description || '').includes('Python 不是必需')
+    && String(briefTool?.description || '').includes('xl_load 只是加载入口')
+    && String(briefTool?.description || '').includes('read_only')
+    && String(briefTool?.description || '').includes('历史命中也要核对')
     && String(briefTool?.description || '').includes('journal_intake_rescan')
     && String(rescanTool?.description || '').includes('journal_intake_submit')
     && String(submitTool?.description || '').includes('journal_intake_rescan'),

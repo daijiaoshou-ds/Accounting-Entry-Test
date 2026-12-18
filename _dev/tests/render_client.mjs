@@ -1092,6 +1092,9 @@ check(aiTimeout.includes('journal_intake_rescan') && aiTimeout.includes('journal
   && aiTimeout.includes('不要人为限定') && aiTimeout.includes('不规定分工')
   && aiTimeout.includes('Python 不是必需') && aiTimeout.includes('不规定它专门负责')
   && aiTimeout.includes('openpyxl') && aiTimeout.includes('journal_inspect')
+  && aiTimeout.includes('xl_load 只是加载入口') && aiTimeout.includes('真正调用 xl_*')
+  && aiTimeout.includes('read_only') && aiTimeout.includes('交叉核实')
+  && aiTimeout.includes('历史命中也要核对')
   && !aiTimeout.includes('自己写 Python 批量盘点')
   && aiTimeout.includes('不要为可修正的结构问题直接 ignore'),
   '超时状态默认指令没写清 xl 可选优先 + 自由发挥/不规定分工/结构修正重扫')

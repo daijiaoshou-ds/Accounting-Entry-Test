@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import os
 import re
+import json
+import subprocess
 import sys
 import tempfile
 import zipfile
@@ -72,7 +74,7 @@ def _stale_dimension(path: Path) -> None:
     os.replace(temp, path)
 
 
-def _brief(scan: dict, files: list[Path], tmp: Path) -> dict:
+def _brief(scan: dict, files: list[Path], tmp: Path, library=None) -> dict:
     plan = {
         "scan": scan,
         "files": [{"name": p.name, "path": str(p), "bytes": p.stat().st_size} for p in files],
@@ -80,7 +82,7 @@ def _brief(scan: dict, files: list[Path], tmp: Path) -> dict:
         "task": "task_complex", "task_name": "复杂接入回归",
         "batch": "b_complex", "dir": str(tmp),
     }
-    return J.build_brief(plan, GATES, library=J.IntakeLibrary(tmp / "empty_library"))
+    return J.build_brief(plan, GATES, library=library or J.IntakeLibrary(tmp / "empty_library"))
 
 
 def _groups_for(scan: dict, selections: dict[str, tuple[str, dict]]) -> list[dict]:
@@ -226,6 +228,10 @@ def check_preamble_rows_and_account() -> None:
               and mapping.get("expense") == "借方发生额"
               and mapping.get("tx_date") == "交易时间",
               f"老格式民生流水建议不对：{mapping}")
+        check(mapping.get("summary") == "客户附言"
+              and mapping.get("counterparty") == "对方账号名称"
+              and mapping.get("serial_no") == "交易流水号",
+              f"老格式流水的客户附言/户名/真流水号没自动建议：{mapping}")
         check((bg.get("account") or {}).get("by_sheet") is True
               and (bg.get("account") or {}).get("values") == ["660880601"],
               f"brief 没说明账号逐表取：{bg.get('account')}")
@@ -331,8 +337,15 @@ def check_two_row_header() -> None:
               and mapping.get("account") == "本方账号"
               and mapping.get("tx_date") == "记账日期",
               f"两层表头认列不对：{mapping}")
-        # 账户明细编号列才是真实流水号（凭证号整列为空）；AI 可按真列改名
-        mapping["serial_no"] = "账户明细编号-交易流水号"
+        check(mapping.get("serial_no") == "账户明细编号-交易流水号"
+              and mapping.get("summary") == "摘要",
+              f"两层表头该优先真流水号、摘要同覆盖率保留摘要：{mapping}")
+        stats = group.get("column_stats") or {}
+        check(stats.get("rows") == 3
+              and (stats.get("nonblank") or {}).get("账户明细编号-交易流水号") == 3
+              and (stats.get("nonblank") or {}).get("凭证号") == 0
+              and (stats.get("nonblank") or {}).get("企业流水号") == 0,
+              f"两层表头组的扫描非空计数不对（应跳过空月）：{stats}")
         table, report, groups = _load_bank(scan, files, {group["id"]: ("bank", mapping)})
         result = V.verify({"groups": groups}, requirements=REQ)
         check(result["ok"] and not result["warnings"] and not result["errors"],
@@ -506,12 +519,84 @@ def check_ambiguous_account_still_warns() -> None:
               f"歧义账号不该被自动配成标题区合成列：{bank}")
 
 
+def check_optional_suggestion_quality() -> None:
+    """可选字段建议：摘要看样本非空率、流水号优先真交易流水、客户附言/对方户名认得出。"""
+    print("\n=== 可选字段建议：非空率裁决摘要，真流水号优先于凭证号 ===")
+    cols = [
+        "交易账户", "对方户名", "交易金额", "贷方发生额", "借方发生额", "记账日期",
+        "交易方向", "用途", "摘要", "流水号", "记账凭证号",
+    ]
+    with tempfile.TemporaryDirectory() as tmp_text:
+        tmp = Path(tmp_text)
+        book = tmp / "民生新格式.xlsx"
+        rows = [
+            ["660880601", "客户甲", 100.0, 100.0, 0, "2025-06-02", "收入", "货款", "货款", "S1", None],
+            ["660880601", "客户乙", -10.0, 0, 10.0, "2025-06-03", "支出", "设计费", "设计费", "S2", None],
+            ["660880601", "客户丙", -20.0, 0, 20.0, "2025-06-04", "支出", "设计费", "设计费", "S3", None],
+            ["660880601", "客户丁", -30.0, 0, 30.0, "2025-06-05", "支出", "服务费", None, "S4", None],
+            ["660880601", None, 0.03, 0.03, 0, "2025-06-21", "收入", "结息", None, "S5", None],
+        ]
+        _make_book(book, {"交易明细": [cols, *rows]})
+        scan = J.scan([book])
+        group = scan["groups"][0]
+        stats = group.get("column_stats") or {}
+        check(stats.get("rows") == 5
+              and (stats.get("nonblank") or {}).get("用途") == 5
+              and (stats.get("nonblank") or {}).get("摘要") == 3
+              and (stats.get("nonblank") or {}).get("记账凭证号") == 0,
+              f"扫描窗口逐列非空计数不对：{stats}")
+        brief = _brief(scan, [book], tmp)
+        bg = brief["groups"][0]
+        bank = bg["suggestions"].get("bank") or {}
+        mapping = dict(bank.get("mapping") or {})
+        check(not bank.get("missing")
+              and mapping.get("summary") == "用途"
+              and mapping.get("serial_no") == "流水号",
+              f"摘要没按样本非空率选用途，或流水号选错：{mapping}")
+        check((bg.get("column_stats") or {}).get("rows") == 5
+              and "不代表全表" in str(brief.get("column_stats_note", "")),
+              f"brief 没带上样本非空计数或把它说成全表统计：{bg.get('column_stats')}")
+
+        # CLI map（页面自动建议走这里）吃同一份统计，得到同一建议；不传统计仍按列名。
+        cmd = [
+            sys.executable, "-X", "utf8", str(ROOT / "journal.py"), "map",
+            "--kind", "bank", "--columns", json.dumps(cols, ensure_ascii=False), "--pretty",
+        ]
+        env = {**os.environ, "JOURNAL_JOBS_DIR": str(tmp / "jobs"),
+               "JOURNAL_INTAKE_LIB": str(tmp / "no_library")}
+        plain = subprocess.run(cmd, cwd=str(ROOT), env=env, capture_output=True,
+                               text=True, encoding="utf-8")
+        plain_map = json.loads(plain.stdout) if plain.returncode == 0 else {}
+        check(plain.returncode == 0
+              and (plain_map.get("mapping") or {}).get("summary") == "摘要",
+              f"无统计时摘要应保留列名优先项：{plain.stderr[-300:]} {plain.stdout[:300]}")
+        with_stats = subprocess.run(
+            [*cmd, "--column-stats", json.dumps(stats, ensure_ascii=False)],
+            cwd=str(ROOT), env=env, capture_output=True, text=True, encoding="utf-8")
+        mapped = json.loads(with_stats.stdout) if with_stats.returncode == 0 else {}
+        check(with_stats.returncode == 0
+              and (mapped.get("mapping") or {}).get("summary") == "用途"
+              and (mapped.get("mapping") or {}).get("serial_no") == "流水号",
+              f"CLI map 没按扫描统计给建议：{with_stats.stderr[-300:]} {with_stats.stdout[:300]}")
+
+        # 历史确认映射仍优先于自动/统计建议；统计只做自动建议，不改沉淀的确认结果。
+        lib = J.IntakeLibrary(tmp / "lib")
+        lib.learn([{"kind": "bank", "columns": group["columns"], "mapping": {
+            **mapping, "summary": "摘要"}}], source="ai-confirmed")
+        stored_brief = _brief(scan, [book], tmp, library=lib)
+        stored_bank = (stored_brief["groups"][0].get("suggestions") or {}).get("bank") or {}
+        check(stored_bank.get("from_history") is True
+              and (stored_bank.get("mapping") or {}).get("summary") == "摘要",
+              f"历史确认映射被自动统计建议盖掉了：{stored_bank}")
+
+
 def main() -> int:
     check_stale_dimension()
     check_preamble_rows_and_account()
     check_two_row_header()
     check_multi_account_and_mixed_direction()
     check_ambiguous_account_still_warns()
+    check_optional_suggestion_quality()
     print("\n" + "=" * 70)
     if FAILS:
         print(f"❌ {len(FAILS)} 项失败：")

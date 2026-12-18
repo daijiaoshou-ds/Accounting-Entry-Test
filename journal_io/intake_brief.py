@@ -197,7 +197,8 @@ def build_brief(plan: Mapping[str, Any], gates: Mapping[str, Mapping[str, Sequen
             required = [str(key) for key in gate.get("required") or ()]
             suggested = library.suggest(
                 columns, spec.id, required,
-                account=account, direction=direction, party=party)
+                account=account, direction=direction, party=party,
+                stats=group.get("column_stats"))
             missing = [str(key) for key in (suggested.get("missing") or [])]
             total = len(required)
             matched = total - len(missing)
@@ -244,6 +245,7 @@ def build_brief(plan: Mapping[str, Any], gates: Mapping[str, Mapping[str, Sequen
             "suggestions": suggestions,
             "suggestions_omitted": omitted_kinds,
             "history": history,
+            "column_stats": group.get("column_stats") or {"rows": 0, "nonblank": {}},
             "account": account,
             "direction": direction,
             "party": party,
@@ -279,6 +281,8 @@ def build_brief(plan: Mapping[str, Any], gates: Mapping[str, Mapping[str, Sequen
         "workspace": {"kinds": workspace_kinds},
         "kinds": kinds_out,
         "field_catalog": catalog,
+        "column_stats_note": "groups[].column_stats 只统计扫描时读到的样例行"
+                             "（非空数/样例行数），用于初筛与建议映射，不代表全表完整率。",
         "groups": groups_out,
     }
 

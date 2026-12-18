@@ -805,7 +805,7 @@ export function createOps(settings, runner, notifier, tasks) {
    * `account` 是扫描在表头区找到的账号（`{value, label}`）：列里没有账号时，
    * 后端把映射落到保留列名 `账号(标题区)`，读表时兑现——否则门槛先把这组拒掉。
    */
-  async function mapRaw({ kind, columns, required, account, direction, party }, agent) {
+  async function mapRaw({ kind, columns, required, account, direction, party, column_stats }, agent) {
     const ctx = await ctxFor(agent)
     const args = ['map', '--kind', String(kind || ''),
                   '--columns', JSON.stringify(Array.isArray(columns) ? columns : [])]
@@ -821,6 +821,12 @@ export function createOps(settings, runner, notifier, tasks) {
     }
     if (party && typeof party === 'object' && party.income && party.expense) {
       args.push('--party', JSON.stringify(party))
+    }
+    // 扫描窗口里的逐列非空计数：只让摘要/流水号等可选列的建议更贴近原表；
+    // 校验与读表仍只认最终提交的 kind + mapping，不依赖这份提示。
+    if (column_stats && typeof column_stats === 'object'
+        && column_stats.nonblank && typeof column_stats.nonblank === 'object') {
+      args.push('--column-stats', JSON.stringify(column_stats))
     }
     return call(ctx, args, 60_000)
   }

@@ -452,12 +452,13 @@ def cmd_map(args) -> Dict[str, Any]:
         required = tuple(raw) if isinstance(raw, list) else (str(raw),)
     direction = _json_arg(getattr(args, "direction", ""))
     party = _json_arg(getattr(args, "party", ""))
+    stats = _json_arg(getattr(args, "column_stats", ""))
     # 列里没有账号但扫描在表头区找到了 → 落保留列名；单金额列 → 折算列；
     # 付款人/收款人两列 + 方向 → 按方向取交易方。与 brief 的建议同一套规则。
     value = journal_io.mapping_with_hints(
         columns, kind, required,
         account=_account_hint(getattr(args, "account", "")),
-        direction=direction, party=party)
+        direction=direction, party=party, stats=stats)
     sources = value.pop("sources", {})
     bank_kind = journal_io.kinds.reader_of(kind) == "bank"
     label_of = (journal_io.bank_labels
@@ -1100,6 +1101,9 @@ def build_parser() -> argparse.ArgumentParser:
     mp.add_argument("--party", default="",
                     help="按方向取交易方的两列（JSON {by,income,expense}）："
                          "映射落到保留列名 对方名称(按方向)")
+    mp.add_argument("--column-stats", default="",
+                    help="扫描窗口内逐列非空计数（JSON {rows,nonblank}）："
+                         "只用于摘要/流水号等可选列的建议裁决，不读文件")
     mp.add_argument("--pretty", action="store_true")
 
     vv = sub.add_parser("verify", help="字段组校验：契约 + 试读（同源读表采样，不写盘）")
