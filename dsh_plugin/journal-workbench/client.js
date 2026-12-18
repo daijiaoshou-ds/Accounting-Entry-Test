@@ -3824,13 +3824,25 @@ window.__ModuleLoader__.load({
 
       const promptTextOf = () => aiPrompt || [
         `工作区「${task?.name || task?.id}」（${task?.id}）新上传了一批资料（批次 ${aiBatch}，目录 ${aiDir}）。`,
-        '若工具列表里还没有 journal_intake_brief / journal_intake_submit，先调用 '
+        '若工具列表里还没有 journal_intake_brief / journal_intake_rescan / journal_intake_submit，先调用 '
           + 'journal_load(group="intake") 加载 AI 上传所需工具（只影响当前会话）。',
-        "请用 journal_intake_brief 拿字段组、字段契约和建议映射；需要时可自己读目录里的原始文件"
-          + "（任何工具都行）。判断每组的 kind（ledger/bank/purchase/ignore）并配好 mapping，"
-          + "再用 journal_intake_submit 提交。",
-        "只提交草稿，不要改工作区/不要调用保存；用户在页面上点「加入工作区」。",
-        "契约表达不了、缺必须字段或表头不自洽的，说明原因并保留问题，不要硬配。",
+        "先用 journal_intake_brief 拿字段组、字段契约和建议映射，判断每组的 kind"
+          + "（ledger/bank/purchase/ignore）并配好 mapping，再用 journal_intake_submit 提交。",
+        "探查原始表格的优先级（按实际需要灵活组合，不要当成硬门槛）："
+          + "① 首选当前会话可用的 xl_* 工具（dsh-excel-use 是可选的第三方插件；工具表里有 xl_load "
+          + "就先用它加载 xl 系列，没装或调用不了就跳过，不影响流程）；实际探查常把 xl 工具和 "
+          + "Python/openpyxl、pandas 一起用——xl 看单个工作簿的结构、表头和样例，自己写 Python "
+          + "批量盘点多文件/多 sheet、统计类型、空值、符号和边界；"
+          + "② xl 不可用或不够时，用 journal_inspect 等现成读表工具；"
+          + "③ 仍不够再完全自己写 openpyxl 等读。任何方式都可以读批次目录里的原件；"
+          + "但不要直接改原件或绕过插件校验改草稿。",
+        "如果 brief 的表头/列不可信（如 confident=false、只有一列、缺建议、warning 或解析失败），"
+          + "先核实原始文件；若只是表头行或表头层数识别不对，用 journal_intake_rescan 提交"
+          + "该表的 header_row / header_rows 修正，再用它返回的新 brief 配映射和提交，"
+          + "不要为可修正的结构问题直接 ignore。",
+        "只提交草稿，不要改工作区/不要调用保存；提交成功后提醒用户回到审计工作台该工作区的"
+          + "「AI 上传」页确认方案并点「加入工作区」。确认契约确实表达不了、源数据缺失，"
+          + "或修正结构后仍不自洽的，再标为 ignore 并在 note 里写清核实的依据；不要硬配错列。",
       ].join("\n")
 
       const askAi = useCallback(async () => {

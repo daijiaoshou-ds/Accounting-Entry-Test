@@ -52,15 +52,15 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 ## 工具按需加载（省上下文）
 
 插件在 DSH 根工具表里只常驻一个 `journal_load`（与 Excel Use 的 `xl_load` 同一思路），
-**不把 10 个 `journal_*` 的完整 schema 默认注入每个会话**。需要审计能力时调用它，
+**不把 11 个 `journal_*` 的完整 schema 默认注入每个会话**。需要审计能力时调用它，
 它才把对应分组的工具注册进**调用者自己的 agent scope**，别的会话看不见：
 
 | `group` | 加载的工具 | 用在什么时候 |
 |---|---|---|
-| `intake` | `journal_intake_brief`、`journal_intake_submit` | AI 上传资料出字段方案 |
+| `intake` | `journal_intake_brief`、`journal_intake_rescan`、`journal_intake_submit` | AI 上传资料：拿字段组 → 必要时按核实结果修正表头重扫 → 交字段方案 |
 | `review` | `journal_next`、`journal_todos`、`journal_submit`、`journal_report`、`journal_lessons`、`journal_features` | 复核会话看进度/待办、交结论、记经验、汇报 |
 | `workflow` | `journal_features`、`journal_inspect`、`journal_start`、`journal_next`、`journal_todos`、`journal_submit`、`journal_report`、`journal_lessons` | 从读表、起功能一路干到复核汇报（除 intake 外的 8 个） |
-| `all`（默认） | 全部 10 个 | 不确定会用到哪组，或自己要在对话里走完整条链 |
+| `all`（默认） | 全部 11 个 | 不确定会用到哪组，或自己要在对话里走完整条链 |
 
 同一会话重复调用或交叉加载不同分组不会重复注册；工具只在当前进程的本会话有效，
 agent 销毁或插件卸载时回收。**重启、新建会话或后续调用报未知工具时，再调一次
@@ -236,7 +236,7 @@ agent 销毁或插件卸载时回收。**重启、新建会话或后续调用报
 
 ## 工具
 
-`journal_load` 加载后的 10 个工具（分组见上表）：
+`journal_load` 加载后的 11 个工具（分组见上表，`journal_intake_*` 详见下面 AI 上传说明）：
 
 | 工具 | 什么时候用 |
 |---|---|
@@ -248,6 +248,20 @@ agent 销毁或插件卸载时回收。**重启、新建会话或后续调用报
 | `journal_submit` | 交一批结论（或 `waive` 不改），然后后台继续 |
 | `journal_report` | 结果摘要（清洗/现金流：改判 / 确认 / 弃权 / 未复核；entry_test：误报 / 保留 / 疑似 / 未复核）+ 产物路径 |
 | `journal_lessons` | 把这次复核的"怎么判"追加进 `_storage_jobs/.lessons/<功能>.md`（会话没有文件工具时也能写） |
+
+**AI 上传的探查优先级与纠错**：叫醒消息、页面可复制指令和工具说明都引导 AI
+灵活组合工具，不是硬门槛。探查原始表格优先用当前会话可用的 `xl_load` / `xl_*`
+（`dsh-excel-use` 是可选的，外部用户没装或调用不了就直接跳过）；实际常用
+**xl 工具 + Python/openpyxl/pandas 一起用**：xl 看单个工作簿的结构、表头和样例，
+openpyxl/pandas 批量盘点多文件、多 sheet、类型、空值、符号与边界。xl 不可用或不够时
+用 `journal_inspect` 等只读工具，仍不够再完全自己写 openpyxl。读取原件自由，
+但不得直接改原件或绕过校验改草稿。自动扫描表头行/层数明显不对（`confident=false`、
+只有一列、缺建议、warning、解析失败）时，先核实原始文件，再用 `journal_intake_rescan`
+只提交本批已扫描表的 `header_row`（0 基）/ `header_rows`；它只重扫本批上传副本并返回新
+brief，AI 必须按新 `group_id` 和列名再 `journal_intake_submit`，不能为可修正问题直接
+`ignore`。`{}` 恢复自动识别；`proposed` 后拒绝重扫；修正记录进草稿并在最终提案里保留
+`scan_overrides` 供审计。契约确实表达不了、源数据缺失或重扫后仍不自洽才 ignore，且 note
+要写核实的依据；保存仍只走用户在页面点「加入工作区」。
 
 **复核的粒度是"业务等价组"不是"张"**（清洗/现金流的桶复核位）：同一科目组合、摘要去掉
 数字后相同的凭证被引擎压成一组、判一次抄全组，复核也按组问——一条待办带「张数」「样张」，

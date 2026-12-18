@@ -357,10 +357,17 @@ const run = async () => {
   const promptText = notifyCalls[0]?.[2] || ''
   check(promptText.includes('AI 上传测试') && promptText.includes(opened.batch)
     && promptText.includes('journal_load(group="intake")')
-    && promptText.includes('journal_intake_brief') && promptText.includes('journal_intake_submit')
+    && promptText.includes('journal_intake_brief') && promptText.includes('journal_intake_rescan')
+    && promptText.includes('journal_intake_submit')
     && promptText.includes('不要改工作区') && promptText.includes(opened.dir)
     && promptText.includes('加入工作区'),
   `ask prompt 缺关键信息：${promptText}`)
+  check(promptText.includes('xl_*') && promptText.includes('dsh-excel-use')
+    && promptText.includes('可选') && promptText.includes('跳过') && promptText.includes('不影响流程')
+    && promptText.includes('一起用') && promptText.includes('灵活组合')
+    && promptText.includes('不要当成硬门槛') && promptText.includes('openpyxl')
+    && promptText.includes('不要为可修正的结构问题直接 ignore'),
+  `ask prompt 没写清 xl 可选优先、与 openpyxl 配合及重扫纠错：${promptText}`)
   draft = await intake.state(null, { task: aiTask.id, batch: opened.batch })
   check(draft.status === 'analyzing' && draft.asked_at, 'ask 后草稿状态不对')
   wakeResult = false
@@ -373,12 +380,19 @@ const run = async () => {
   // 工具注册：新工具在列表里，journal_submit 未被改动
   const tools = createTools(ops, intake)
   const toolNames = tools.map((tool) => tool.name)
-  check(toolNames.includes('journal_intake_brief') && toolNames.includes('journal_intake_submit'),
+  check(toolNames.includes('journal_intake_brief') && toolNames.includes('journal_intake_rescan')
+    && toolNames.includes('journal_intake_submit'),
     `新工具没注册：${toolNames}`)
   check(toolNames.includes('journal_submit'), 'journal_submit 不该被拿掉')
   const libBeforeSubmit = existsSync(libraryFile()) ? readFileSync(libraryFile(), 'utf8') : ''
   const briefTool = tools.find((tool) => tool.name === 'journal_intake_brief')
+  const rescanTool = tools.find((tool) => tool.name === 'journal_intake_rescan')
   const submitTool = tools.find((tool) => tool.name === 'journal_intake_submit')
+  check(String(briefTool?.description || '').includes('xl_*')
+    && String(briefTool?.description || '').includes('journal_intake_rescan')
+    && String(rescanTool?.description || '').includes('journal_intake_submit')
+    && String(submitTool?.description || '').includes('journal_intake_rescan'),
+  'intake 工具说明没把优先 xl/配合 openpyxl/结构不对先重扫讲清')
 
   // submit 校验失败：不写 proposal、不改库；返回逐组错误
   const submitRaw = async (groups) => {

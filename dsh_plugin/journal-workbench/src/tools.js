@@ -1,5 +1,5 @@
 /**
- * 10 个 journal_* 工具 + 一个按需加载器 journal_load。
+ * 11 个 journal_* 工具 + 一个按需加载器 journal_load。
  *
  * 工具不直接全量注册到 DSH 根作用域：插件常驻的只有 journal_load，它只把指定
  * 分组的工具注册进**调用者自己的 agent scope**。否则任何会话（包括根本不碰
@@ -74,9 +74,14 @@ export function createTools(ops, intake) {
         + 'header_row_1based 是 Excel 行号（1 基），warnings 里的「第 N 行」也是 1 基。'
         + 'suggestions 只给必须字段基本对得上的 kind（含 confidence / missing），其余在 '
         + 'suggestions_omitted；mapping 可以指向保留合成列（不在 columns 里），'
-        + '依据见该 suggestion 的 synthetic 与 sources。拿到后可自由读批次目录里的原始文件'
-        + '（用任何工具），判断每组 kind 并配 mapping，然后用 journal_intake_submit 提交。'
-        + '只读，不改工作区。',
+        + '依据见该 suggestion 的 synthetic 与 sources。拿到后可自由核实批次目录原始文件：'
+        + '探查表格优先用当前会话可用的 xl_* 工具（dsh-excel-use 是可选的；工具表有 xl_load '
+        + '可先加载，没装或不可用就跳过），实际常与 Python/openpyxl、pandas 配合：xl 看结构/'
+        + '表头/样例，openpyxl 批量盘点多文件、类型、空值、符号与边界；xl 不可用或不够时可用 '
+        + 'journal_inspect 等，仍不够再完全自己写 openpyxl。灵活组合，不是硬门槛。'
+        + '遇到 confident=false、只有一列、缺建议、警告/解析失败等可疑组先核实原表；'
+        + '若只是表头行/层数识别不对，用 journal_intake_rescan 修正重扫，不要直接 ignore。'
+        + '判断每组 kind 并配 mapping 后用 journal_intake_submit 提交。只读，不改工作区。',
       parameters: {
         type: 'object',
         properties: {
@@ -93,6 +98,45 @@ export function createTools(ops, intake) {
     }),
 
     textTool({
+      name: 'journal_intake_rescan',
+      description: '核实原表后修正本批 AI 上传的表头识别：按 overrides 重扫本批上传副本，'
+        + '不改原始文件/不写工作区/不改任务。只接受本批扫描到的表；overrides 形状：'
+        + '{"文件名!sheet名":{"header_row":0基整数,"header_rows":表头占几行}}，'
+        + 'CSV 等无 sheet 名时键只用文件名；header_row 是 0 基的起始行，'
+        + 'header_rows 缺省 1（父列下再分借贷子列的双层表头给 2）。传 {} 清空修正、恢复自动识别。'
+        + '只在 xl/openpyxl/journal 等核实发现自动表头行或层数不对时调用，不要凭猜测试探；'
+        + '成功返回 rescanned=true、scan_overrides 和重扫后的完整 brief（新 group_id/columns/'
+        + 'suggestions），之后必须按新的 group_id 和列名重新配 mapping 再 journal_intake_submit。'
+        + '已提交待确认（proposed）的批次不能再重扫。',
+      parameters: {
+        type: 'object',
+        properties: {
+          task: { type: 'string', description: '工作区 id（task_…）' },
+          batch: { type: 'string', description: 'AI 上传批次号（b_…）' },
+          overrides: {
+            type: 'object',
+            description: '按「文件名!sheet名」给表头修正；只用本批扫描到的表作键，{} 恢复自动识别',
+            additionalProperties: {
+              type: 'object',
+              properties: {
+                header_row: { type: 'integer', minimum: 0, description: '表头起始行（0 基；Excel 第 1 行传 0）' },
+                header_rows: { type: 'integer', minimum: 1, maximum: 10, description: '表头占几行，默认 1；双层表头给 2' },
+              },
+              required: ['header_row'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['task', 'batch', 'overrides'],
+        additionalProperties: false,
+      },
+    }, async (args, agent) => {
+      if (!intake) throw new Error('AI 上传模块未加载')
+      const value = await intake.rescan(agent, args)
+      return JSON.stringify(value)
+    }),
+
+    textTool({
       name: 'journal_intake_submit',
       description: '提交 AI 上传批次的字段配置草稿（不是 journal_submit：不碰复核待办、'
         + '不推进任何运行、不保存工作区）。groups 必须覆盖扫描出的全部 group_id，每组一条：'
@@ -100,6 +144,8 @@ export function createTools(ops, intake) {
         + '该组真实列名，或 brief suggestions 里的 synthetic 保留合成列，如 收入金额(折算)、'
         + '账号(标题区)、对方名称(按方向)，来源见 suggestions[kind].sources；'
         + '必须字段来自 brief 的 kinds[].fields.required）；ignore 不需要 mapping。'
+        + '若 rejected 的 columns 明显小于原表真实列、或报金额解析失败源于表头层数不对，'
+        + '先用 journal_intake_rescan 修正并拿新 brief，不要将可修复的结构问题直接 ignore 或硬配。'
         + '校验通过只写草稿（status=proposed），等用户在页面点「加入工作区」；'
         + '校验不过返回 {"ok":false,"rejected":[{group_id,field?,code,message,columns?,allowed_kinds?}]}，'
         + '按错误改完再交。不改工作区、不写文件副本。',
@@ -280,11 +326,11 @@ export function createTools(ops, intake) {
  * 工具的按用途分组（组间可以有交集：journal_features、复核工具在 review 与
  * workflow 都会出现；同一 agent 重复加载只登记一次）。
  *
- * intake 是 AI 上传专用的两个工具；review 是叫醒后的复核会话真正要用的那一组；
+ * intake 是 AI 上传专用的三个工具；review 是叫醒后的复核会话真正要用的那一组；
  * workflow 是从读表/起功能一路干到复核、汇报的完整操作（不含 intake）。
  */
 const TOOL_GROUPS = {
-  intake: ['journal_intake_brief', 'journal_intake_submit'],
+  intake: ['journal_intake_brief', 'journal_intake_rescan', 'journal_intake_submit'],
   review: [
     'journal_next', 'journal_todos', 'journal_submit', 'journal_report',
     'journal_lessons', 'journal_features',
@@ -338,10 +384,10 @@ export function createToolLoader(ops, intake) {
           type: 'string',
           enum: ['all', 'intake', 'review', 'workflow'],
           description: '要加载哪一组，默认 all。'
-            + 'intake＝AI 上传字段方案（journal_intake_brief、journal_intake_submit）；'
+            + 'intake＝AI 上传字段方案（journal_intake_brief、journal_intake_rescan、journal_intake_submit）；'
             + 'review＝复核会话（journal_next、journal_todos、journal_submit、journal_report、journal_lessons、journal_features）；'
             + 'workflow＝从读表、起功能到复核汇报的完整操作（除 intake 外的 8 个）；'
-            + 'all＝全部 10 个。',
+            + 'all＝全部 11 个。',
         },
       },
       additionalProperties: false,

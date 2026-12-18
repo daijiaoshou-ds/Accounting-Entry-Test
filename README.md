@@ -302,9 +302,13 @@ journal export  <run_id> --dest 输出目录
 
 **AI 上传**：工作区「资料」区另有一个「AI 上传」入口：整批上传文件（不用先选类型）→
 页面扫描结构 → 让 AI 配置 → AI 会话用 `journal_intake_brief` 拿字段组/契约/建议映射，
-用 `journal_intake_submit` 交草稿（只写上传目录里的 `.intake.json`，不写工作区）→
+发现表头行/层数识别不对时用 `journal_intake_rescan` 提交受限的 `header_row` / `header_rows`
+修正并重扫（只改本批上传副本的扫描计划，不改原件），拿新 brief 后再用
+`journal_intake_submit` 交草稿（只写上传目录里的 `.intake.json`，不写工作区）→
 页面按草稿预填，人在组卡里确认/调整后点「加入工作区」才走正常的保存。AI 读文件不强制
-用我们的工具；校验仍走同一套门槛与试读（`journal verify`），草稿、被驳回提交、忽略组都不进
+用我们的工具：探查表格优先用可选的 `dsh-excel-use`（`xl_*`），常与本机 Python/openpyxl
+配合做批量统计，不装或不可用时退回 journal 只读工具或自己写 openpyxl；优先级是引导不是硬门槛。
+校验仍走同一套门槛与试读（`journal verify`），草稿、被驳回提交、忽略组都不进
 沉淀库。配置期间可以切去看 AI 会话；再回工作区时首页会列出未完成的 AI 批次，点「查看方案 / 继续」
 从草稿原样接上（页面重开、换视图也不会丢）。
 `brief` 的 `sheets` 同时带 0 基 `header_row` 和 Excel 行号 `header_row_1based`；`suggestions`
@@ -318,7 +322,8 @@ journal export  <run_id> --dest 输出目录
 不再满足下游依赖，重新起跑会用新配置新建运行。命令行/agent 侧对应：
 `journal verify <plan.json>`、`journal intake-brief <plan.json>`、
 `journal intake-lib [--forget-header …] [--forget-word bank:列名]`；
-agent 工具为 `journal_intake_brief` / `journal_intake_submit`（与 `journal_submit` 无关）。
+agent 工具为 `journal_intake_brief` / `journal_intake_rescan` / `journal_intake_submit`
+（与 `journal_submit` 无关）。
 
 ### 序时账清洗
 

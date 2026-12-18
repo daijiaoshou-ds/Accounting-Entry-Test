@@ -2,10 +2,10 @@
  * journal 工具按需加载的测试（对应 Excel Use 的 xl_load 模式）。
  *
  * 钉住的事：
- *   ① 只有 journal_load 常驻根工具表，10 个 journal_* 不默认全量注册；
+ *   ① 只有 journal_load 常驻根工具表，11 个 journal_* 不默认全量注册；
  *   ② 加载只注册进调用者自己的 agent scope，别的 agent 看不到、拿不到；
- *   ③ 分组正确：intake 只给两个上传工具、review 只给复核所需六个、workflow 八个；
- *   ④ 同 agent 重复调用/交叉分组不重复注册，缺的只补一次；all 最终十个齐全；
+ *   ③ 分组正确：intake 只给三个上传工具、review 只给复核所需六个、workflow 八个；
+ *   ④ 同 agent 重复调用/交叉分组不重复注册，缺的只补一次；all 最终十一个齐全；
  *   ⑤ agent 销毁可 forget、插件卸载可 disposeAll，之后还能重新加载；
  *   ⑥ 某个工具注册失败不拖垮其余，也不把它记成已加载（可重试）；
  *   ⑦ 非法分组/没有 agent 工具注册能力返回明确的失败文本；
@@ -19,11 +19,11 @@ const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 
 const ALL_NAMES = [
-  'journal_features', 'journal_inspect', 'journal_intake_brief', 'journal_intake_submit',
-  'journal_start', 'journal_next', 'journal_todos', 'journal_lessons', 'journal_submit',
-  'journal_report',
+  'journal_features', 'journal_inspect', 'journal_intake_brief', 'journal_intake_rescan',
+  'journal_intake_submit', 'journal_start', 'journal_next', 'journal_todos',
+  'journal_lessons', 'journal_submit', 'journal_report',
 ]
-const INTAKE = ['journal_intake_brief', 'journal_intake_submit']
+const INTAKE = ['journal_intake_brief', 'journal_intake_rescan', 'journal_intake_submit']
 const REVIEW = [
   'journal_next', 'journal_todos', 'journal_submit', 'journal_report',
   'journal_lessons', 'journal_features',
@@ -39,6 +39,7 @@ const ops = new Proxy({}, {
 })
 const intake = {
   brief: async () => ({ ok: true, from: 'fake-intake' }),
+  rescan: async (agent, args) => ({ ok: true, rescanned: true, overrides: args.overrides }),
   submit: async () => ({ ok: true }),
 }
 
@@ -70,8 +71,8 @@ const wire = (tool) => JSON.stringify({ name: tool.name, description: tool.descr
 
 // ── ① / ⑧ 工具目录与大小 ──────────────────────────────────────────────────
 const allTools = createTools(ops, intake)
-check(allTools.length === 10 && ALL_NAMES.every((name) => allTools.some((t) => t.name === name)),
-  `createTools 应仍产出全部 10 个实现，实际 ${allTools.map((t) => t.name)}`)
+check(allTools.length === 11 && ALL_NAMES.every((name) => allTools.some((t) => t.name === name)),
+  `createTools 应产出全部 11 个实现，实际 ${allTools.map((t) => t.name)}`)
 const allWireChars = allTools.reduce((sum, tool) => sum + wire(tool).length, 0)
 
 const toolset = createToolLoader(ops, intake)
@@ -109,16 +110,21 @@ check(a.registrations() === callsAfterFirst && a.registry.size === REVIEW.length
 check(out.includes('此前已加载') && out.includes('journal_submit'),
   `重复加载回执没说已经加载过：${out}`)
 
-// ── ② 另一个 agent 独立加载 intake，只拿上传两件套 ──────────────────────
+// ── ② 另一个 agent 独立加载 intake，只拿上传三件套 ──────────────────────
 out = await loader.execute({ group: 'intake' }, { agent: b.agent })
-check(b.registry.size === 2 && INTAKE.every((name) => b.registry.has(name)),
-  `B 加载 intake 应只有两个工具，实际 ${[...b.registry.keys()]}`)
+check(b.registry.size === 3 && INTAKE.every((name) => b.registry.has(name)),
+  `B 加载 intake 应只有三个工具，实际 ${[...b.registry.keys()]}`)
 check(a.registry.size === REVIEW.length && !a.registry.has('journal_intake_brief'),
   'B 加载 intake 不该把工具漏进 A 的 scope')
 const briefText = await b.registry.get('journal_intake_brief').execute(
   { task: 't', batch: 'b' }, { agent: b.agent })
 check(briefText === JSON.stringify({ ok: true, from: 'fake-intake' }),
   `journal_intake_brief 动态加载后执行结果不对：${briefText}`)
+const rescanText = await b.registry.get('journal_intake_rescan').execute(
+  { task: 't', batch: 'b', overrides: { 'x.xlsx!Sheet1': { header_row: 2 } } }, { agent: b.agent })
+check(JSON.parse(rescanText).rescanned === true
+  && JSON.parse(rescanText).overrides?.['x.xlsx!Sheet1']?.header_row === 2,
+`journal_intake_rescan 动态加载后执行结果不对：${rescanText}`)
 
 // ── ④ A 再加载 workflow：只补 inspect/start 两个缺的 ─────────────────────
 const beforeWorkflow = a.registrations()
@@ -133,9 +139,9 @@ check(a.registry.has('journal_intake_brief') === false, 'workflow 不该顺带�
 // ── ④ all 补齐全部，之后幂等 ─────────────────────────────────────────────
 out = await loader.execute({}, { agent: a.agent })
 check(a.registry.size === ALL_NAMES.length && ALL_NAMES.every((name) => a.registry.has(name)),
-  `A 加载 all 后应十个齐全，实际 ${[...a.registry.keys()]}`)
-check(a.registrations() === beforeWorkflow + 4,
-  `A 加载 all 应只再补 intake 两个，实际累计 ${a.registrations()}`)
+  `A 加载 all 后应十一个齐全，实际 ${[...a.registry.keys()]}`)
+check(a.registrations() === beforeWorkflow + 5,
+  `A 加载 all 应只再补 intake 三个，实际累计 ${a.registrations()}`)
 const afterAll = a.registrations()
 out = await loader.execute({ group: 'all' }, { agent: a.agent })
 check(a.registrations() === afterAll && out.includes('此前已加载'),
@@ -197,4 +203,4 @@ if (failures.length) {
   process.exit(1)
 }
 console.log(`✅ journal 工具按需加载：常驻仅 journal_load（${loaderWireChars} 字，全量 ${allWireChars} 字）；`
-  + 'intake=2 / review=6 / workflow=8 / all=10；agent 隔离、幂等、遗忘与回收、单点注册失败可重试')
+  + 'intake=3 / review=6 / workflow=8 / all=11；agent 隔离、幂等、遗忘与回收、单点注册失败可重试')
