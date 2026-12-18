@@ -1,9 +1,11 @@
-"""公司名称向量化：TF-IDF + Bigram + L2 归一化"""
+"""公司名称相似度：清洗 → 字符 bigram → TF-IDF → 余弦。
+
+只在「金额/日期已经过关、有多个候选」时作为择优信号。全量拟合一次，后续查询
+按已拟合词表的 IDF 计算向量；没见过的名称也能算，只是仅含词表内 bigram。
+"""
 import math
-import time
-from typing import List, Dict, Set
+from typing import Dict, List, Set
 import numpy as np
-from features.bank_match.matcher.utils.performance_logger import perf_logger
 
 
 # 无效词列表（用于清洗公司名称）
@@ -60,7 +62,6 @@ class NameVectorizer:
         if not unique_names:
             return
 
-        t0 = time.time()
         # 1. 清洗 + Bigram
         cleaned_names = [self._clean(n) for n in unique_names]
         name_bigrams: List[List[str]] = []
@@ -98,10 +99,6 @@ class NameVectorizer:
             if norm > 0:
                 vec = vec / norm
             self.vectors[orig_name] = vec
-        dt = time.time() - t0
-        if dt > 1.0:
-            perf_logger.info(f"    向量化耗时: {dt:.2f}s (名称数={len(unique_names)}, 词汇表={len(self.vocab)})")
-
     # ---------- 查询 ----------
 
     def get_vector(self, name: str) -> np.ndarray:

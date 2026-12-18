@@ -1,8 +1,10 @@
-"""匹配结果相似度筛选：用公司名称余弦相似度选出唯一解"""
-from typing import List, Tuple, Optional
-import numpy as np
+"""多个同金额候选之间，用公司名称相似度择优。
+
+调用方只把「金额、日期已经满足」的候选交进来；单候选时直接认定，只有多个候选
+且最高分低于阈值时才认为没有可信候选。没有客商信息时同样不筛，取第一个。
+"""
+from typing import List, Optional, Tuple
 from features.bank_match.matcher.utils.name_vectorizer import NameVectorizer
-from features.bank_match.matcher.utils.performance_logger import perf_logger
 
 # 相似度阈值：低于此值不认定匹配
 SIMILARITY_THRESHOLD = 0.6
@@ -35,10 +37,6 @@ def select_best_match(
 
     best_candidate = None
     best_score = -1.0
-
-    # 候选数较多时记录
-    if len(bank_candidates) > 20:
-        perf_logger.info(f"      select_best_match: {len(gl_parties)} GL客商 vs {len(bank_candidates)} 候选组")
 
     for candidate in bank_candidates:
         # 提取该候选解的所有 Bank 交易方
@@ -89,14 +87,9 @@ def _multi_level_similarity(
     bank_parties: List[str],
     vectorizer: NameVectorizer
 ) -> float:
-    """
-    多级余弦相似度计算
+    """对账上每个客商，在流水交易方中取最高余弦，再按账上客商数取平均。
 
-    对每个 GL 客商，与所有 Bank 交易方计算相似度，取 max。
-    然后求和。
-
-    实体数相同 → 倒挤分配（但不在这里处理，只返回总分）
-    实体数不同 → 不能倒挤的留空（体现在总分较低）
+    流水交易方更多不额外惩罚；没有账上客商时返回 0。
     """
     total_score = 0.0
 
@@ -108,64 +101,10 @@ def _multi_level_similarity(
                 max_sim = sim
         total_score += max_sim
 
-    # 归一化：除以 GL 客商数量，使得分数在 0~1 之间
-    # 但如果 Bank 实体更多，也不惩罚（按 Modify.md 的描述）
+    # 对 GL 客商数取平均，分数在 0~1；流水交易方更多不惩罚。
     if len(gl_parties) > 0:
         avg_score = total_score / len(gl_parties)
     else:
         avg_score = 0.0
 
     return avg_score
-
-
-def is_zero_similarity(gl_entry, bank_entry, vectorizer) -> bool:
-    """单候选1v1时检查：双方名称的余弦相似度是否恰好为0（完全无关的名字）"""
-    gl_parties = _extract_parties(gl_entry)
-    bank_party = getattr(bank_entry, 'counter_party', '') or getattr(bank_entry, 'customer_name', '')
-    if not gl_parties or not bank_party:
-        return False
-    for gp in gl_parties:
-        if vectorizer.cosine_similarity(gp, bank_party) > 0.0:
-            return False
-    return True
-
-
-def assign_counterparties(
-    gl_parties: List[str],
-    bank_parties: List[str],
-    vectorizer: NameVectorizer
-) -> List[Tuple[str, Optional[str], float]]:
-    """
-    分配：将 GL 客商一一对应到 Bank 交易方（倒挤/匹配）
-
-    返回: [(gl_party, assigned_bank_party, similarity), ...]
-    """
-    if not gl_parties or not bank_parties:
-        return [(p, None, 0.0) for p in gl_parties]
-
-    # 计算相似度矩阵
-    sim_matrix = np.zeros((len(gl_parties), len(bank_parties)))
-    for i, gp in enumerate(gl_parties):
-        for j, bp in enumerate(bank_parties):
-            sim_matrix[i, j] = vectorizer.cosine_similarity(gp, bp)
-
-    assigned_bank = set()
-    result = []
-
-    for i, gp in enumerate(gl_parties):
-        best_j = None
-        best_sim = -1.0
-        for j in range(len(bank_parties)):
-            if j in assigned_bank:
-                continue
-            if sim_matrix[i, j] > best_sim:
-                best_sim = sim_matrix[i, j]
-                best_j = j
-
-        if best_j is not None and best_sim >= SIMILARITY_THRESHOLD:
-            result.append((gp, bank_parties[best_j], best_sim))
-            assigned_bank.add(best_j)
-        else:
-            result.append((gp, None, best_sim if best_sim > 0 else 0.0))
-
-    return result

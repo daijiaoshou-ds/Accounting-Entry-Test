@@ -16,13 +16,14 @@
     7. test_contra.py         对方科目分析：候选筛选 + 决策翻译 + 真账导出一轮 —— 十几秒
     8. test_entry_test.py     会计分录测试 2.0：口径 + 四层检验 + 白名单 + 报告 —— 七秒
     9. test_review_paging.py  复核交互：分页只读 / note 校验 / 任务号解析      —— 几秒
-   10. test_bank_match.py     银行流水匹配：双文件 / 账户配对 / 复核 / 导出     —— 几秒
+   10. test_bank_matcher_core.py 匹配算法六阶段 + 公司名相似度              —— 秒级
+       test_bank_match.py     银行流水匹配：双文件 / 账户配对 / 复核 / 导出     —— 几秒
    11. test_review_verdict.py 复核分账：改判 vs 确认 vs 弃权 vs 未复核        —— 秒级
    12. test_nn_progress.py    模型识别的分批进度回调（要加载模型）           —— 二十秒
 
     改了分层/挪了目录 → 跑 1；改了 journal_io → 跑 2；改了 jobflow → 跑 3；
     改了任务的归属/配账 → 跑 4、5；改了现金流映射/判定 → 跑 6；
-    改了对方科目分析 → 跑 7；改了分录测试 → 跑 8；改了银行流水核对 → 跑 10。
+    改了对方科目分析 → 跑 7；改了分录测试 → 跑 8；改了银行流水核对算法 → 跑 10。
     插件那半边的链路另有 JS 测试：`node _dev/tests/test_bank_plugin.mjs`、
     `node _dev/tests/test_bank_sheets.mjs`（多文件多 sheet 的逐张确认）、
     `node _dev/tests/test_format_next.mjs` 与 `node _dev/tests/test_preview_cap.mjs`
@@ -33,8 +34,7 @@
     `node _dev/tests/test_open_fast.mjs`。
     环境管理（组件清单 / 真实占用 / 依赖阻断 / 托管边界 / pip 卸载与目录清理）在
     `node _dev/tests/test_env_manage.mjs`。
-    `bank_matcher/` 是匹配算法的旧单测，需要 pytest，默认 runner 不收集。
-（接口层的 test_flow_api 与真 HTTP 的 e2e_flow_http 依赖旧 api/，已随旧界面归档。）
+    （接口层的 test_flow_api 与真 HTTP 的 e2e_flow_http 依赖旧 api/，已随旧界面归档。）
 
 用法：
     ..\\.venv\\Scripts\\python.exe -X utf8 _dev\\tests\\run_all.py
@@ -83,6 +83,7 @@ ORDER = [
     # 会计分录测试：逻辑 + 真账跑一轮（打分 2s、导出 2.5s）
     "test_entry_test.py",
     # 银行流水匹配：双文件任务 / 账户配对 / 复核节点 / 导出 —— 秒级
+    "test_bank_matcher_core.py",
     "test_bank_match.py",
     # 复核交互：分页只读、note 校验、任务号解析 —— 合成任务，不跑模型
     "test_review_paging.py",

@@ -1,21 +1,19 @@
 # -*- coding: utf-8 -*-
-"""银行流水匹配 —— 把 journal_io 的两份表喂给既有引擎。
+"""银行流水匹配的边界层：标准资料 ↔ 算法标准列，外加账户配对、结果收集与复核候选。
 
-引擎（`features/bank_match/matcher/`）自己认列、自己清洗、自己分科目。接进 jobflow
-要做的是**边界上的三件事**，算法一行不改：
+`matcher/` 只认识标准列和已解析的日期；它不读 Excel、不猜表头、不做账户配对。
+本模块承担四件事：
 
-    ① 认列    把 journal_io / journal_io.bank 的映射翻成引擎的字段名，
-              不让引擎的 `FieldMapper` 再猜一遍（它和 journal_io 会给出不同答案）
-    ② 配对    哪份流水属于哪个「银行存款-XX」明细科目。引擎不做这件事；原
-              Streamlit 页面靠人一个个选。这里按账户列 → 文件名/账号关键字 →
-              唯一候选的顺序自动配，配不上的**报出来**，不悄悄全量乱配。
-    ③ 收结果  引擎按科目、按月份返回对象；这里落成行表（parquet）和 id 清单，
-              下游复核/导出只认 idx，不重新跑引擎。
+    ① 列适配   journal_io 认出的序时账 / 合并流水 → matcher 固定列名。
+    ② 配对    合并流水的一个账号单元 ↔ 一个「银行存款-XX」明细科目：
+              人工指定 / 账号台账 / 账号与科目名自动打分 / 文件名 / 消去法；
+              配不上的不猜，作为未配对流水报出来。
+    ③ 收结果  matcher 的领域对象 → matches / unmatched_* / gl 四张行表。
+    ④ 复核候选 未匹配流水在「同科目 + 同月 + 同方向」的剩余账里按可信度取前三。
 
-引擎的 `JournalEntry.idx / BankEntry.idx` 就是传进去那张表的 index。序时账保持
-原表 index（= 原 Excel 行号）；流水在合并多份文件时**重置成全局 idx**，再用
-`_file/_row` 两列记回是哪份文件的第几行——一张表里两套行号，混了就只有一份
-流水的行号可用。
+行号口径：`JournalEntry.idx / BankEntry.idx` 就是传入表的 index。序时账保留原表
+index（原 Excel 行号）；合并流水先重置为全局 `_idx`，再由 `_file/_row` 记回来源
+文件与文件内位置。下游复核 / 导出只认这些整数 idx。
 """
 
 from __future__ import annotations
@@ -28,25 +26,16 @@ import pandas as pd
 import journal_io
 from features.bank_match.matcher.core.matcher import ReconciliationEngine
 
-# 序时账：引擎要日期（月份分块）、凭证号（对方科目分析）、一级/明细科目、借贷。
-# 摘要与客商缺失不拦——前者只影响聚合层级，后者只影响相似度排序。
+# 序时账至少要有：日期（月份分块）、科目（分户与方向）、借贷。凭证号用于对方科目
+# 分析；摘要与客商缺失不拦——前者只影响聚合层级，后者只影响相似度排序。
 REQUIRES = ("voucher_id", "date", "subject_l1", "debit", "credit")
 
 # 银行流水：与 `journal_io.BANK_REQUIRED` 同一份口径
 BANK_REQUIRES = journal_io.BANK_REQUIRED
 
-# 引擎字段名（`FieldMapper` 的 key）→ 我们喂进去的列名。两边都写死在这里，
-# 引擎换字段名时只改这一张表。
-JOURNAL_MAP: Dict[str, str] = {
-    "entry_date": "entry_date",
-    "voucher_no": "voucher_no",
-    "abstract": "abstract",
-    "level1_account": "level1_account",
-    "detail_account": "detail_account",
-    "debit": "debit",
-    "credit": "credit",
-    "customer_name": "customer_name",
-}
+# `journal_frame` 直接产出 matcher 的固定序时账列名。
+
+# 合并流水的规范列名 → matcher 的固定流水列名；只在送进引擎前改这一处。
 BANK_MAP: Dict[str, str] = {
     "tx_date": "date",
     "counter_party": "party",
@@ -89,8 +78,8 @@ def _party_column(journal) -> pd.Series:
     return party
 
 
-def journal_frame(journal) -> Tuple[pd.DataFrame, Dict[str, str]]:
-    """序时账 → 引擎字段表（index 保持原表行号）。"""
+def journal_frame(journal) -> pd.DataFrame:
+    """序时账 → matcher 固定列名（index 保持原表行号）。"""
     frame = pd.DataFrame(index=journal.df.index)
     frame["entry_date"] = journal.dates("date")
     frame["voucher_no"] = journal.keys("voucher_id")
@@ -100,14 +89,14 @@ def journal_frame(journal) -> Tuple[pd.DataFrame, Dict[str, str]]:
     frame["debit"] = journal.money("debit")
     frame["credit"] = journal.money("credit")
     frame["customer_name"] = _party_column(journal)
-    return frame, dict(JOURNAL_MAP)
+    return frame
 
 
 def bank_accounts(journal_frame_: pd.DataFrame) -> List[str]:
     """序时账里的「银行存款」明细科目（引擎按它分账）。
 
     `明细科目` 为空时引擎用「未分类」；这里必须用同一个名字，否则
-    `run(detail_account=…)` 找不到这一组，结果会静默是空的。
+    `match_account(…)` 找不到这一组，结果会静默是空的。
     """
     mask = journal_frame_["level1_account"].astype(str).str.contains("银行存款", na=False)
     names = (journal_frame_.loc[mask, "detail_account"]
@@ -388,42 +377,33 @@ def _account_bank_frame(bank_table: pd.DataFrame, idxs: Iterable[int]) -> pd.Dat
     return part
 
 
-def open_matcher(journal_frame_: pd.DataFrame, journal_map: Dict[str, str],
-                 *, tol: float = 0.01, date_window_days: int = 31
-                 ) -> ReconciliationEngine:
+def open_matcher(journal_frame_: pd.DataFrame, *, tol: float = 0.01,
+                 date_window_days: int = 31) -> ReconciliationEngine:
     """建一个引擎，**一份序时账只喂一次**。
 
-    引擎按明细科目调 `run(detail_account=…)`，每次换一份流水子集；序时账的
-    对方科目分析与清洗和流水无关，引擎内部会缓存。一个科目建一个引擎的话，
-    15 个科目就要把同一本账分析 15 遍（真账 1.1 万行实测 22 秒，缓存后 2 秒）。
+    `ReconciliationEngine` 在构造时完成对方科目分析和序时账清洗；之后
+    `match_account(科目, 该科目流水)` 可反复调用，不会重做序时账这一段。
     """
-    matcher = ReconciliationEngine(tol=tol, date_window_days=date_window_days)
-    matcher.load_journal(journal_frame_, manual_map=journal_map)
-    return matcher
+    return ReconciliationEngine(
+        journal_frame_, tol=tol, date_window_days=date_window_days
+    )
 
 
 def run_account(matcher: ReconciliationEngine, bank_table: pd.DataFrame,
                 account: str, bank_idxs: Iterable[int]) -> Dict[str, Any]:
-    """跑一个明细科目，把引擎结果摊成 id + 对象。
+    """用指定明细科目的流水子集核对本科目，返回 id + 领域对象。
 
-    引擎按「月份 × 收支」分块；没有流水的块里，序时账全部进 unmatched_gl。
-    流水在"账上没有该月/该方向"时引擎根本看不到——这些在后面按
-    「全部流水 − 出现过的流水」补出来，不能指望结果里会有。
+    块内没配上的流水由引擎放进 unmatched_bank；流水的「月份 × 方向」在序时账里
+    根本没有对应块时引擎看不到它——这些由上层按「全部流水 − 已出现流水」补出。
     """
     sub = _account_bank_frame(bank_table, bank_idxs)
-    matcher.load_bank("bank", sub, manual_map=BANK_MAP)
-    results = matcher.run(detail_account=account) or {}
-    result = results.get(account)
-
-    matches: List[Tuple[Any, List[Any], str]] = []
-    unmatched_gl: List[Any] = []
-    unmatched_bank: List[Any] = []
-    if result is not None:
-        matches = list(result.matches or [])
-        unmatched_gl = list(result.unmatched_gl or [])
-        unmatched_bank = list(result.unmatched_bank or [])
-    return {"account": account, "matches": matches,
-            "unmatched_gl": unmatched_gl, "unmatched_bank": unmatched_bank,
+    engine_bank = sub.rename(
+        columns={column: field for field, column in BANK_MAP.items()}
+    )
+    result = matcher.match_account(account, engine_bank)
+    return {"account": account, "matches": list(result.matches),
+            "unmatched_gl": list(result.unmatched_gl),
+            "unmatched_bank": list(result.unmatched_bank),
             "bank_rows": int(len(sub))}
 
 

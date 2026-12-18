@@ -1,4 +1,4 @@
-"""银行流水数据模型"""
+"""银行流水条目模型（收入 / 支出两列口径）。"""
 from dataclasses import dataclass
 from datetime import date
 from typing import Optional
@@ -17,7 +17,7 @@ class BankEntry:
 
     @property
     def amount(self) -> float:
-        """返回有效金额（收入为正，支出为负）"""
+        """带方向金额：收入为正、支出为负，与 JournalEntry.amount 同向。"""
         if self.income > 0:
             return self.income
         if self.expense > 0:
@@ -33,6 +33,15 @@ class BankEntry:
     def is_expense(self) -> bool:
         """是否为支出"""
         return self.expense > 0
+
+    @property
+    def direction(self) -> Optional[str]:
+        """核对用的收支方向；两边都为零时为 None。收入优先，与拆分口径一致。"""
+        if self.income > 0:
+            return "income"
+        if self.expense > 0:
+            return "expense"
+        return None
 
     def __hash__(self):
         return hash(self.idx)

@@ -158,7 +158,7 @@ def run_link(ctx: Ctx) -> StageResult:
 def run_read(ctx: Ctx) -> StageResult:
     result = read_journal(ctx, REQUIRES)
     journal = ctx.journal
-    frame, journal_map = engine.journal_frame(journal)
+    frame = engine.journal_frame(journal)
     accounts = engine.bank_accounts(frame)
     if not accounts:
         raise ValueError(
@@ -239,13 +239,13 @@ def run_read(ctx: Ctx) -> StageResult:
 
 def run_match(ctx: Ctx) -> StageResult:
     journal = ctx.journal
-    frame, journal_map = engine.journal_frame(journal)
+    frame = engine.journal_frame(journal)
     table = ctx.load("bank.parquet", "read")
     pairing = ctx.load_json("pairing.json", "read")
     accounts = [item["account"] for item in pairing["accounts"]]
 
     results = []
-    matcher = engine.open_matcher(frame, journal_map)
+    matcher = engine.open_matcher(frame)
     for account in accounts:
         results.append(engine.run_account(
             matcher, table, account, pairing["map"].get(account, [])))

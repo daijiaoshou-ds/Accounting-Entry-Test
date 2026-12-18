@@ -1,6 +1,5 @@
-"""子集和求解器：DP 优化版（替代暴力枚举）"""
+"""子集和：先按「分」做 DP，小集合 DP 不中再回溯枚举。"""
 from typing import List, Optional, Tuple
-from features.bank_match.matcher.utils.performance_logger import perf_logger
 
 
 def subset_sum_dp(
@@ -93,20 +92,12 @@ def subset_sum_dp_with_fallback(
 
     返回: (indices_list, method)
     """
-    n = len(amounts)
-    if n > 30:
-        perf_logger.info(f"      DP子集和: {n}个元素, 目标={target:.2f}, max_size={max_size} [大数据集!]")
-
     result = subset_sum_dp(amounts, target, tol, max_size)
     if result is not None:
-        if n > 30:
-            perf_logger.info(f"      DP命中: {len(result)}个元素")
         return result, "dp_subset"
 
     # Fallback: 回溯枚举（元素少的时候才用）
     if len(amounts) <= 15:
-        if n > 8:
-            perf_logger.info(f"      DP未命中, 回溯枚举 {n}个元素...")
         result = _backtrack_subset(amounts, target, tol, max_size)
         if result is not None:
             return result, "backtrack_subset"

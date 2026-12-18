@@ -1,3 +1,3 @@
-from .matcher import ReconciliationEngine
+from .matcher import ReconciliationEngine, ReconciliationResult
 
-__all__ = ["ReconciliationEngine"]
+__all__ = ["ReconciliationEngine", "ReconciliationResult"]

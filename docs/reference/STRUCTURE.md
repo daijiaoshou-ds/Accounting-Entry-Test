@@ -139,27 +139,29 @@ engine.py        字段契约与数据视图
 
 ### 银行流水匹配（`features/bank_match/`）
 
-阶段链：`read → match → review_unmatched → export`。唯一要**两份资料**的功能：
+阶段链：`link → read → match → review_unmatched → export`。唯一要**两份资料**的功能：
 声明里 `needs=("ledger", "bank")`，工作区里账与流水各一份，`ctx.input("bank")`
 取第二份。它**硬依赖**「银行流水合并」：合并没跑完，卡片置灰、不允许起跑。
 
-- `read`：journal_io 认两份表（账用 `FIELDS`、流水用 `BANK_FIELDS`），按「账户列 →
-  文件名/账号关键字 → 唯一候选」把流水配到「银行存款-XX」明细科目；配不上不猜。
-- `match`：逐科目跑 `features/bank_match/matcher/` 的引擎（算法不改，只换字段名）；
-  一个引擎反复 run，引擎内部缓存序时账分析。
+- `link`：把上游「银行流水合并」的规范表与报告搬进本任务，核对只认这一份。
+- `read`：读序时账（`FIELDS`）+ 合并流水；按「账号单元 → 人工指定/账号台账/账号或
+  文件名唯一匹配/消去法」把流水配到「银行存款-XX」明细科目；配不上不猜。
+- `match`：逐科目跑 `features/bank_match/matcher/`；一个引擎准备一次序时账，
+  按科目×月×收支方向分块，每块走同一套六阶段匹配。
 - `review_unmatched`：只问「同科目同月同方向、两边都有剩余且有候选」的流水，
   取值 `未达账项 / 配候选1-3`；一边剩余的不占待办。
 - `export`：核对结果 / 未达账项 / 月度差异 / 复核结论。
 
 ```
-engine.py        两份表 → 引擎字段；账户配对；结果收集；复核候选
-stages.py        四阶段与导出
-matcher/         匹配算法：清洗 / 分块 / 精确·聚合·DP / 相似度 / 结果导出
+engine.py        标准列适配；账户配对；结果收集；复核候选
+stages.py        五阶段编排与导出
+matcher/         算法：对方科目分析 / 清洗分块 / 六阶段匹配 / 相似度 / 子集和
 review-guide.md  AI 复核指导（候选怎么读、什么情况判未达）
 ```
 
-匹配算法已经随功能目录走（`features/bank_match/matcher/`），不再单独占一个
-根目录；`engine.py` 只做两份表的边界适配，编排/复核/导出仍在 `stages.py`。
+算法只接收固定标准列，不再认原表表头；现行算法说明见
+`docs/design/bank/algorithm.md`，`engine.py` 只做资料边界适配，
+编排/复核/导出仍在 `stages.py`。
 
 ---
 

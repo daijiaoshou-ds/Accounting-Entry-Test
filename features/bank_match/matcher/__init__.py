@@ -1,5 +1,12 @@
-"""银行流水匹配算法（原独立子项目，现随功能目录走）。
+"""银行流水核对算法包。
 
-编排在 `features/bank_match/stages.py`，两份表的适配在 `engine.py`；
-这里只放可独立测试的匹配算法：清洗、分块、精确/聚合/DP、相似度、结果导出。
+分层（上层依赖下层，算法层不反向认识 jobflow / Excel / 原表表头）：
+
+    features/bank_match/engine.py   功能边界：标准资料表 ↔ 算法标准列、账户配对、结果收集
+    matcher/core/matcher.py         编排：一份账准备一次，按明细科目与月份×方向分块
+    matcher/core/counterparty.py    对方科目分析：把对方客商带到银行分录
+    matcher/core/cleaner.py         标准列 → 领域条目、按科目/月份/方向分组
+    matcher/core/block_matcher.py   块内六阶段匹配（1v1 → 双向聚合 → 回溯/DP → 时序兜底）
+    matcher/core/similarity_filter.py、subset_sum.py、utils/name_vectorizer.py
+                                    多候选名称择优、子集和求解、公司名向量化
 """

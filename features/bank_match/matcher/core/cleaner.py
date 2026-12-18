@@ -1,184 +1,163 @@
-"""数据清洗模块"""
+"""标准列 → 领域条目，再按明细科目 / 月份 / 收支方向分组。
+
+进入匹配引擎的表已经由边界层认过列、解析过日期和金额；这里只做领域化与分组，
+不再猜表头，也不做第二套日期格式识别。
+"""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date, datetime
+from typing import Dict, List, Optional, Tuple
+
 import pandas as pd
-from typing import List, Tuple
 
-from features.bank_match.matcher.models.journal import JournalEntry
 from features.bank_match.matcher.models.bank_statement import BankEntry
-from features.bank_match.matcher.utils.date_parser import robust_parse_date
+from features.bank_match.matcher.models.journal import JournalEntry
 
 
-def clean_journal(
-    df: pd.DataFrame,
-    col_map: dict,
-) -> Tuple[List[JournalEntry], List[dict]]:
+def _as_date(value) -> Optional[date]:
+    """把标准表中的日期值归一为 date；空值 / 非法值返回 None。"""
+    if value is None:
+        return None
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        return None
+    if isinstance(value, datetime):
+        return value.date()
+    if isinstance(value, date):
+        return value
+    try:
+        stamp = pd.Timestamp(value)
+    except (TypeError, ValueError):
+        return None
+    if pd.isna(stamp):
+        return None
+    return stamp.date()
+
+
+def clean_journal(df: pd.DataFrame) -> Tuple[List[JournalEntry], List[dict]]:
+    """序时账 → 银行存款分录。
+
+    只保留一级科目含「银行存款」的行；日期解析失败的逐行记入 errors 并跳过。
+    有效行保留传入 index 作为 `JournalEntry.idx`（即原表行号），不重排。
     """
-    清洗序时账数据
-    1. 筛选一级科目为"银行存款"的记录
-    2. 解析日期
-    3. 转换为 JournalEntry 对象
-    返回: (有效记录列表, 清洗失败记录列表)
-    """
-    entries = []
-    errors = []
+    entries: List[JournalEntry] = []
+    errors: List[dict] = []
 
-    # 筛选一级科目包含"银行存款"的记录
-    level1_col = col_map.get("level1_account")
-    if level1_col and level1_col in df.columns:
-        mask = df[level1_col].astype(str).str.contains("银行存款", na=False)
-        df = df[mask].copy()
-
-    for idx, row in df.iterrows():
+    mask = df["level1_account"].astype(str).str.contains("银行存款", na=False)
+    for idx, row in df[mask].iterrows():
         try:
-            d = row.to_dict()
-            entry_date = robust_parse_date(d.get(col_map.get("entry_date")))
+            data = row.to_dict()
+            entry_date = _as_date(data.get("entry_date"))
             if entry_date is None:
-                errors.append({"index": idx, "reason": "日期解析失败", "raw": d})
+                errors.append({"index": idx, "reason": "日期解析失败", "raw": data})
                 continue
 
-            debit = _parse_amount(d.get(col_map.get("debit")))
-            credit = _parse_amount(d.get(col_map.get("credit")))
-
-            customer_name = _str_or_empty(d.get(col_map.get("customer_name")))
-            # 解析多个客商（由对方科目分析生成，用"，"分隔）
-            counterparties = [p.strip() for p in customer_name.split("，") if p.strip()] if customer_name else []
-
-            entry = JournalEntry(
+            customer_name = _str_or_empty(data.get("customer_name"))
+            counterparties = ([p.strip() for p in customer_name.split("，") if p.strip()]
+                              if customer_name else [])
+            entries.append(JournalEntry(
                 idx=int(idx),
                 entry_date=entry_date,
-                voucher_no=_str_or_empty(d.get(col_map.get("voucher_no"))),
-                abstract=_str_or_empty(d.get(col_map.get("abstract"))),
-                level1_account=_str_or_empty(d.get(col_map.get("level1_account"))),
-                detail_account=_str_or_empty(d.get(col_map.get("detail_account"))),
-                debit=debit,
-                credit=credit,
+                voucher_no=_str_or_empty(data.get("voucher_no")),
+                abstract=_str_or_empty(data.get("abstract")),
+                level1_account=_str_or_empty(data.get("level1_account")),
+                detail_account=_str_or_empty(data.get("detail_account")),
+                debit=_parse_amount(data.get("debit")),
+                credit=_parse_amount(data.get("credit")),
                 customer_name=customer_name,
                 counterparties=counterparties,
-            )
-            entries.append(entry)
-        except Exception as e:
-            errors.append({"index": idx, "reason": str(e), "raw": row.to_dict()})
-
-    # 严格保留 Excel 原始行序，不排序
+            ))
+        except Exception as exc:
+            errors.append({"index": idx, "reason": str(exc), "raw": row.to_dict()})
     return entries, errors
 
 
-def clean_bank(
-    df: pd.DataFrame,
-    col_map: dict,
-) -> Tuple[List[BankEntry], List[dict]]:
-    """
-    清洗银行流水数据
-    1. 解析日期
-    2. 转换为 BankEntry 对象
-    返回: (有效记录列表, 清洗失败记录列表)
-    """
-    entries = []
-    errors = []
+def clean_bank(df: pd.DataFrame) -> Tuple[List[BankEntry], List[dict]]:
+    """银行流水标准表 → BankEntry；日期解析失败的逐行跳过。
 
+    `df.index` 是合并流水的全局 `_idx`，保留为 `BankEntry.idx`，下游用它定位流水。
+    """
+    entries: List[BankEntry] = []
+    errors: List[dict] = []
     for idx, row in df.iterrows():
         try:
-            d = row.to_dict()
-            tx_date = robust_parse_date(d.get(col_map.get("tx_date")))
+            data = row.to_dict()
+            tx_date = _as_date(data.get("tx_date"))
             if tx_date is None:
-                errors.append({"index": idx, "reason": "日期解析失败", "raw": d})
+                errors.append({"index": idx, "reason": "日期解析失败", "raw": data})
                 continue
-
-            income = _parse_amount(d.get(col_map.get("income")))
-            expense = _parse_amount(d.get(col_map.get("expense")))
-
-            entry = BankEntry(
+            entries.append(BankEntry(
                 idx=int(idx),
                 tx_date=tx_date,
-                counter_party=_str_or_empty(d.get(col_map.get("counter_party"))),
-                income=income,
-                expense=expense,
-                abstract=_str_or_empty(d.get(col_map.get("abstract"))),
-                serial_no=_str_or_empty(d.get(col_map.get("serial_no"))),
-            )
-            entries.append(entry)
-        except Exception as e:
-            errors.append({"index": idx, "reason": str(e), "raw": row.to_dict()})
-
-    # 严格保留 Excel 原始行序，不排序
+                counter_party=_str_or_empty(data.get("counter_party")),
+                income=_parse_amount(data.get("income")),
+                expense=_parse_amount(data.get("expense")),
+                abstract=_str_or_empty(data.get("abstract")),
+                serial_no=_str_or_empty(data.get("serial_no")),
+            ))
+        except Exception as exc:
+            errors.append({"index": idx, "reason": str(exc), "raw": row.to_dict()})
     return entries, errors
 
 
-def split_by_detail_account(entries: List[JournalEntry]) -> dict:
-    """
-    按明细科目分账，一个明细科目对应一份银行流水
-    返回: {detail_account: [JournalEntry, ...]}
-    """
-    result = {}
-    for e in entries:
-        key = e.detail_account or "未分类"
-        result.setdefault(key, []).append(e)
+def split_by_detail_account(entries: List[JournalEntry]) -> Dict[str, List[JournalEntry]]:
+    """按银行存款明细科目分账；明细为空归入「未分类」。"""
+    result: Dict[str, List[JournalEntry]] = {}
+    for entry in entries:
+        result.setdefault(entry.detail_account or "未分类", []).append(entry)
     return result
 
 
-def split_by_month_and_direction(entries: list):
-    """
-    通用拆分：按月份 + 收支方向拆分
-    
-    银行存款科目逻辑：
-    - 序时账借方 = 存款增加 = 银行收入 → income 组
-    - 序时账贷方 = 存款减少 = 银行支出 → expense 组
-    - 银行流水收入 → income 组
-    - 银行流水支出 → expense 组
-    
-    返回: {
-        (year, month, 'income'): [entries...],
-        (year, month, 'expense'): [entries...],
-    }
-    """
-    from collections import defaultdict
-    from features.bank_match.matcher.models.journal import JournalEntry
-    from features.bank_match.matcher.models.bank_statement import BankEntry
+def split_by_month_and_direction(entries: list) -> Dict[Tuple[Tuple[int, int], str], list]:
+    """按 `((年, 月), 收支方向)` 分组，是块内匹配的唯一分块口径。
 
-    result = defaultdict(list)
-    for e in entries:
-        if hasattr(e, 'entry_date'):
-            d = e.entry_date
-        elif hasattr(e, 'tx_date'):
-            d = e.tx_date
+    两边金额统一站在银行存款一侧：
+    - 序时账借方 = 存款增加 = income，贷方 = 存款减少 = expense；
+    - 流水收入列 > 0 = income，支出列 > 0 = expense。
+    因此两个收支方向不会跨块配对；两边同为零金额的行不进入任何块。
+    """
+    result: Dict[Tuple[Tuple[int, int], str], list] = defaultdict(list)
+    for entry in entries:
+        if isinstance(entry, JournalEntry):
+            day = entry.entry_date
+        elif isinstance(entry, BankEntry):
+            day = entry.tx_date
         else:
             continue
-
-        key_month = (d.year, d.month)
-
-        if isinstance(e, JournalEntry):
-            # 银行存款：借方 = 收入，贷方 = 支出
-            if e.is_debit:
-                result[(key_month, 'income')].append(e)
-            elif e.is_credit:
-                result[(key_month, 'expense')].append(e)
-        elif isinstance(e, BankEntry):
-            if e.is_income:
-                result[(key_month, 'income')].append(e)
-            elif e.is_expense:
-                result[(key_month, 'expense')].append(e)
+        direction = entry.direction
+        if direction is None:
+            continue
+        result[((day.year, day.month), direction)].append(entry)
     return result
 
 
-def _parse_amount(val) -> float:
-    """解析金额，处理各种格式，强制保留2位小数消除浮点精度问题"""
-    if val is None:
+def _parse_amount(value) -> float:
+    """金额 → 两位小数 float；空值及无法解析的文本按 0 处理。"""
+    if value is None:
         return 0.0
-    if isinstance(val, float) and pd.isna(val):
+    if isinstance(value, float) and pd.isna(value):
         return 0.0
-    if isinstance(val, (int, float)):
-        return round(float(val), 2)
-    s = str(val).strip().replace(",", "").replace("，", "")
-    # 处理括号负数 (100.00) -> -100.00
-    if s.startswith("(") and s.endswith(")"):
-        s = "-" + s[1:-1]
+    if isinstance(value, (int, float)):
+        return round(float(value), 2)
+    text = str(value).strip().replace(",", "").replace("，", "")
+    if text.startswith("(") and text.endswith(")"):
+        text = "-" + text[1:-1]
     try:
-        return round(float(s), 2)
+        return round(float(text), 2)
     except ValueError:
         return 0.0
 
 
-def _str_or_empty(val) -> str:
-    """安全转字符串"""
-    if val is None or (isinstance(val, float) and pd.isna(val)):
+def _str_or_empty(value) -> str:
+    """安全转字符串：None / NA 为空串。"""
+    if value is None:
         return ""
-    return str(val).strip()
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    return str(value).strip()

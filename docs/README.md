@@ -68,13 +68,15 @@
 > `skill设计心得.md` 只对**写 skill 的人**有用，对**执行 skill 的 AI** 没用——不进运行时文档，免得白烧 token。
 > 执行口径以 `docs/reference/CASHFLOW_GUIDE.md` 为准。
 
-### design/bank/ —— 银行流水匹配（3 份）
+### design/bank/ —— 银行流水匹配（5 份）
 
 | 文件 | 讲什么 |
 |---|---|
-| `theory.md` | 货币资金循环审计中流水核对的目标与难点（一对多、多对一等） |
-| `Modify.md` | 重大修改说明：公司名称向量化、序时账对方科目分析、匹配逻辑重构 |
-| `implementation_plan.md` | 上面这份 `Modify.md` 的实施计划 |
+| `algorithm.md` | **现行算法**：标准列口径、分块、六阶段块内匹配、账户配对、复核候选 |
+| `theory.md` | 历史：流水核对的目标与难点、分块设想（已被现行算法取代） |
+| `Modify.md` | 历史：名称向量化、对方科目分析、改造草案 |
+| `implementation_plan.md` | 历史：上面这份草案的实施计划 |
+| `feature_plan.md` | 历史：最初接入 jobflow 的方案与取舍 |
 
 ### design/ 根目录
 
