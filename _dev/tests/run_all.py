@@ -64,6 +64,7 @@ ORDER = [
     "test_intake.py",
     "test_verify.py",
     "test_intake_library.py",
+    "test_intake_complex.py",
     # 银行流水全局库：表头签名映射 / 词级别名 / 账号台账 —— 秒级
     "test_bank_library.py",
     "test_jobflow.py",

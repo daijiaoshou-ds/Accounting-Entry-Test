@@ -44,6 +44,10 @@ TRIAL_SHEETS = 3
 
 DATE_KEYS = frozenset({"date", "tx_date"})
 
+# 银行导出用横线占位表示“这一方向没有发生额”；读表时 Bank.money 会落成 0，
+# 试读若把它当解析失败，会把正常的单边流水误报成金额列质量差。
+_ZERO_PLACEHOLDERS = frozenset({"-", "--", "—", "——", "－", "－－", "/"})
+
 
 def _issue(code: str, message: str, field: str = "") -> Dict[str, Any]:
     out: Dict[str, Any] = {"code": code, "message": message}
@@ -173,7 +177,7 @@ def _money_parse(series: pd.Series, mask: pd.Series) -> pd.Series:
     cleaned = (texts.str.replace(",", "", regex=False)
                .str.replace("，", "", regex=False).str.strip())
     numbers = pd.to_numeric(cleaned.where(mask), errors="coerce")
-    return numbers.notna() & mask
+    return (numbers.notna() | cleaned.isin(_ZERO_PLACEHOLDERS)) & mask
 
 
 def _ratio_text(fail: int, total: int) -> str:
@@ -314,6 +318,9 @@ def verify_group(group: Mapping[str, Any], *,
     sampled = 0
     read_rows = 0
     read_errors = 0
+    empty_warnings: List[Dict[str, Any]] = []
+    empty_required: Dict[str, Dict[str, Any]] = {}
+    filled_required: set = set()
     for sheet in sheets[:max(int(sheets_limit), 1)]:
         path = str(sheet.get("path") or sheet.get("file") or "")
         label = f"{sheet.get('file') or Path(path).name or path}!{sheet.get('sheet') or ''}"
@@ -345,13 +352,37 @@ def verify_group(group: Mapping[str, Any], *,
                     f"{label} 读出来的列里没有映射列「{column}」（字段 {key}）",
                     key))
         sample = frame.head(int(rows))
-        read_rows += len(sample)
         if len(sample) == 0:
-            warnings.append(_issue("no_rows", f"{label} 表头下面没有读取到数据行"))
+            # 同组里某个月流水恰好 0 笔很正常；只要还有别的表有数据，
+            # 空表只说明这个月没交易，不该报“必须字段样本为空”误导人。
+            empty_warnings.append(_issue(
+                "no_rows", f"{label} 表头下面没有读取到数据行"))
+            continue
+        read_rows += len(sample)
         sample_errors, sample_warnings = _check_samples(sample, mapping, kind, required)
         errors.extend(sample_errors)
-        warnings.extend(sample_warnings)
+        for warning in sample_warnings:
+            if warning.get("code") == "required_empty":
+                empty_required.setdefault(str(warning.get("field") or ""), warning)
+            else:
+                warnings.append(warning)
+        for key in required:
+            column = mapping.get(key)
+            if column in sample.columns and bool(_nonblank_mask(sample[column]).any()):
+                filled_required.add(str(key))
 
+    if read_rows == 0 and empty_warnings:
+        # 整组抽样都没有一行数据时仍要明确警告（可能只是表头/空模板）
+        warnings.extend(empty_warnings)
+    for key, warning in empty_required.items():
+        if key in filled_required:
+            continue
+        # 流水的收入/支出按月/按户本来就可能只有一边有发生额：另一边全空是
+        # 业务常态，不是缺字段。只有两边都没有任何非空值时才值得提醒。
+        if bank_kind and key in ("income", "expense") and (
+                {"income", "expense"} & filled_required):
+            continue
+        warnings.append(warning)
     if sampled == 0 and read_errors:
         errors.append(_issue(
             "read_failed",

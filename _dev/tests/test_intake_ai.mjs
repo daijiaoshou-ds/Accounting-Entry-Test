@@ -720,6 +720,85 @@ with pd.ExcelWriter(sys.argv[1]) as w:
   check(configRoute.status === 200 && configRoute.data.ok === true
     && configRoute.data.task?.config_rev === 2,
   `POST /tasks/config 不对：${configRoute.status} ${configRoute.text.slice(0, 200)}`)
+
+  // ── ⑪ 复杂导出：多个月同模板、标题区各有账号、符号与方向列混用 ─────────
+  const complexBook = join(work, '多账户流水.xlsx')
+  const complexHeader = [
+    "交易类型[ Transaction Type ]", "付款人名称[ Payer's Name ]",
+    "收款人名称[ Payee's Name ]", "交易日期[ Transaction Date ]",
+    "交易金额[ Trade Amount ]", "交易后余额[ After-transaction balance ]",
+    "摘要[ Reference ]", "交易流水号[ Transaction reference number ]",
+    "交易货币[ Trade Currency ]",
+  ]
+  const complexRows = {
+    '1851混合流水': ['744558071851', [
+      ['来账', '客户甲', '测试公司', '2025-01-02', 100.0, 1100.0, '往来款', 'TX1', 'USD'],
+      ['往账', '测试公司', '供应商乙', '2025-01-03', -30.0, 1070.0, '往来款', 'TX2', 'USD'],
+    ]],
+    '4714仅收入': ['757557934714', [
+      ['来账', '客户丙', '测试公司', '2025-01-05', 10.0, 1010.0, '往来款', 'TX3', 'CNY'],
+      ['来账', '客户丁', '测试公司', '2025-01-06', 20.0, 1030.0, '往来款', 'TX4', 'CNY'],
+      ['来账', '客户戊', '测试公司', '2025-01-07', 30.0, 1060.0, '往来款', 'TX5', 'CNY'],
+    ]],
+    '9999空月份': ['9999000011112222', []],
+  }
+  const complexBuild = spawnSync(PYTHON, ['-X', 'utf8', '-c', `
+import json, sys
+from openpyxl import Workbook
+header, rows = json.loads(sys.argv[1])
+wb = Workbook()
+wb.remove(wb.active)
+for name, pair in rows.items():
+    account, data = pair
+    ws = wb.create_sheet(name)
+    ws.append(["查询账号[ Inquirer account number ]", account])
+    ws.append([None] * len(header))
+    ws.append(header)
+    for row in data:
+        ws.append(row)
+wb.save(sys.argv[2])
+`, JSON.stringify([complexHeader, complexRows]), complexBook], { cwd: REPO, encoding: 'utf8' })
+  check(complexBuild.status === 0, `造复杂流水夹具失败：${complexBuild.stderr?.slice(-300)}`)
+  const complexTask = await tasks.save(null, { name: '复杂流水上传' })
+  const complexFolder = join(jobs, '.tasks', complexTask.id)
+  const complexOpen = await intake.open(null, { task: complexTask.id })
+  const complexUp = intake.saveUpload(
+    complexFolder, complexOpen.batch, '多账户流水.xlsx', readFileSync(complexBook))
+  check(complexUp.ok && !complexUp.ignored, `复杂流水上传失败：${JSON.stringify(complexUp)}`)
+  const complexScanned = await intake.scan(null, { task: complexTask.id, batch: complexOpen.batch })
+  const complexGroup = complexScanned.scan?.groups?.[0] || {}
+  check(complexScanned.scan?.groups?.length === 1 && complexGroup.count === 3
+    && complexGroup.account_by_sheet === true
+    && complexGroup.direction?.basis === 'column'
+    && (complexScanned.scan?.sheets || []).every((item) => item.header_rows === 1),
+  `JS 链路扫描没拿到逐表账号/混合方向/完整列：${JSON.stringify(complexGroup).slice(0, 500)}`)
+  const complexPlan = await intake.brief(null, { task: complexTask.id, batch: complexOpen.batch })
+  const complexHint = complexPlan.groups?.[0] || {}
+  const complexSuggested = complexHint.suggestions?.bank?.mapping || {}
+  check(complexHint.account?.by_sheet === true
+    && complexHint.account?.values?.length === 3
+    && complexSuggested.account === '账号(标题区)'
+    && complexSuggested.counterparty === '对方名称(按方向)'
+    && complexSuggested.income === '收入金额(折算)'
+    && complexSuggested.dc_flag === '交易类型[ Transaction Type ]',
+  `复杂流水 brief 建议不对：${JSON.stringify({ account: complexHint.account, mapping: complexSuggested })}`)
+  const complexPass = await intake.submit(null, {
+    task: complexTask.id,
+    batch: complexOpen.batch,
+    groups: [{
+      group_id: complexHint.group_id,
+      kind: 'bank',
+      mapping: complexSuggested,
+      note: '多账户按月各自取号，带负数月按符号、纯收入月按方向列',
+    }],
+  })
+  check(complexPass.ok === true && complexPass.accepted === true
+    && (complexPass.warnings || []).length === 0,
+  `复杂流水建议方案未被接受：${JSON.stringify(complexPass).slice(0, 1000)}`)
+  const complexDraft = await intake.state(null, { task: complexTask.id, batch: complexOpen.batch })
+  check(complexDraft.status === 'proposed'
+    && complexDraft.proposal?.groups?.[0]?.kind === 'bank',
+  `复杂流水草稿状态不对：${complexDraft.status}`)
 }
 
 run().then(() => {
@@ -728,7 +807,7 @@ run().then(() => {
     for (const item of failures) console.error(`   - ${item}`)
     process.exit(1)
   }
-  console.log('✅ AI 资料接入后端：config_rev / 改配置 / 过期版本 / 沉淀库')
+  console.log('✅ AI 资料接入后端：config_rev / 改配置 / 过期版本 / 沉淀库 / 复杂导出多账户')
 }).catch((error) => {
   console.error('❌ 测试异常：', error)
   process.exit(1)

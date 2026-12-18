@@ -667,6 +667,19 @@ def _apply_party_rule(bank: "Bank", *, strict: bool = False) -> Dict[str, Any]:
                 f"{name}：找不到「付款人名称 / 收款人名称」两列，没法按方向取交易方；"
                 "请手工把交易方映射到其中一列。")
         return {}
+    if bank.df.empty:
+        # 某个月没有交易、但表头/标题区/列映射都齐全：空表本来就没有方向可认，
+        # 不该因此把整组（还有别的有数据的月份）判成映射失败。按方向取交易方
+        # 仍然兑现成空列，后续 normalize / 合并照常跳过零行。
+        bank.df[PARTY_BY_DIRECTION] = pd.Series([], index=bank.df.index, dtype="object")
+        bank.schema.mapping["counterparty"] = PARTY_BY_DIRECTION
+        bank.party_source = {
+            "column": PARTY_BY_DIRECTION,
+            "by": str(bank.schema.get("amount") or ""),
+            "basis": "empty",
+            "income": party["income"], "expense": party["expense"],
+        }
+        return bank.party_source
     directions, source = resolve_directions(bank.df, bank.schema)
     if not (directions != "").any():
         if strict:
@@ -1107,7 +1120,9 @@ def load_bank_files(specs: Sequence[Dict[str, Any]], *,
                          sheet=spec.get("sheet"), header_row=spec.get("header_row"))
         apply_mapping(bank, spec.get("mapping") or {})
         bank.require(BANK_REQUIRED)
-        if bank.schema.has("account"):
+        # 合法空表（本月 0 笔）没有可校验的账号值；只要不是空表，账号列就必须
+        # 真有有效账号，不能靠空列混过账号→明细科目的联动。
+        if bank.schema.has("account") and not bank.df.empty:
             filled = sum(1 for value in bank.df[bank.schema.get("account")].tolist()
                          if clean_account(value)[0])
             if not filled:
@@ -1193,7 +1208,7 @@ def load_bank_plan(plan: Dict[str, Any], *, dedupe: bool = False
                          header_rows=int(item.get("header_rows") or 1))
         apply_mapping(bank, item.get("mapping") or {})
         bank.require(BANK_REQUIRED)
-        if bank.schema.has("account"):
+        if bank.schema.has("account") and not bank.df.empty:
             filled = sum(1 for value in bank.df[bank.schema.get("account")].tolist()
                          if clean_account(value)[0])
             if not filled:

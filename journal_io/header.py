@@ -7,7 +7,9 @@
 
 表头上方那段账户信息常带合并单元格和冒号键值，真正的表头一般只有一行、也
 不会有合并单元格。所以打分时对「冒号成串」的行罚分：标题行、键值行都别来
-抢表头的位置。多行表头仍支持（`header_rows`），但要人工指定，不自动猜。
+抢表头的位置。双层表头（如「发生额/元」下再分「借方 / 贷方」）只有在紧邻
+下一行**整行都是表头词、没有任何数据格子、且比主表头更细**时才合并，
+见 `detect_header_block`；拿不准仍然只认一行，不猜。
 
 做法：只看前几十行，给每行打分。
 
@@ -86,12 +88,46 @@ def _score(row: Sequence[Any], after: Sequence[Sequence[Any]],
     return hits * 10 + min(filled, 8) + int(round(data_ratio * 8)) - penalty
 
 
-def detect_header_row(rows: Sequence[Sequence[Any]],
-                      words: Iterable[str]) -> Tuple[int, bool]:
-    """在前 `SCAN_ROWS` 行里找表头。返回 `(行号, 是否有把握)`。
+def _is_subheader(row: Sequence[Any], parent: Sequence[Any],
+                  words: Sequence[str]) -> bool:
+    """紧邻主表头的下一行是不是双层表头的第二层。
+
+    真实的反例是主表头下面直接来数据：即使某条流水没有日期/金额、全是中文，
+    也不可能「每个非空格子都恰好是表头词」。只认这种强信号，避免把一条稀疏
+    的中文数据行吞进表头——那会让整块数据错位还看不出来。
+    """
+    cells: List[Tuple[int, str]] = []
+    for index, value in enumerate(row or []):
+        text = _text(value).strip()
+        if text:
+            cells.append((index, text))
+    # 子表头至少有两格（如「借方 / 贷方」）；单格附注不是列名
+    if len(cells) < 2:
+        return False
+    parent_cells = _cells(parent)
+    if not parent_cells or len(cells) > len(parent_cells):
+        return False
+    refined = False
+    for index, text in cells:
+        if len(text) > 30 or _is_data(text):
+            return False
+        lowered = text.lower()
+        if not any(word and word in lowered for word in words):
+            return False
+        above = _text(parent[index]).strip() if index < len(parent or []) else ""
+        if not above or above != text:
+            refined = True
+    return refined
+
+
+def detect_header_block(rows: Sequence[Sequence[Any]],
+                        words: Iterable[str]) -> Tuple[int, int, bool]:
+    """在前 `SCAN_ROWS` 行里找表头块。返回 `(起始行号, 表头占几行, 是否有把握)`。
 
     有把握的门槛：至少有 2 个格子命中表头词，且这一行铺开（≥3 格）。
     都不满足时返回 0（沿用 pandas 默认），并标 `False` 让调用方去问人。
+    主表头下一行若整行都只是更细的列名（典型：合计列下再分借贷），返回
+    `header_rows=2`，读表时必须把这两行一起当表头，不能把第二行吞进数据。
     """
     words = [str(word).lower() for word in words if str(word or "").strip()]
     best_row = 0
@@ -103,8 +139,19 @@ def detect_header_row(rows: Sequence[Sequence[Any]],
             best_row = index
 
     if best_score < 25:          # 2 个命中词 + 铺开一点才够
-        return 0, False
-    return best_row, True
+        return 0, 1, False
+    header_rows = 1
+    if best_row + 1 < len(rows) and _is_subheader(
+            rows[best_row + 1], rows[best_row], words):
+        header_rows = 2
+    return best_row, header_rows, True
+
+
+def detect_header_row(rows: Sequence[Sequence[Any]],
+                      words: Iterable[str]) -> Tuple[int, bool]:
+    """兼容旧调用：只要 `(起始行号, 是否有把握)`；双层表头用 `detect_header_block`。"""
+    index, _header_rows, confident = detect_header_block(rows, words)
+    return index, confident
 
 
 JOURNAL_WORDS: Tuple[str, ...] = (

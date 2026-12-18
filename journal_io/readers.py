@@ -28,7 +28,7 @@ from typing import Any, BinaryIO, Dict, List, Optional, Tuple, Union
 
 import pandas as pd
 
-from .header import SCAN_ROWS, detect_header_row
+from .header import SCAN_ROWS, detect_header_block
 
 Source = Union[str, Path, bytes, BinaryIO]
 
@@ -188,10 +188,14 @@ def _read_csv(source: Source, *, header_row: Optional[int] = None,
     meta = FrameMeta(engine="csv")
     if manual:
         index = header_row if header_row is not None else 0
+        detected_rows = max(int(header_rows), 1)
         if header_row is None and auto_header:
-            index, meta.confident = detect_header_row(_frame_head(df), words or ())
+            index, inferred_rows, meta.confident = detect_header_block(
+                _frame_head(df), words or ())
+            if detected_rows == 1:
+                detected_rows = max(int(inferred_rows), 1)
         meta.header_row = int(index)
-        meta.header_rows = max(int(header_rows), 1)
+        meta.header_rows = detected_rows
         meta.preamble = _preamble_rows(df, int(index))
         df = _apply_header(df, index, meta.header_rows)
     return df, meta
@@ -306,10 +310,14 @@ def read_frame_meta(source: Source, filename: str = "", *, sheet=None,
                      engine=engine)
     if manual:
         index = header_row if header_row is not None else 0
+        detected_rows = max(int(header_rows), 1)
         if header_row is None and auto_header:
-            index, meta.confident = detect_header_row(_frame_head(df), words or ())
+            index, inferred_rows, meta.confident = detect_header_block(
+                _frame_head(df), words or ())
+            if detected_rows == 1:
+                detected_rows = max(int(inferred_rows), 1)
         meta.header_row = int(index)
-        meta.header_rows = max(int(header_rows), 1)
+        meta.header_rows = detected_rows
         meta.preamble = _preamble_rows(df, int(index))
         df = _apply_header(df, index, meta.header_rows)
     return df, engine, meta

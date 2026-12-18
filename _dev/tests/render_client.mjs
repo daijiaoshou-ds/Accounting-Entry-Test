@@ -660,11 +660,11 @@ const sheetOf = (name, columns, extra = {}) => ({
 })
 const groupOf = ({ id, kind, columns, sheets, mapping, required,
                    requiredLabels, optional = [], optionalLabels = [],
-                   accounts = [], accountConflict = false,
+                   accounts = [], accountConflict = false, accountBySheet = false,
                    direction = null, directionConflict = false,
                    party = null, partyConflict = false, sources = {} }) => ({
   id, group: 0, signature: `sig-${id}`, columns, sheets, kind, mapping,
-  accounts, account_conflict: accountConflict,
+  accounts, account_conflict: accountConflict, account_by_sheet: accountBySheet,
   direction, direction_conflict: directionConflict,
   party, party_conflict: partyConflict, sources,
   required, required_labels: requiredLabels,
@@ -788,6 +788,30 @@ check(signedForm.includes('按「交易金额」正负取：正→付款人名�
   '交易方映射行没标出按正负取方向')
 check(!signedForm.includes('交易类型'),
   '带符号金额不该再把交易类型当成拆分依据')
+
+// 同模板多个月、标题区各有一个不同账号：不是冲突；账号列按各表标题区分别取
+const bySheetGroup = groupOf({
+  id: 'g-bank-by-sheet', kind: 'bank', columns: BANK_COLS,
+  sheets: [sheetOf('1月', BANK_COLS), sheetOf('2月', BANK_COLS)],
+  mapping: { ...BANK_MAP, account: '账号(标题区)' },
+  accounts: [
+    { value: '744558071851', label: '查询账号' },
+    { value: '757557934714', label: '查询账号' },
+  ],
+  accountConflict: true, accountBySheet: true,
+  required: kinds[1].required,
+  requiredLabels: ['交易日期', '银行账号', '收入', '支出'],
+})
+const bySheetForm = render(React.createElement(I.DatasetAdd, addProps({
+  preset: { staged: stagedFiles, groups: [bySheetGroup] },
+})))
+check(bySheetForm.includes('744558071851（查询账号）')
+  && bySheetForm.includes('757557934714（查询账号）'),
+  '逐表取号组没列出每张表的标题区账号')
+check(bySheetForm.includes('按各表标题区账号分别读取'),
+  '逐表取号组没说明账号来自各表标题区')
+check(!bySheetForm.includes('列里有账号时以列为准'),
+  '逐表取号组不该再提示以列内账号为准')
 check(!/<button[^>]*class="jw-btn jw-btn-primary"[^>]*disabled/.test(scannedForm),
   '配好之后「加入工作区」还是灰的')
 

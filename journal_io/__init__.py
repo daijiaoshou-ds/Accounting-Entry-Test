@@ -82,7 +82,7 @@ from .library import (  # noqa: F401
     learn_from_plan as learn_bank_plan,
     library_root as bank_library_root,
 )
-from .header import detect_header_row  # noqa: F401
+from .header import detect_header_block, detect_header_row  # noqa: F401
 from .readers import sheet_names  # noqa: F401
 from .fields import (  # noqa: F401
     ALL_KEYS,

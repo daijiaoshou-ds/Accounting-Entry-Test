@@ -420,9 +420,18 @@ export function createIntake({ settings, notify, tasks }) {
     const planGroups = norm.map((item) => {
       const sg = byScan.get(item.group_id)
       const accounts = Array.isArray(sg?.accounts) ? sg.accounts : []
-      const account = accounts.length === 1 && !sg?.account_conflict
-        ? { value: String(accounts[0]?.value || ''), label: String(accounts[0]?.label || '') }
-        : null
+      let account = null
+      if (accounts.length === 1 && !sg?.account_conflict) {
+        account = { value: String(accounts[0]?.value || ''), label: String(accounts[0]?.label || '') }
+      } else if (sg?.account_by_sheet && accounts.length > 0) {
+        // 同一模板对应多个账户：每张表自带标题区账号，读表时逐表取值
+        account = {
+          value: String(accounts[0]?.value || ''),
+          label: String(accounts[0]?.label || ''),
+          by_sheet: true,
+          values: accounts.map((entry) => String(entry?.value || '')),
+        }
+      }
       return {
         group_id: item.group_id,
         kind: item.kind,

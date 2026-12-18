@@ -45,7 +45,7 @@ from .bank import (
     find_preamble_account,
 )
 from .fields import FIELDS, FieldSpec
-from .header import detect_header_row
+from .header import detect_header_block
 from .kinds import get as kind_of
 from .kinds import reader_of
 from .probe import option_for, sheet_heads
@@ -175,9 +175,9 @@ def _scan_sheet(file: str, path: str, sheet: str, hidden: bool,
             header_rows = 1
         confident = True
     else:
-        # 表头一般只有一行；双层表头靠人工指定 header_rows，不自动猜。
-        index, confident = detect_header_row(raw, SCAN_WORDS)
-        header_rows = 1
+        # 单行是常态；两层表头只有下一行整行都是更细的表头词时才合并，
+        # 拿不准仍只认一行（人工可用 overrides 明确指定 header_rows）。
+        index, header_rows, confident = detect_header_block(raw, SCAN_WORDS)
 
     if index < 0 or index >= len(raw):
         item["error"] = f"表头行 {index} 超出表范围（共 {len(raw)} 行）"
@@ -267,6 +267,25 @@ def _broken(file: str, path: str, exc: Exception) -> Dict[str, Any]:
 # 分组
 # ============================================================================
 
+def _direction_mode(direction: Any) -> Optional[Tuple[str, str]]:
+    """真正有样本的收支方向提示 → `(依据, 列名)`；空表没有资格参与比较。"""
+    if not isinstance(direction, Mapping):
+        return None
+    try:
+        rows = int(direction.get("rows") or 0)
+    except (TypeError, ValueError):
+        rows = 0
+    if rows <= 0:
+        return None
+    basis = str(direction.get("basis") or "")
+    column = str(direction.get("column") or "")
+    if basis == "sign" and column:
+        return basis, column
+    if basis == "column" and column:
+        return basis, column
+    return None
+
+
 def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """按完整列名硬分组：列名集合一模一样才是同一结构。
 
@@ -275,6 +294,8 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     groups: List[Dict[str, Any]] = []
     by_signature: Dict[str, Dict[str, Any]] = {}
+    account_hits: Dict[int, int] = {}
+    account_ambiguous: set = set()
     for item in sheets:
         columns = item.get("columns") or []
         if not columns:
@@ -295,6 +316,10 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                 # 表头区找到的账号（同一组可能对应多个账号，比如两家银行同一个模板）
                 "accounts": [],
                 "account_conflict": False,
+                # 无账号列时，是否每张表都在标题区各自找到一个且无歧义的账号。
+                # 多个月是不同账户很常见（每份流水一个户），可逐表取数，不算冲突。
+                "account_by_sheet": False,
+                "account_ambiguous": False,
                 # 收支方向列 / 按方向取交易方（组内一致才用）
                 "direction": None,
                 "direction_conflict": False,
@@ -320,6 +345,11 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         if item["confident"]:
             group["confident"] += 1
         hint = item.get("account") or {}
+        if hint.get("value"):
+            key = id(group)
+            account_hits[key] = account_hits.get(key, 0) + 1
+            if hint.get("conflicts"):
+                account_ambiguous.add(key)
         for entry in [hint, *list(hint.get("conflicts") or [])]:
             value = str(entry.get("value") or "")
             if not value:
@@ -332,7 +362,8 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             })
         group["account_conflict"] = len(group["accounts"]) > 1
         direction = item.get("direction")
-        if direction:
+        mode = _direction_mode(direction)
+        if mode:
             current = group["direction"]
             if current is None:
                 group["direction"] = {
@@ -341,9 +372,37 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                                 "coverage", "assumed")
                     if direction.get(key) is not None
                 }
-            elif (str(current.get("column") or "") != str(direction.get("column") or "")
-                  or str(current.get("basis") or "") != str(direction.get("basis") or "")):
-                group["direction_conflict"] = True
+            else:
+                # current 是组级精简提示（不留 rows），直接看它的依据/列名即可
+                current_mode = (str(current.get("basis") or ""),
+                                str(current.get("column") or ""))
+                if mode[0] == "column" and current_mode[0] == "column":
+                    if mode[1] != current_mode[1]:
+                        group["direction_conflict"] = True
+                    else:
+                        # 同一方向列：不同月份可能只出现来账或只出现往账，合并取值
+                        for key in ("income", "expense"):
+                            values = list(dict.fromkeys(
+                                [*list(current.get(key) or []),
+                                 *list(direction.get(key) or [])]))
+                            if values:
+                                current[key] = values[:8]
+                elif mode[0] == "column" and current_mode[0] == "sign":
+                    # 有的月金额带负数（按符号），有的月全为正、只能靠方向列的值。
+                    # 组提示保留「方向列」这套，读表时带负数的表仍按符号优先；
+                    # 映射里显式给出方向列，也能让全为正的那些月兑现。
+                    group["direction"] = {
+                        key: direction.get(key)
+                        for key in ("basis", "column", "income", "expense",
+                                    "coverage", "assumed")
+                        if direction.get(key) is not None
+                    }
+                elif mode[0] == "sign" and current_mode[0] == "sign":
+                    # 有的月只进不出，可能只是按符号兜底；组提示保留不确定标记
+                    if direction.get("assumed"):
+                        current["assumed"] = True
+                # 带负数的月按符号、全为正的月按方向列（值识别）是正常的
+                # 逐表口径；组提示有方向列时优先给方向列，读表仍每张各自 resolve。
         party = item.get("party")
         if party:
             current = group["party"]
@@ -352,6 +411,16 @@ def _assign_groups(sheets: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             elif (str(current.get("income") or "") != str(party.get("income") or "")
                   or str(current.get("expense") or "") != str(party.get("expense") or "")):
                 group["party_conflict"] = True
+    for group in groups:
+        key = id(group)
+        hits = account_hits.get(key, 0)
+        real_account_column = detect_with(
+            [str(column) for column in group.get("columns") or ()],
+            BANK_FIELDS).get("account", "")
+        group["account_ambiguous"] = key in account_ambiguous
+        group["account_by_sheet"] = bool(
+            not real_account_column and hits > 0 and hits == int(group.get("count") or 0)
+            and key not in account_ambiguous)
     return groups
 
 

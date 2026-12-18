@@ -34,7 +34,7 @@ from .bank import (
     fix_date_mapping,
     label_of,
 )
-from .header import SCAN_ROWS, detect_header_row
+from .header import SCAN_ROWS, detect_header_block
 from .library import HeaderLibrary
 from .readers import header_names, suffix_of
 
@@ -86,6 +86,10 @@ def _openpyxl_heads(path: Path):
     book = load_workbook(path, read_only=True, data_only=True)
     try:
         for sheet in book.worksheets:
+            # 部分银行导出（XML/HTML 转存）的 <dimension> 只写着 A1，只读模式
+            # 会信它，把每一行都截成第一格。扫描靠同行多列认表头，这里必须
+            # 丢掉声明尺寸、按真实单元格重新铺行，否则整张表只剩“账户名称:”。
+            sheet.reset_dimensions()
             rows: List[List[Any]] = []
             for index, row in enumerate(sheet.iter_rows(values_only=True)):
                 rows.append(list(row))
@@ -263,11 +267,9 @@ def _probe_sheet(file: str, path: str, sheet: str, hidden: bool,
         confident = True
         probe.forced = True
     else:
-        # 流水表头一般只有一行：合并单元格/多行只出现在表头上方的账户信息块，
-        # 那种块是"户名：… 账号：…"的键值行，打分时已经被冒号罚下去。
-        # 真要双层表头，靠 `header_rows` 人工指定，不自动猜。
-        index, confident = detect_header_row(rows, words)
-        hrows = 1
+        # 多数流水只有一行表头；建行旧导出把「发生额/元」再分成借方/贷方两列，
+        # 第二行整行都是更细的表头词、没有日期金额数据，才由表头块探测吞两行。
+        index, hrows, confident = detect_header_block(rows, words)
 
     if index < 0 or index >= len(rows):
         probe.confident = False

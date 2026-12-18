@@ -3602,6 +3602,9 @@ window.__ModuleLoader__.load({
             sheets,
             accounts: group.accounts || [],
             account_conflict: !!group.account_conflict,
+            account_by_sheet: group.account_by_sheet === undefined
+              ? undefined : !!group.account_by_sheet,
+            account_ambiguous: !!group.account_ambiguous,
             direction: group.direction || null,
             direction_conflict: !!group.direction_conflict,
             party: group.party || null,
@@ -3670,7 +3673,20 @@ window.__ModuleLoader__.load({
 
       /** 调 `/map` 拿这个组的字段元数据（必须/可选、合成列、自动建议、历史命中）。 */
       const fetchMapMeta = useCallback(async (group, kind) => {
-        const account = (group.accounts || []).length === 1 ? group.accounts[0] : ""
+        const accounts = group.accounts || []
+        let account = ""
+        if (accounts.length === 1 && !group.account_conflict
+            && group.account_by_sheet !== false) {
+          account = accounts[0]
+        } else if (accounts.length > 1 && group.account_by_sheet === true
+            && !group.account_ambiguous) {
+          // 每张表各有自己的标题区账号：只是借这个提示选保留列，读表逐表兑现
+          account = {
+            ...accounts[0],
+            by_sheet: true,
+            values: accounts.map((item) => item.value),
+          }
+        }
         const direction = group.direction && !group.direction_conflict
           ? group.direction : null
         const party = group.party && !group.party_conflict ? group.party : null
@@ -4377,7 +4393,9 @@ window.__ModuleLoader__.load({
           }, group.account_conflict
             ? `表头区找到 ${group.accounts.length} 个账号：`
               + group.accounts.map((item) => `${item.value}（${item.label}）`).join("、")
-              + "；列里有账号时以列为准"
+              + (group.account_by_sheet
+                ? "；表内没有账号列时，按各表标题区账号分别读取"
+                : "；列里有账号时以列为准")
             : `表头区账号：${group.accounts[0].value}（${group.accounts[0].label}）`),
           group.direction && !group.direction_conflict && h("div", {
             className: "jw-muted jw-small", style: { marginTop: 4 },
@@ -4667,7 +4685,7 @@ window.__ModuleLoader__.load({
           } else if (item.reason) warnings.push(`${label}：${item.reason}`)
         }
         for (const group of groupList) {
-          if (group.account_conflict) {
+          if (group.account_conflict && !group.account_by_sheet) {
             warnings.push(`表头区有多个不同账号：${(group.accounts || []).map((item) => item.value).join("、")}`)
           }
           if (group.direction_conflict) warnings.push("组内不同表的收支方向列不一致")
