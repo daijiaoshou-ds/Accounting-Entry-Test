@@ -10,6 +10,9 @@
  * 上下文：叫醒消息里要有"这个功能在做什么 + 可选值 + 这一批要你做什么 + 怎么干"，
  * 不能只丢一句"有 N 条待办"。
  *
+ * 失效绑定：DSH 归档的会话可能还在 agents 里活着，但已被归档门拦住，不能再往里投；
+ * 归档或删除/持久化没了，都要新建一个会话并写回工作区绑定，旧归档记录不动。
+ *
  *     node _dev/tests/test_review_session.mjs
  */
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -61,18 +64,28 @@ const presets = new Map()           // taskId → preset
 const created = []
 const delivered = []
 const live = new Map()
+const archivedIds = new Set()
+const resumeAttempts = []
 
 const agents = {
   get: (id) => live.get(id) || null,
-  resume: async () => null,
+  resume: async ({ resumeSessionId }) => {
+    resumeAttempts.push(resumeSessionId)
+    throw new Error('会话已删除或持久化不存在')
+  },
   create: async ({ sessionId, meta }) => {
     created.push({ sessionId, preset: meta?.agentPreset || '' })
     const agent = {
+      id: sessionId,
       followup: (msg) => delivered.push({ sessionId, text: msg?.content?.[0]?.text || '' }),
     }
     live.set(sessionId, agent)
     return { agent }
   },
+}
+// DSH 的归档名单：旧会话归档后仍可能留在 live 里，所以不能只看 agents.get。
+const workspaceRegistry = {
+  get archivedSessionIds() { return [...archivedIds] },
 }
 
 // preset 注册表：只有 standard 存在——用来测"配的 preset 不在这个 profile 里"
@@ -86,7 +99,8 @@ const presetRegistry = {
 }
 const ctx = {
   get: (name) => (name === 'agents' ? agents
-    : name === 'agentPresets' ? presetRegistry : null),
+    : name === 'agentPresets' ? presetRegistry
+      : name === 'workspaceRegistry' ? workspaceRegistry : null),
 }
 // 布局由引擎给（生产是 `journal env`）；测试里直接给一份，免得起 Python
 const settings = {
@@ -176,9 +190,89 @@ check(woke === true && delivered.length === deliveredBefore + 1
 check(delivered.at(-1).sessionId === delivered[0].sessionId,
   'wakeTask 开的不是工作区绑定的那个会话')
 
+// ── 归档：还活着的旧会话也不能再投；AI 上传叫醒时改绑新会话 ──
+const archivedActive = sessions.get('task_a')
+archivedIds.add(archivedActive)
+const createdBeforeArchive = created.length
+const deliveredBeforeArchive = delivered.length
+check(await notifier.wakeTask('task_a', repo, '归档后的资料接入提示') === true,
+  '绑定会话归档后，AI 上传叫不醒工作区')
+const rebound = sessions.get('task_a')
+check(created.length === createdBeforeArchive + 1 && rebound && rebound !== archivedActive,
+  '绑定会话归档后没有新建并改绑会话')
+check(presets.get('task_a') === 'standard', '归档换绑的新会话没记住带工具的 preset')
+check(delivered.length === deliveredBeforeArchive + 1
+  && delivered.at(-1).sessionId === rebound
+  && delivered.at(-1).text === '归档后的资料接入提示',
+  '归档后叫醒的提示没有投进新绑定的会话')
+check(delivered.slice(deliveredBeforeArchive).every((item) => item.sessionId !== archivedActive),
+  '已归档的旧会话还收到了投递')
+check(!resumeAttempts.includes(archivedActive), '已归档的旧会话不该被 resume')
+check(live.has(archivedActive), '换绑不该销毁归档的旧会话')
+
+const createdAfterRebind = created.length
+check(await notifier.wakeTask('task_a', repo, '换绑后的下一条') === true
+  && created.length === createdAfterRebind
+  && delivered.at(-1).sessionId === rebound,
+  '换绑一次后没有继续复用新会话')
+
+// ── 归档：同一待办点此前已叫过旧会话，手动再叫仍要换绑并送达新会话 ──
+const archivedReview = sessions.get('task_b')
+archivedIds.add(archivedReview)
+const createdBeforeReviewArchive = created.length
+const deliveredBeforeReviewArchive = delivered.length
+check(await notifier.notify({ jobId: 'job3', repo }, { force: true }),
+  '绑定会话归档后，同一待办点手动再叫被旧会话的去重记录挡住')
+const reboundReview = sessions.get('task_b')
+check(created.length === createdBeforeReviewArchive + 1 && reboundReview !== archivedReview,
+  '复核叫醒时没有为归档的旧会话换绑新会话')
+check(delivered.length === deliveredBeforeReviewArchive + 1
+  && delivered.at(-1).sessionId === reboundReview
+  && delivered.at(-1).text.includes('review_bucket'),
+  '复核提醒没有投进归档后新绑定的会话')
+
+// 同一新会话仍遵守“同一处只叫一次”；新功能的停点则照常叫它。
+const createdAfterReviewRebind = created.length
+check(await notifier.notify({ jobId: 'job3', repo }, { force: true }) === null
+  && created.length === createdAfterReviewRebind,
+  '换绑后的新会话没有保留同一处的去重')
+makeJob('job6', 'task_b', 'cleaning')
+check(await notifier.notify({ jobId: 'job6', repo })
+  && created.length === createdAfterReviewRebind
+  && delivered.at(-1).sessionId === reboundReview,
+  '换绑后同一工作区的新复核位没有复用新会话')
+
+// ── 已归档但不在 live 里的旧会话：也不能 resume ──
+const archivedCold = 'session-archived-cold'
+archivedIds.add(archivedCold)
+sessions.set('task_cold', archivedCold)
+presets.set('task_cold', 'standard')
+makeJob('job7', 'task_cold', 'cleaning')
+const createdBeforeCold = created.length
+check(await notifier.notify({ jobId: 'job7', repo })
+  && created.length === createdBeforeCold + 1
+  && sessions.get('task_cold') !== archivedCold,
+  '冷的已归档会话没有被换掉')
+check(!resumeAttempts.includes(archivedCold), '冷的已归档会话仍被 resume')
+check(delivered.at(-1).sessionId === sessions.get('task_cold'), '换绑后没有投进新会话')
+
+// ── 已删除/持久化不存在：resume 失败后新建并改绑 ──
+const missing = 'session-missing'
+sessions.set('task_gone', missing)
+presets.set('task_gone', 'standard')
+makeJob('job8', 'task_gone', 'cleaning')
+const createdBeforeMissing = created.length
+check(await notifier.notify({ jobId: 'job8', repo }),
+  '绑定会话已删除后，复核提醒叫不醒工作区')
+check(created.length === createdBeforeMissing + 1 && sessions.get('task_gone') !== missing,
+  '绑定会话删除/resume 失败后没有新建并改绑会话')
+check(presets.get('task_gone') === 'standard', '删除后重建的会话没记住 preset')
+check(delivered.at(-1).sessionId === sessions.get('task_gone'),
+  '删除会话后重建的提示没有投进新绑定的会话')
+
 rmSync(repo, { recursive: true, force: true })
 
 console.log(failures.length
   ? `\n${failures.map((item) => `FAIL ${item}`).join('\n')}`
-  : '✅ 复核会话按任务隔离、带工具、说明齐全')
+  : '✅ 复核会话按任务隔离、带工具、说明齐全，归档/删除会换绑新会话')
 process.exit(failures.length ? 1 : 0)

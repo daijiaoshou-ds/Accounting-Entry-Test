@@ -16,7 +16,7 @@ import { loadLayout } from './layout.js'
  * 为什么不叫发起它的会话：一个会话里干几个任务，上下文会互相污染——
  * 任务 1 判过的口径会被带进任务 2，而两份账的业务未必一样。所以每个任务
  * 绑一个自己的复核会话（`task.json` 的 `session`），第一次复核时建，
- * 之后一直用它；会话没了就 resume，resume 也不行就重建一个。
+ * 之后一直用它；绑的会话被归档或删了就换一个新会话并改绑。
  *
  * 但**经验是共享的**：复核会话开工前读 `_storage_jobs/.lessons/<功能>.md`
  * （没有就建一个），判完把新踩的坑追加回去。数据（哪个任务、哪张凭证判成什么）
@@ -25,7 +25,8 @@ import { loadLayout } from './layout.js'
  * 三条纪律没变：
  *  1. **只叫自己人**：优先任务会话；任务会话建不出来/叫不醒，才退回发起它的会话。
  *     没有归属的任务（命令行起的）不猜——多会话时叫错人比不叫更糟。
- *  2. **同一处只叫一次**：键是 `job:阶段:条数:已答条数`。
+ *  2. **同一处（且同一个绑定会话）只叫一次**：键含已答条数与接收会话 id；
+ *     旧会话归档后换绑，新会话仍会收到它接手后的第一次提醒。
  *  3. **agent 正在驱动这个任务时不叫**：提交/轮询之后 90 秒内它本来就会接着看。
  */
 export function createNotifier(ctx, settings, tasks) {
@@ -81,7 +82,22 @@ export function createNotifier(ctx, settings, tasks) {
   }
 
   /**
-   * 任务的复核会话：活着就用、能 resume 就 resume、都不行就新建一个并记下来。
+   * 这个会话是不是已在 DSH 里归档。归档不是删除：旧会话可能还活着
+   * （`agents.get` 仍拿得到），但 DSH 的归档门会拦住它后续的每一步。
+   */
+  function isArchived(sessionId) {
+    if (!sessionId) return false
+    try {
+      const ids = ctx.get('workspaceRegistry')?.archivedSessionIds
+      return Array.isArray(ids) && ids.includes(sessionId)
+    } catch {
+      return false
+    }
+  }
+
+  /**
+   * 任务的复核会话：没归档且活着就用、没归档且能 resume 就 resume；
+   * 被归档、被删除/持久化没了，或 preset 不够用，就新建一个并改绑。
    *
    * 会话必须带 `agentPreset`。不带它建出来的会话只挂得住插件自己注册的工具
    * （journal_*），读不了文件、跑不了脚本——15 万字的一本账，AI 只能一条条
@@ -125,14 +141,15 @@ export function createNotifier(ctx, settings, tasks) {
     const preset = await reviewPresetId()
     const saved = tasks?.sessionOf?.(repo, taskId) || ''
     const savedPreset = tasks?.presetOf?.(repo, taskId) || ''
-    if (saved && savedPreset && savedPreset === preset) {
+    // 归档过的旧会话即便还活着也不能接手：只换绑，不替人取消归档。
+    if (saved && savedPreset && savedPreset === preset && !isArchived(saved)) {
       const live = service.get?.(saved)
       if (live) return live
       try {
         const handle = await service.resume({ resumeSessionId: saved, agentOptions: agentOptions() })
-        return handle?.agent || null
+        if (handle?.agent) return handle.agent
       } catch {
-        // 会话被删除/持久化没了：往下建一个新的，别把复核卡死
+        // 会话被删除/持久化没了：往下建一个新的并改绑，别把复核卡死
       }
     }
 
@@ -169,13 +186,6 @@ export function createNotifier(ctx, settings, tasks) {
     const failed = state.status === 'failed'
     if (!awaiting && !failed) return null
 
-    const count = awaiting ? Number(stages[awaiting]?.facts?.count) || 0 : 0
-    // 键里带上"已经答了几条"：待办是分批交的，只答一半就走，阶段还停在复核位，
-    // 条数却没变——不带上答过的数，第二次就不会再叫，剩下的永远没人管。
-    const answered = awaiting ? Object.keys(readDecisions(jobsDir, jobId, awaiting) || {}).length : 0
-    const key = `${jobId}:${awaiting || 'failed'}:${count}:${answered}`
-    if (notified.has(key)) return null
-
     const taskId = state?.options?.task || ''
     let agent = null
     try {
@@ -186,6 +196,15 @@ export function createNotifier(ctx, settings, tasks) {
     // 任务会话建不出来/叫不醒：退回发起它的那个会话，总比没人管强
     if (!agent) agent = agentFor(jobId)
     if (!agent) return null
+
+    const count = awaiting ? Number(stages[awaiting]?.facts?.count) || 0 : 0
+    // 键里带上"已经答了几条"：待办是分批交的，只答一半就走，阶段还停在复核位，
+    // 条数却没变——不带上答过的数，第二次就不会再叫，剩下的永远没人管。
+    // 再带上接收会话 id：旧会话归档换绑后是新会话接手，不能拿旧会话叫过压掉它。
+    const answered = awaiting ? Object.keys(readDecisions(jobsDir, jobId, awaiting) || {}).length : 0
+    const bound = String(agent.id || tasks?.sessionOf?.(repo, taskId) || '')
+    const key = `${jobId}:${awaiting || 'failed'}:${count}:${answered}:${bound}`
+    if (notified.has(key)) return null
 
     const lessons = lessonsFor(jobsDir, state.feature)
     const request = awaiting ? readRequest(jobsDir, jobId, awaiting) : null

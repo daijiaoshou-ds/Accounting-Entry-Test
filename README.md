@@ -267,7 +267,8 @@ plugin_manager install_bundle
 
 任务停在复核位时**不会自动叫 AI**（跑功能是跑功能，复核是另一件事）。你在页面上点
 「AI 复核这批」才叫醒这个任务的复核会话；不想复核就点「不复核，直接用」，按原判出
-结果。没有 DSH 时，命令行等价（`journal` = `journal.bat`）：
+结果。同一工作区的复核与 AI 上传共用一个绑定会话；若它被 DSH 归档或删除，下次
+叫醒会自动新建一个并改绑，归档的旧会话保留不动。没有 DSH 时，命令行等价（`journal` = `journal.bat`）：
 
 ```bash
 journal inbox                                  # 有哪些任务在等我
