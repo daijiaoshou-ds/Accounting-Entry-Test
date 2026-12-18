@@ -306,8 +306,9 @@ journal export  <run_id> --dest 输出目录
 修正并重扫（只改本批上传副本的扫描计划，不改原件），拿新 brief 后再用
 `journal_intake_submit` 交草稿（只写上传目录里的 `.intake.json`，不写工作区）→
 页面按草稿预填，人在组卡里确认/调整后点「加入工作区」才走正常的保存。AI 读文件不强制
-用我们的工具：探查表格优先用可选的 `dsh-excel-use`（`xl_*`），常与本机 Python/openpyxl
-配合做批量统计，不装或不可用时退回 journal 只读工具或自己写 openpyxl；优先级是引导不是硬门槛。
+用我们的工具：探查表格首选可选的 `dsh-excel-use`（`xl_*`），再自由发挥——xl 可批量盘点
+文件/工作簿/Sheet、看结构/读值/查找汇总等，也可灵活搭配 Python/openpyxl、pandas、
+`journal_inspect` 或其它可用工具，不规定分工；Python 不是必需，没装 xl 插件就跳过用其它方式。
 校验仍走同一套门槛与试读（`journal verify`），草稿、被驳回提交、忽略组都不进
 沉淀库。配置期间可以切去看 AI 会话；再回工作区时首页会列出未完成的 AI 批次，点「查看方案 / 继续」
 从草稿原样接上（页面重开、换视图也不会丢）。

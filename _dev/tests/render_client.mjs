@@ -1088,10 +1088,13 @@ check(aiTimeout.includes('journal_load(group='),
 check(aiTimeout.includes('journal_intake_rescan') && aiTimeout.includes('journal_intake_submit')
   && aiTimeout.includes('xl_*') && aiTimeout.includes('dsh-excel-use')
   && aiTimeout.includes('可选') && aiTimeout.includes('跳过') && aiTimeout.includes('不影响流程')
-  && aiTimeout.includes('一起用') && aiTimeout.includes('openpyxl')
-  && aiTimeout.includes('灵活组合') && aiTimeout.includes('不要当成硬门槛')
+  && aiTimeout.includes('批量盘点文件/工作簿/Sheet') && aiTimeout.includes('xl 工具 + 自由发挥')
+  && aiTimeout.includes('不要人为限定') && aiTimeout.includes('不规定分工')
+  && aiTimeout.includes('Python 不是必需') && aiTimeout.includes('不规定它专门负责')
+  && aiTimeout.includes('openpyxl') && aiTimeout.includes('journal_inspect')
+  && !aiTimeout.includes('自己写 Python 批量盘点')
   && aiTimeout.includes('不要为可修正的结构问题直接 ignore'),
-  '超时状态默认指令没写清 xl 可选优先/与 openpyxl 配合/结构修正重扫')
+  '超时状态默认指令没写清 xl 可选优先 + 自由发挥/不规定分工/结构修正重扫')
 check(aiTimeout.includes('重新让 AI 配置') && aiTimeout.includes('取消这次上传'),
   '超时状态缺重新叫 AI / 取消')
 

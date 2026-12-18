@@ -364,10 +364,12 @@ const run = async () => {
   `ask prompt 缺关键信息：${promptText}`)
   check(promptText.includes('xl_*') && promptText.includes('dsh-excel-use')
     && promptText.includes('可选') && promptText.includes('跳过') && promptText.includes('不影响流程')
-    && promptText.includes('一起用') && promptText.includes('灵活组合')
-    && promptText.includes('不要当成硬门槛') && promptText.includes('openpyxl')
+    && promptText.includes('批量盘点文件/工作簿/Sheet') && promptText.includes('xl 工具 + 自由发挥')
+    && promptText.includes('不规定分工') && promptText.includes('Python 不是必需')
+    && promptText.includes('openpyxl') && promptText.includes('journal_inspect')
+    && !promptText.includes('自己写 Python 批量盘点')
     && promptText.includes('不要为可修正的结构问题直接 ignore'),
-  `ask prompt 没写清 xl 可选优先、与 openpyxl 配合及重扫纠错：${promptText}`)
+  `ask prompt 没写清 xl 可选优先 + 自由发挥及重扫纠错：${promptText}`)
   draft = await intake.state(null, { task: aiTask.id, batch: opened.batch })
   check(draft.status === 'analyzing' && draft.asked_at, 'ask 后草稿状态不对')
   wakeResult = false
@@ -389,6 +391,9 @@ const run = async () => {
   const rescanTool = tools.find((tool) => tool.name === 'journal_intake_rescan')
   const submitTool = tools.find((tool) => tool.name === 'journal_intake_submit')
   check(String(briefTool?.description || '').includes('xl_*')
+    && String(briefTool?.description || '').includes('xl 工具 + 自由发挥')
+    && String(briefTool?.description || '').includes('不规定分工')
+    && String(briefTool?.description || '').includes('Python 不是必需')
     && String(briefTool?.description || '').includes('journal_intake_rescan')
     && String(rescanTool?.description || '').includes('journal_intake_submit')
     && String(submitTool?.description || '').includes('journal_intake_rescan'),

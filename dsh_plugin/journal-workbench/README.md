@@ -249,12 +249,13 @@ agent 销毁或插件卸载时回收。**重启、新建会话或后续调用报
 | `journal_report` | 结果摘要（清洗/现金流：改判 / 确认 / 弃权 / 未复核；entry_test：误报 / 保留 / 疑似 / 未复核）+ 产物路径 |
 | `journal_lessons` | 把这次复核的"怎么判"追加进 `_storage_jobs/.lessons/<功能>.md`（会话没有文件工具时也能写） |
 
-**AI 上传的探查优先级与纠错**：叫醒消息、页面可复制指令和工具说明都引导 AI
-灵活组合工具，不是硬门槛。探查原始表格优先用当前会话可用的 `xl_load` / `xl_*`
-（`dsh-excel-use` 是可选的，外部用户没装或调用不了就直接跳过）；实际常用
-**xl 工具 + Python/openpyxl/pandas 一起用**：xl 看单个工作簿的结构、表头和样例，
-openpyxl/pandas 批量盘点多文件、多 sheet、类型、空值、符号与边界。xl 不可用或不够时
-用 `journal_inspect` 等只读工具，仍不够再完全自己写 openpyxl。读取原件自由，
+**AI 上传的探查引导与纠错**：叫醒消息、页面可复制指令和工具说明都引导 AI
+**优先用 xl 工具 + 自由发挥**。探查原始表格首选当前会话可用的 `xl_load` / `xl_*`
+（`dsh-excel-use` 是可选的；工具表只有 `xl_load` 时可先用它加载 xl 系列，没装、没挂
+或调用不了就跳过，不影响流程）。xl 工具本身就可以批量盘点文件/工作簿/Sheet、看结构/
+表头/样例、读值、查找/汇总等，能做什么、怎么组合都按需使用，不人为限定它只做某类检查，
+也不规定 Python 专门负责盘点文件或 Sheet。可以只用 xl，也可以把它与 Python/openpyxl/pandas、
+`journal_inspect` 或其它可用工具自由搭配；Python 不是必需。读取原件自由，
 但不得直接改原件或绕过校验改草稿。自动扫描表头行/层数明显不对（`confident=false`、
 只有一列、缺建议、warning、解析失败）时，先核实原始文件，再用 `journal_intake_rescan`
 只提交本批已扫描表的 `header_row`（0 基）/ `header_rows`；它只重扫本批上传副本并返回新

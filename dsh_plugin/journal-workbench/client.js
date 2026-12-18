@@ -3828,14 +3828,15 @@ window.__ModuleLoader__.load({
           + 'journal_load(group="intake") 加载 AI 上传所需工具（只影响当前会话）。',
         "先用 journal_intake_brief 拿字段组、字段契约和建议映射，判断每组的 kind"
           + "（ledger/bank/purchase/ignore）并配好 mapping，再用 journal_intake_submit 提交。",
-        "探查原始表格的优先级（按实际需要灵活组合，不要当成硬门槛）："
-          + "① 首选当前会话可用的 xl_* 工具（dsh-excel-use 是可选的第三方插件；工具表里有 xl_load "
-          + "就先用它加载 xl 系列，没装或调用不了就跳过，不影响流程）；实际探查常把 xl 工具和 "
-          + "Python/openpyxl、pandas 一起用——xl 看单个工作簿的结构、表头和样例，自己写 Python "
-          + "批量盘点多文件/多 sheet、统计类型、空值、符号和边界；"
-          + "② xl 不可用或不够时，用 journal_inspect 等现成读表工具；"
-          + "③ 仍不够再完全自己写 openpyxl 等读。任何方式都可以读批次目录里的原件；"
-          + "但不要直接改原件或绕过插件校验改草稿。",
+        "探查原始表格：首选当前会话可用的 xl_* 工具（dsh-excel-use 是可选的第三方插件；"
+          + "工具表里只有 xl_load 时可以先用它加载 xl 系列；没装、没挂或调用不了就跳过，"
+          + "不影响流程，直接用其它可用方式即可）。",
+        "xl 工具 + 自由发挥：xl 本身就可以批量盘点文件/工作簿/Sheet、看结构/表头/样例、"
+          + "读值、查找/汇总等，能做什么、怎么组合都按实际需要来，不要人为限定它只做某类检查。"
+          + "探查方式不设限、不规定分工：可以只用 xl，也可以把 xl 与 Python/openpyxl/pandas、"
+          + "journal_inspect 或其它当前可用工具自由搭配；Python 不是必需，也不规定它专门负责"
+          + "盘点文件或 Sheet。以可靠、高效地核实原表为准。"
+          + "读取批次目录里的原件自由，但不要直接改原件或绕过插件校验改草稿。",
         "如果 brief 的表头/列不可信（如 confident=false、只有一列、缺建议、warning 或解析失败），"
           + "先核实原始文件；若只是表头行或表头层数识别不对，用 journal_intake_rescan 提交"
           + "该表的 header_row / header_rows 修正，再用它返回的新 brief 配映射和提交，"

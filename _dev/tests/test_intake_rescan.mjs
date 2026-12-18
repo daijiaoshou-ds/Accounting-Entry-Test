@@ -126,10 +126,15 @@ wb.save(sys.argv[2])
   check(prompt.includes('journal_intake_rescan')
     && prompt.includes('xl_*') && prompt.includes('dsh-excel-use')
     && prompt.includes('可选') && prompt.includes('跳过') && prompt.includes('不影响流程')
-    && prompt.includes('openpyxl') && prompt.includes('一起用')
-    && prompt.includes('优先') && prompt.includes('灵活组合') && prompt.includes('不要当成硬门槛')
+    && prompt.includes('批量盘点文件/工作簿/Sheet') && prompt.includes('xl 工具 + 自由发挥')
+    && prompt.includes('不要人为限定') && prompt.includes('不规定分工')
+    && prompt.includes('Python 不是必需') && prompt.includes('不规定它专门负责')
+    && prompt.includes('openpyxl') && prompt.includes('journal_inspect')
     && prompt.includes('不要为可修正的结构问题直接 ignore'),
-  `AI 提示词没写清可选 xl 优先级、xl+openpyxl 配合与结构纠错：${prompt}`)
+  `AI 提示词没写清 xl 可选优先 + 自由发挥与结构纠错：${prompt}`)
+  check(!prompt.includes('xl 看单个工作簿') && !prompt.includes('自己写 Python 批量盘点')
+    && !prompt.includes('openpyxl/pandas 批量盘点') && !prompt.includes('不要当成硬门槛'),
+  `AI 提示词还在人为规定 xl/Python 分工：${prompt}`)
 
   const tools = createTools({}, intake)
   const rescanTool = tools.find((tool) => tool.name === 'journal_intake_rescan')
