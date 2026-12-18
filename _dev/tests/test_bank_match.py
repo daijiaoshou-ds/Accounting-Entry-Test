@@ -15,6 +15,8 @@
     ⑩ 配不上       一份都没配上（两份通用文件名）→ read 阶段直接失败
     ⑪ 账号台账     确认过的账号直接配；文件名不再盖过账号
     ⑫ 自动入账     按账号配上后写台账；人工指定优先生效
+    ⑬ 单列原币     USD100 / 本币700 → 配上 USD100 流水；空白回退标本币、无法定向明确告警
+    ⑭ 双列原币     原币借方/贷方各配各的方向，金额和币种不被本币覆盖
 
 用法：
     .venv\\Scripts\\python.exe -X utf8 _dev\\tests\\test_bank_match.py
@@ -182,6 +184,8 @@ def main() -> int:
     item = (act["next"]["items"] or [{}])[0]
     check(str(item.get("key", "")).startswith("B"), f"key 应是流水行：{item.get('key')}")
     check("记-0004" in str(item.get("候选1")), f"候选该指向差额 200 的那笔：{item}")
+    check("本币" in str(item.get("候选1")) and "本币回退" in str(item.get("候选1")),
+          f"候选金额应带币种和金额来源：{item.get('候选1')}")
     check("流水" in item and isinstance(item["流水"], list), f"待办该带流水明细：{item}")
 
     key = item["key"]
@@ -426,6 +430,172 @@ def main() -> int:
     check(pairing12c["bad_overrides"] and any(
         "不在序时账" in text for text in pairing12c["warnings"]),
           f"人工指到不存在的科目该报出来：{pairing12c['warnings']}")
+
+    print("\n=== ⑬ 单列原币：USD100 / 本币700 对 USD100 流水，回退与异常都可见 ===")
+    usd_dir = tmp / "usd_single"
+    usd_dir.mkdir(parents=True, exist_ok=True)
+    usd_journal = usd_dir / "序时账.xlsx"
+    usd_bank = usd_dir / "美元流水.xlsx"
+    usd_account = "银行存款-中行美元户744558071851"
+    single_cols = ["凭证号", "记账日期", "摘要", "一级科目", "明细科目",
+                   "借方金额", "贷方金额", "币种", "原币金额", "供应商"]
+    pd.DataFrame([
+        # 收款：银行本币 700、原币 100；对方金额故意不同，原币组绝不能拿它覆盖。
+        ("记-USD-0001", "2025-01-03", "收货款", "银行存款", usd_account,
+         700, 0, "美元", 100, ""),
+        ("记-USD-0001", "2025-01-03", "收货款", "应收账款", "应收账款-客户A",
+         0, 850, "美元", 110, "客户A"),
+        # 付款：贷方原币仍是正数，方向只能看银行行本币在哪边。
+        ("记-USD-0002", "2025-01-08", "付货款", "银行存款", usd_account,
+         0, 700, "美元", 100, ""),
+        ("记-USD-0002", "2025-01-08", "付货款", "应付账款", "应付账款-供应商B",
+         850, 0, "美元", 110, "供应商B"),
+        # 原币空白：回退本币，仍进同科目同池；本币 12.34 在美元流水里没有对应。
+        ("记-USD-0003", "2025-01-12", "汇兑结转", "银行存款", usd_account,
+         12.34, 0, "美元", "", ""),
+        # 原币有值但本币两边都为零：明确告警，不猜方向、不制造成 0 元分录。
+        ("记-USD-BAD", "2025-01-20", "方向异常", "银行存款", usd_account,
+         0, 0, "美元", 50, ""),
+    ], columns=single_cols).to_excel(usd_journal, index=False)
+    bank_cols_usd = ["交易日期", "交易方", "收入金额", "支出金额", "摘要",
+                     "流水号", "账号", "币种"]
+    pd.DataFrame([
+        ("2025-01-03", "客户A", 100, 0, "收货款", "USN001", "744558071851", "USD"),
+        ("2025-01-08", "供应商B", 0, 100, "付货款", "USN002", "744558071851", "USD"),
+    ], columns=bank_cols_usd).to_excel(usd_bank, index=False)
+
+    _, usd_job = make_chain(usd_journal, usd_bank, tmp / "jobs_usd_single")
+    act = run_to_stop(usd_job)
+    check(act["status"] == "done", f"单列原币场景应跑完（只剩一边不是待办）：{act['status']} {act.get('error')}")
+    usd_read = usd_job.stage_facts("read")
+    usd_match = usd_job.stage_facts("match")
+    usd_export = usd_job.stage_facts("export")
+    mapping_usd = usd_read.get("mapping") or {}
+    check(mapping_usd.get("amount_orig") == "原币金额", f"单列原币列没认到：{mapping_usd}")
+    for label, facts in (("read", usd_read), ("match", usd_match), ("export", usd_export)):
+        alignment = facts.get("amount_alignment") or {}
+        check(alignment.get("bank_rows") == 4
+              and alignment.get("original_rows") == 2
+              and alignment.get("fallback_rows") == 1
+              and alignment.get("unaligned_rows") == 1
+              and alignment.get("original_by_currency") == {"美元": 2},
+              f"{label} 阶段对齐统计不对：{alignment}")
+    check(usd_read.get("alignment_warnings") and "无法对齐" in usd_read["alignment_warnings"][0]
+          and "记-USD-BAD" in usd_read["alignment_warnings"][0],
+          f"无法定向的原币行没有点名报出来：{usd_read.get('alignment_warnings')}")
+    check(any("无法对齐" in line for line in usd_read.get("warnings") or []),
+          f"read 的 warnings 没收进对齐异常：{usd_read.get('warnings')}")
+    check(any("无法对齐" in line for line in usd_match.get("warnings") or [])
+          and usd_match.get("matched_pairs") == 2 and usd_match.get("unmatched_gl") == 1
+          and usd_match.get("unmatched_bank") == 0,
+          f"USD 匹配统计不对或 match 未报异常：{usd_match}")
+    check(any("无法对齐" in line for line in usd_export.get("warnings") or [])
+          and any("按原币核对 2 条" in line and "本币回退 1 条" in line
+                  and "无法对齐 1 条" in line for line in usd_export.get("summary") or []),
+          f"导出摘要/警告没体现原币、回退、未对齐：{usd_export.get('summary')} {usd_export.get('warnings')}")
+
+    usd_sheets = read_book(usd_job.outputs()["result"])
+    usd_matched = usd_sheets["核对结果"]
+    check(len(usd_matched) == 2, f"USD 应配上两笔（收入、支出各一）：{usd_matched.to_dict('records')}")
+    if len(usd_matched) == 2:
+        check(all(abs(float(value) - 100) < 0.005 for value in usd_matched["GL金额"]),
+              f"核对结果 GL金额应取原币 100，不是本币 700 或对方金额：{usd_matched['GL金额'].tolist()}")
+        check(usd_matched["GL币种"].tolist() == ["美元", "美元"]
+              and usd_matched["GL金额来源"].tolist() == ["原币", "原币"],
+              f"核对结果的原币币种/来源不对：{usd_matched[['GL币种', 'GL金额来源']].to_dict('records')}")
+        check(usd_matched["Bank币种"].tolist() == ["USD", "USD"]
+              and all(abs(float(value)) < 0.005 for value in usd_matched["差额"]),
+              f"应同额 USD100、差额 0：{usd_matched[['Bank币种', '差额']].to_dict('records')}")
+        check(set(usd_matched["匹配方式"]) == {"一对一"},
+              f"原币应走普通一对一，不是被拆分或聚合：{usd_matched['匹配方式'].tolist()}")
+        check(set(usd_matched["GL客商"]) == {"客户A", "供应商B"},
+              f"原币行应只从同凭证非银行行带客商：{usd_matched['GL客商'].tolist()}")
+
+    usd_unsettled = usd_sheets["未达账项"]
+    check(len(usd_unsettled) == 1, f"只有一条原币回退的序时账未匹配：{usd_unsettled.to_dict('records')}")
+    if len(usd_unsettled) == 1:
+        fallback_row = usd_unsettled.iloc[0]
+        check("未达-序时账" in str(fallback_row["类型"])
+              and abs(float(fallback_row["收入金额"]) - 12.34) < 0.005
+              and str(fallback_row["币种"]) == "本币"
+              and str(fallback_row["金额来源"]) == "本币回退",
+              f"回退行未达的币种/来源/金额不对：{fallback_row.to_dict()}")
+
+    usd_monthly = usd_sheets["月度差异"]
+    check("币种" in usd_monthly.columns and len(usd_monthly) == 3,
+          f"USD 月度差异应按币种拆开：{usd_monthly.to_dict('records')}")
+    if len(usd_monthly) == 3 and "币种" in usd_monthly.columns:
+        usd_in = usd_monthly[(usd_monthly["月"] == "2025-01")
+                             & (usd_monthly["收支"] == "收入")
+                             & (usd_monthly["币种"] == "美元")]
+        usd_out = usd_monthly[(usd_monthly["月"] == "2025-01")
+                              & (usd_monthly["收支"] == "支出")
+                              & (usd_monthly["币种"] == "美元")]
+        local_in = usd_monthly[(usd_monthly["月"] == "2025-01")
+                               & (usd_monthly["收支"] == "收入")
+                               & (usd_monthly["币种"] == "本币")]
+        check(len(usd_in) == 1 and abs(float(usd_in.iloc[0]["序时账金额"]) - 100) < 0.005
+              and abs(float(usd_in.iloc[0]["银行流水金额"]) - 100) < 0.005
+              and abs(float(usd_in.iloc[0]["差异"])) < 0.005
+              and int(usd_in.iloc[0]["匹配笔数"]) == 1,
+              f"美元收入组不该混入本币回退 12.34：{usd_in.to_dict('records')}")
+        check(len(usd_out) == 1 and abs(float(usd_out.iloc[0]["序时账金额"]) - 100) < 0.005
+              and abs(float(usd_out.iloc[0]["差异"])) < 0.005,
+              f"美元支出组差异不对：{usd_out.to_dict('records')}")
+        check(len(local_in) == 1 and abs(float(local_in.iloc[0]["序时账金额"]) - 12.34) < 0.005
+              and abs(float(local_in.iloc[0]["银行流水金额"])) < 0.005
+              and abs(float(local_in.iloc[0]["差异"]) - 12.34) < 0.005,
+              f"本币回退应单列本币组：{local_in.to_dict('records')}")
+
+    print("\n=== ⑭ 双列原币：借/贷各取原币列，USD100 收付都配上 ===")
+    dual_dir = tmp / "usd_dual"
+    dual_dir.mkdir(parents=True, exist_ok=True)
+    dual_journal = dual_dir / "序时账.xlsx"
+    dual_bank = dual_dir / "美元流水.xlsx"
+    dual_cols = ["凭证号", "记账日期", "摘要", "一级科目", "明细科目",
+                 "借方金额", "贷方金额", "币种", "原币借方", "原币贷方", "供应商"]
+    pd.DataFrame([
+        ("记-D-0001", "2025-01-03", "收美元", "银行存款", usd_account,
+         700, 0, "美元", 100, 0, ""),
+        ("记-D-0002", "2025-01-08", "付美元", "银行存款", usd_account,
+         0, 900, "美元", 0, 100, ""),
+    ], columns=dual_cols).to_excel(dual_journal, index=False)
+    pd.DataFrame([
+        ("2025-01-03", "境外客户", 100, 0, "收美元", "UDN001", "744558071851", "USD"),
+        ("2025-01-08", "境外供应商", 0, 100, "付美元", "UDN002", "744558071851", "USD"),
+    ], columns=bank_cols_usd).to_excel(dual_bank, index=False)
+    _, dual_job = make_chain(dual_journal, dual_bank, tmp / "jobs_usd_dual")
+    act = run_to_stop(dual_job)
+    check(act["status"] == "done", f"双列原币场景应跑完：{act['status']} {act.get('error')}")
+    dual_read = dual_job.stage_facts("read")
+    dual_match = dual_job.stage_facts("match")
+    mapping_dual = dual_read.get("mapping") or {}
+    check(mapping_dual.get("debit_orig") == "原币借方"
+          and mapping_dual.get("credit_orig") == "原币贷方"
+          and mapping_dual.get("debit") == "借方金额"
+          and mapping_dual.get("credit") == "贷方金额",
+          f"双列原币映射串列了：{mapping_dual}")
+    dual_align = dual_match.get("amount_alignment") or {}
+    check(dual_align.get("original_rows") == 2 and dual_align.get("fallback_rows") == 0
+          and dual_align.get("unaligned_rows") == 0,
+          f"双列原币对齐统计不对：{dual_align}")
+    check(dual_match.get("matched_pairs") == 2 and dual_match.get("unmatched_gl") == 0
+          and dual_match.get("unmatched_bank") == 0,
+          f"双列原币 USD100 收付应全配上：{dual_match}")
+    dual_sheets = read_book(dual_job.outputs()["result"])
+    dual_matched = dual_sheets["核对结果"]
+    check(len(dual_matched) == 2 and set(dual_matched["Bank收支"]) == {"收入", "支出"},
+          f"双列原币应一收一付：{dual_matched[['Bank收支', '差额']].to_dict('records')}")
+    if len(dual_matched) == 2:
+        check(all(abs(float(value) - 100) < 0.005 for value in dual_matched["GL金额"])
+              and all(abs(float(value)) < 0.005 for value in dual_matched["差额"])
+              and dual_matched["GL金额来源"].tolist() == ["原币", "原币"]
+              and dual_matched["GL币种"].tolist() == ["美元", "美元"],
+              f"双列原币导出金额/来源/差额不对：{dual_matched[['GL金额', 'GL币种', 'GL金额来源', '差额']].to_dict('records')}")
+    dual_monthly = dual_sheets["月度差异"]
+    check(len(dual_monthly) == 2 and dual_monthly["币种"].tolist() == ["美元", "美元"]
+          and all(abs(float(value)) < 0.005 for value in dual_monthly["差异"]),
+          f"双列原币月度差异应全是美元且为 0：{dual_monthly.to_dict('records')}")
 
     print("\n" + "=" * 70)
     if fails:

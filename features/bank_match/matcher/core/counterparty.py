@@ -1,10 +1,14 @@
-"""银行分录的对方科目分析。
+"""银行分录的对方科目分析，以及原币行 / 本币行的分群。
 
-一条银行分录可能对应同一凭证里的多个对方科目行。清洗前先按「年月 + 凭证号」
-把一个凭证里的银行存款行和其余科目行放在一起看，把对方行的**客商名称**带到
-银行行上；后面的金额匹配基本不看客商，客商只用于同为金额候选时的择优。
+清洗前先用 `amount_alignment` 给每条原始银行存款行定性：
 
-按凭证结构分三种处理：
+* **原币行**（真取到了原币）：保持一行对一行原始银行行，金额、借贷方向、行数
+  都不动；只从同凭证的非银行行收集去重客商名称作为相似度线索。不拆金额，也不
+  因为对方科目行的本币/原币金额改写银行行。
+* **本币行**（原币为空/零/没有原币列，或只有本币列）：照常做本币对方科目分析，
+  只有这一群参与下面的简单拆分 / 多账户配对 / 复杂聚合。
+
+本币群的原有三种处理：
 
 1. 只有一个对方一级科目、至多一个银行明细科目（简单）：
    以第一条银行分录为模板，按每个对方行的金额和客商逐条复制；
@@ -15,24 +19,78 @@
 3. 多个对方一级科目或上述退化（复杂聚合）：
    每个银行行携带该凭证其余科目的全部去重客商（「，」分隔），金额与银行行不变。
 
-返回的表只含银行存款行、保持原列和原行内容；仅客商列会按上述规则补全/清空。
+同一凭证可以同时有两群，分别处理再按原始银行行顺序合在一起。返回的表只含
+银行存款行；`debit/credit` 已是核对口径，`amount_basis` 记原币或本币回退，
+`source_idx` 指向变形前的原始银行行。纯本币账没有原币行，走原来的本币路径。
 """
 from __future__ import annotations
 
-from typing import Dict, List, Tuple
+from typing import Any, Dict, List, Tuple
 
 import pandas as pd
+
+from features.bank_match.matcher.core.amount_alignment import (
+    BASIS_LOCAL_FALLBACK,
+    BASIS_ORIGINAL,
+    BASIS_UNALIGNED,
+    align_bank_amounts,
+)
 
 PARTY_DELIMITER = "，"
 
 
-def transform_journal_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, int]]:
-    """对标准序时账做对方科目分析，返回（仅银行存款行的变形表, 各类型计数）。"""
+def transform_journal_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, Any]]:
+    """对齐银行行金额后分群做对方科目分析，返回（仅银行存款行的变形表, 各类型计数）。"""
     stats = {"simple_count": 0, "complex_count": 0,
              "multi_bank_count": 0, "no_counterparty_count": 0}
     if df.empty:
         return df.copy(), stats
 
+    aligned, alignment = align_bank_amounts(df)
+    stats["amount_alignment"] = alignment
+    # 从这里起 debit/credit 是待匹配金额，currency 是它的口径单位。原始本币值没有
+    # 丢：回退行的值就是它自己；原币行在对齐时已经读出了方向。
+    aligned["currency"] = aligned["match_currency"]
+    # 无法定方向的单列原币行不参与任何一群，否则会被本币逻辑当成 0 元模板。
+    work = aligned.loc[aligned["amount_basis"] != BASIS_UNALIGNED].copy()
+
+    original_rows: List[dict] = []
+    year_month = pd.to_datetime(work["entry_date"], errors="coerce").dt.strftime("%Y-%m")
+    group_keys = [year_month, work["voucher_no"]]
+    for _, group in work.groupby(group_keys, sort=False):
+        bank_mask = group["level1_account"].astype(str).str.contains("银行存款", na=False)
+        original_bank = group[bank_mask & (group["amount_basis"] == BASIS_ORIGINAL)].copy()
+        if original_bank.empty:
+            continue
+        # 原币群：一条原始银行行只输出一条。金额用对齐结果，不读对方行的金额。
+        original_bank["debit"] = original_bank["match_debit"]
+        original_bank["credit"] = original_bank["match_credit"]
+        other_rows = group[~bank_mask]
+        original_rows.extend(_aggregate_complex(original_bank, other_rows))
+
+    # 本币群：去掉原币行后再交给原逻辑，让它只把本币银行行当作模板 / 多账户判断。
+    local_source = work.loc[work["amount_basis"] != BASIS_ORIGINAL].copy()
+    local_rows = _transform_local_journal(local_source, stats)
+
+    if not original_rows:
+        result = local_rows
+    else:
+        originals = pd.DataFrame(original_rows)
+        if local_rows.empty:
+            result = originals
+        else:
+            result = pd.concat([originals, local_rows], ignore_index=True)
+        result = result.sort_values("source_idx", kind="stable").reset_index(drop=True)
+
+    helper_columns = {"match_debit", "match_credit", "match_currency"}
+    columns = [column for column in aligned.columns
+               if column not in helper_columns and column in result.columns]
+    return result[columns].reset_index(drop=True), stats
+
+
+def _transform_local_journal(df: pd.DataFrame,
+                             stats: Dict[str, Any]) -> pd.DataFrame:
+    """现有本币对方科目分析；`df` 只保留本币银行行（及其余非银行行）。"""
     # 凭证号在各月会重复（每月都从记-0001 开始），必须连同凭证年月一起分组。
     year_month = pd.to_datetime(df["entry_date"], errors="coerce").dt.strftime("%Y-%m")
     group_keys = [year_month, df["voucher_no"]]
@@ -76,9 +134,9 @@ def transform_journal_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, int]
             transformed_rows.extend(_aggregate_complex(bank_rows, other_rows))
 
     if not transformed_rows:
-        return df.iloc[0:0].copy(), stats
+        return df.iloc[0:0].copy()
     result = pd.DataFrame(transformed_rows)
-    return result[[column for column in df.columns if column in result.columns]], stats
+    return result[[column for column in df.columns if column in result.columns]]
 
 
 def _split_simple(bank_rows: pd.DataFrame, other_rows: pd.DataFrame) -> List[dict]:

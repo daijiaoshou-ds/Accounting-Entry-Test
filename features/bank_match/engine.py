@@ -11,9 +11,9 @@
     ③ 收结果  matcher 的领域对象 → matches / unmatched_* / gl 四张行表。
     ④ 复核候选 未匹配流水在「同科目 + 同月 + 同方向」的剩余账里按可信度取前三。
 
-行号口径：`JournalEntry.idx / BankEntry.idx` 就是传入表的 index。序时账保留原表
-index（原 Excel 行号）；合并流水先重置为全局 `_idx`，再由 `_file/_row` 记回来源
-文件与文件内位置。下游复核 / 导出只认这些整数 idx。
+行号口径：`JournalEntry.idx` 是对方科目分析后条目表里的唯一序号（拆分行各有一个），
+`JournalEntry.source_idx` 才指向变形前的原始银行行；`BankEntry.idx` 是合并流水的
+全局 `_idx`，`_file/_row` 记回来源文件与文件内位置。下游复核 / 导出只认这些整数 idx。
 """
 
 from __future__ import annotations
@@ -24,6 +24,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 import pandas as pd
 
 import journal_io
+from features.bank_match.matcher.core.amount_alignment import align_bank_amounts
 from features.bank_match.matcher.core.matcher import ReconciliationEngine
 
 # 序时账至少要有：日期（月份分块）、科目（分户与方向）、借贷。凭证号用于对方科目
@@ -79,7 +80,12 @@ def _party_column(journal) -> pd.Series:
 
 
 def journal_frame(journal) -> pd.DataFrame:
-    """序时账 → matcher 固定列名（index 保持原表行号）。"""
+    """序时账 → matcher 固定列名（index 保持原表行号）。
+
+    本币 `debit / credit` 原值传入；可选的原币字段只在账表里真有这一列时才带上，
+    这样对齐层能区分「只有本币」「单列原币」「借贷双列原币」三种结构，而不是把
+    缺失列补零后误当成某种原币结构。
+    """
     frame = pd.DataFrame(index=journal.df.index)
     frame["entry_date"] = journal.dates("date")
     frame["voucher_no"] = journal.keys("voucher_id")
@@ -89,7 +95,18 @@ def journal_frame(journal) -> pd.DataFrame:
     frame["debit"] = journal.money("debit")
     frame["credit"] = journal.money("credit")
     frame["customer_name"] = _party_column(journal)
+    if journal.schema.has("currency"):
+        frame["currency"] = journal.keys("currency")
+    for key in ("amount_orig", "debit_orig", "credit_orig"):
+        if journal.schema.has(key):
+            frame[key] = journal.money(key)
     return frame
+
+
+def amount_alignment_stats(journal_frame_: pd.DataFrame) -> Dict[str, Any]:
+    """只读预览原始银行行的对齐统计（read 阶段报口径 / 异常，不参与匹配）。"""
+    _, stats = align_bank_amounts(journal_frame_)
+    return stats
 
 
 def bank_accounts(journal_frame_: pd.DataFrame) -> List[str]:
@@ -430,6 +447,11 @@ def collect(journal_frame_: pd.DataFrame, banks_results: List[Dict[str, Any]]
             "amount": abs(amount),
             "direction": "income" if amount > 0 else ("expense" if amount < 0 else ""),
             "party": party,
+            "source_idx": int(getattr(entry, "source_idx", None)
+                              if getattr(entry, "source_idx", None) is not None
+                              else entry.idx),
+            "currency": str(getattr(entry, "currency", "") or ""),
+            "amount_basis": str(getattr(entry, "amount_basis", "") or ""),
         }
         gl_rows.setdefault(row["idx"], row)
         return row
@@ -465,7 +487,8 @@ def collect(journal_frame_: pd.DataFrame, banks_results: List[Dict[str, Any]]
                                        columns=["account", "bank_idx", "amount", "direction"]),
         "gl": pd.DataFrame(list(gl_rows.values()),
                            columns=["idx", "account", "date", "voucher", "summary",
-                                    "amount", "direction", "party"]),
+                                    "amount", "direction", "party", "source_idx",
+                                    "currency", "amount_basis"]),
         "bank_seen": bank_seen,
     }
 
@@ -527,6 +550,8 @@ def candidates_for(bank_row: Dict[str, Any], gl_pool: pd.DataFrame) -> List[Dict
             "summary": _text(gl.get("summary")),
             "diff": round(diff, 2), "days": int(days), "similarity": sim,
             "score": round(score, 2),
+            "currency": _text(gl.get("currency")),
+            "amount_basis": _text(gl.get("amount_basis")),
         })
     out.sort(key=lambda item: (item["score"], item["gl_idx"]))
     return out[:MAX_CANDIDATES]

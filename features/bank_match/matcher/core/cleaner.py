@@ -58,6 +58,7 @@ def clean_journal(df: pd.DataFrame) -> Tuple[List[JournalEntry], List[dict]]:
             customer_name = _str_or_empty(data.get("customer_name"))
             counterparties = ([p.strip() for p in customer_name.split("，") if p.strip()]
                               if customer_name else [])
+            source_idx = int(data["source_idx"]) if pd.notna(data.get("source_idx")) else int(idx)
             entries.append(JournalEntry(
                 idx=int(idx),
                 entry_date=entry_date,
@@ -69,6 +70,9 @@ def clean_journal(df: pd.DataFrame) -> Tuple[List[JournalEntry], List[dict]]:
                 credit=_parse_amount(data.get("credit")),
                 customer_name=customer_name,
                 counterparties=counterparties,
+                source_idx=source_idx,
+                amount_basis=_str_or_empty(data.get("amount_basis")),
+                currency=_str_or_empty(data.get("currency")),
             ))
         except Exception as exc:
             errors.append({"index": idx, "reason": str(exc), "raw": row.to_dict()})

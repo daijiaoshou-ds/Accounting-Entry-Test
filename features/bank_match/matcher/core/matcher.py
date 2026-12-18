@@ -4,11 +4,13 @@ matcher 只接收标准列（列名固定、日期已由 `journal_io` 解析）�
 
     序时账  entry_date, voucher_no, abstract, level1_account, detail_account,
             debit, credit, customer_name
+            （可选：currency、单列 amount_orig 或双列 debit_orig/credit_orig）
     流水    tx_date, counter_party, income, expense, abstract, serial_no
 
 一次核对的流向：
 
-    对方科目分析 → 清洗为 JournalEntry / BankEntry → 按明细科目分账
+    原始银行行对齐核对金额 → 按来源分群做对方科目分析
+    → 清洗为 JournalEntry / BankEntry → 按明细科目分账
     → 当前科目流水清洗 + 公司名向量化
     → 按 (年-月, 收支方向) 分块 → `solve_block` 六阶段匹配
     → 汇总该科目的 matches / unmatched_gl / unmatched_bank

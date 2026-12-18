@@ -1,6 +1,8 @@
 """序时账条目模型。
 
-金额口径始终站在**银行存款**一侧：
+进入 `JournalEntry` 的 `debit / credit` 是**核对口径**：原币行是原币金额，本币行
+和原币回退行是对方科目分析后的本币金额；`amount_basis / currency` 记来源和单位。
+方向始终站在**银行存款**一侧：
 - 借方（debit）是银行存款增加 → 收入侧，`amount` 为正；
 - 贷方（credit）是银行存款减少 → 支出侧，`amount` 为负。
 """
@@ -22,6 +24,9 @@ class JournalEntry:
     credit: float                     # 贷方金额
     customer_name: Optional[str] = None  # 客商名称（可选）
     counterparties: List[str] = field(default_factory=list)  # 对方科目分析后的客商列表（变形后填充）
+    source_idx: Optional[int] = None      # 变形前原始银行行的 index（拆分行共享同一来源）
+    amount_basis: str = ""                # original / local_fallback；直接构造时可留空
+    currency: str = ""                    # 核对金额的单位：原币种，或本币
 
     @property
     def amount(self) -> float:

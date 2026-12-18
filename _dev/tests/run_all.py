@@ -17,7 +17,8 @@
     8. test_entry_test.py     会计分录测试 2.0：口径 + 四层检验 + 白名单 + 报告 —— 七秒
     9. test_review_paging.py  复核交互：分页只读 / note 校验 / 任务号解析      —— 几秒
    10. test_bank_matcher_core.py 匹配算法六阶段 + 公司名相似度              —— 秒级
-       test_bank_match.py     银行流水匹配：双文件 / 账户配对 / 复核 / 导出     —— 几秒
+        test_bank_amount_alignment.py 原币对齐 / 分群对方分析 / 引擎口径      —— 秒级
+        test_bank_match.py     银行流水匹配：双文件 / 账户配对 / 复核 / 导出     —— 几秒
    11. test_review_verdict.py 复核分账：改判 vs 确认 vs 弃权 vs 未复核        —— 秒级
    12. test_nn_progress.py    模型识别的分批进度回调（要加载模型）           —— 二十秒
 
@@ -84,6 +85,8 @@ ORDER = [
     "test_entry_test.py",
     # 银行流水匹配：双文件任务 / 账户配对 / 复核节点 / 导出 —— 秒级
     "test_bank_matcher_core.py",
+    # 原币对齐：单列/双列原币、本币回退、分群对方科目、来源标记 —— 秒级
+    "test_bank_amount_alignment.py",
     "test_bank_match.py",
     # 复核交互：分页只读、note 校验、任务号解析 —— 合成任务，不跑模型
     "test_review_paging.py",
