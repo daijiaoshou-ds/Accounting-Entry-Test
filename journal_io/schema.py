@@ -37,6 +37,8 @@ LEGACY_KEYS: Dict[str, str] = {
     "dc_flag": "dc_flag",
     "currency": "currency",
     "amount_orig": "original_amt",
+    "debit_orig": "debit_orig",
+    "credit_orig": "credit_orig",
     "maker": "bookkeeper",
     "counterparty": "counterparty",
     "dept": "dept",

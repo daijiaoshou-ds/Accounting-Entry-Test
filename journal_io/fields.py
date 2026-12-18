@@ -107,6 +107,22 @@ FIELDS: Tuple[FieldSpec, ...] = (
         key="amount_orig", label="原币金额", kind="money",
         aliases=("原币金额", "外币金额", "原币", "original_amount", "original_amt"),
     ),
+    # 有些系统把原币拆成借贷两列。别名必须带「原币 / 外币」，并写在「借方金额」
+    # 之前由更长的别名命中；只认这些明确写法，不拿任意含「借方」的列当原币。
+    FieldSpec(
+        key="debit_orig", label="借方原币金额", kind="money",
+        aliases=("借方原币金额", "借方原币发生额", "原币借方金额",
+                 "外币借方金额", "借方外币金额", "原币借方发生额",
+                 "借方原币", "原币借方", "外币借方", "借方外币",
+                 "debit_orig", "debit_original", "original_debit", "orig_debit"),
+    ),
+    FieldSpec(
+        key="credit_orig", label="贷方原币金额", kind="money",
+        aliases=("贷方原币金额", "贷方原币发生额", "原币贷方金额",
+                 "外币贷方金额", "贷方外币金额", "原币贷方发生额",
+                 "贷方原币", "原币贷方", "外币贷方", "贷方外币",
+                 "credit_orig", "credit_original", "original_credit", "orig_credit"),
+    ),
     FieldSpec(
         key="maker", label="制单人", kind="text",
         aliases=("制单人", "制表人", "记账人", "录入人", "bookkeeper"),

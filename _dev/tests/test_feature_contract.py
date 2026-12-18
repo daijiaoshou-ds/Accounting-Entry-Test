@@ -88,6 +88,10 @@ def main() -> int:
     check("currency" in bank_gate["optional"]
           and "currency" not in bank_gate["required"],
           "币种应当是银行的选填字段：多币种流水不丢信息，但不强求每份都有")
+    bank_match_ledger = declarations.get("bank_match").field_of("ledger")
+    for key in ("amount_orig", "debit_orig", "credit_orig", "currency"):
+        check(key in bank_match_ledger.optional and key not in bank_match_ledger.required,
+              f"银行流水匹配可选读取 {key} 原币信息，不作为账表门槛")
 
     # 任务级门槛：只跑清洗的账也得齐 8 个字段（不提供按功能降级的口子）
     cleaning = declarations.get("cleaning")

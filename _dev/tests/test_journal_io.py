@@ -54,6 +54,29 @@ def check_detect():
         # 「借」「贷」两个单字列
         "short_cols": (["日期", "凭证号", "科目", "借", "贷"],
                        {"debit": "借", "credit": "贷", "date": "日期"}),
+        # 单列原币：与「借方金额 / 贷方金额」并存，本币借/贷不被抢
+        "single_orig": (["凭证编号", "一级科目", "借方金额", "贷方金额",
+                         "币种", "原币金额"],
+                        {"debit": "借方金额", "credit": "贷方金额",
+                         "currency": "币种", "amount_orig": "原币金额"}),
+        # 双列原币：各种明确写法分别归原币借/贷，不污染本币借/贷、单列原币或金额
+        "dual_orig_a": (["凭证编号", "一级科目", "借方金额", "贷方金额",
+                         "原币借方", "原币贷方"],
+                        {"debit": "借方金额", "credit": "贷方金额",
+                         "debit_orig": "原币借方", "credit_orig": "原币贷方"}),
+        "dual_orig_b": (["凭证编号", "一级科目", "本币借方", "本币贷方",
+                         "借方原币金额", "贷方原币金额"],
+                        {"debit": "本币借方", "credit": "本币贷方",
+                         "debit_orig": "借方原币金额", "credit_orig": "贷方原币金额"}),
+        "dual_orig_c": (["凭证编号", "一级科目", "借方金额", "贷方金额",
+                         "外币借方", "外币贷方"],
+                        {"debit": "借方金额", "credit": "贷方金额",
+                         "debit_orig": "外币借方", "credit_orig": "外币贷方"}),
+        "dual_orig_en": (["voucher_no", "subject_l1", "debit", "credit",
+                          "currency", "original_debit", "original_credit"],
+                         {"debit": "debit", "credit": "credit",
+                          "debit_orig": "original_debit",
+                          "credit_orig": "original_credit"}),
     }
     for name, (cols, expect) in cases.items():
         got = detect(cols)
@@ -72,6 +95,14 @@ def check_detect():
     for f in FIELDS:
         check(f.kind in ("text", "money", "date", "period"),
               f"字段 {f.key} 的 kind 非法：{f.kind}")
+
+    dual = detect(["凭证编号", "一级科目", "借方金额", "贷方金额",
+                   "原币借方", "原币贷方"])
+    check("amount_orig" not in dual and "amount" not in dual,
+          f"双列原币不该被折成单列原币或普通金额：{dual}")
+    local_only = detect(["凭证编号", "借方金额", "贷方金额", "本币借方", "本币贷方"])
+    check(not ({"debit_orig", "credit_orig", "amount_orig"} & set(local_only)),
+          f"本币列不该被认成原币：{local_only}")
 
 
 # ============================================================================

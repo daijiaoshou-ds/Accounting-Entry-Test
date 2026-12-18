@@ -185,7 +185,8 @@ DECLARATIONS: Tuple[Decl, ...] = (
                 required=("voucher_id", "date", "subject_l1", "subject_l2",
                           "debit", "credit"),
                 optional=("subject_code", "summary", "period", "customer",
-                          "supplier", "currency"),
+                          "supplier", "currency", "amount_orig",
+                          "debit_orig", "credit_orig"),
             ),
             "bank": FieldNeed(
                 # 与 bank_merge 同一份口径：交易方可选（只用于相似度排序）
