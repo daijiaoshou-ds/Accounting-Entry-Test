@@ -341,6 +341,42 @@ def check_grouping():
           and len(stats["amount_alignment"]["issues"]) == 1,
           f"未对齐行必须留在异常清单：{stats}")
 
+    print("=== ⑭-补 对方只有红字负数：纯本币沿用原路径，混合凭证不让本币行被抹零 ===")
+    red_local = make_frame([
+        row(debit=1459220, credit=0, currency="", voucher="VL-1248", detail="银行存款-基本户"),
+        row(level1="财务费用", debit=-21640, credit=0, currency="", voucher="VL-1248",
+            detail="财务费用-汇兑损失"),
+    ])
+    out, stats = transform_journal_df(red_local)
+    # 纯本币账（含纯回退）不走新的分群保护：简单模板的既有输出原样保留。
+    check(len(out) == 1 and float(out.iloc[0]["debit"]) == 0
+          and float(out.iloc[0]["credit"]) == 0 and out.iloc[0]["amount_basis"] == BASIS_LOCAL_FALLBACK,
+          f"纯本币路径的原输出被改动了：{out.to_dict('records')}")
+    check(stats["simple_count"] == 1 and stats["complex_count"] == 0,
+          f"纯本币凭证仍应计入原简单模板分支：{stats}")
+
+    mixed_fx = make_frame([
+        row(debit=1459220, credit=0, orig=0, currency="", voucher="VM-FX", detail="银行存款-基本户"),
+        row(level1="财务费用", debit=-21640, credit=0, currency="", voucher="VM-FX",
+            detail="财务费用-汇兑损失"),
+        row(debit=0, credit=1437580, orig=200000, currency="美元", voucher="VM-FX",
+            detail="银行存款-美元户"),
+    ], single=True)
+    out, stats = transform_journal_df(mixed_fx)
+    local = out[out["amount_basis"] == BASIS_LOCAL_FALLBACK]
+    orig = out[out["amount_basis"] == BASIS_ORIGINAL]
+    check(len(local) == 1 and float(local.iloc[0]["debit"]) == 1459220
+          and float(local.iloc[0]["credit"]) == 0 and int(local.iloc[0]["source_idx"]) == 0
+          and local.iloc[0]["currency"] == CURRENCY_LOCAL,
+          f"结汇混合凭证的本币基本户被原币户挤出后金额丢失：{local.to_dict('records')}")
+    check(len(orig) == 1 and float(orig.iloc[0]["debit"]) == 0
+          and float(orig.iloc[0]["credit"]) == 200000 and int(orig.iloc[0]["source_idx"]) == 2
+          and orig.iloc[0]["currency"] == "美元",
+          f"结汇混合凭证的原币美元户金额/方向不对：{orig.to_dict('records')}")
+    check(len(out) == 2 and out["source_idx"].astype(int).tolist() == [0, 2]
+          and stats["complex_count"] == 1 and stats["simple_count"] == 0,
+          f"同一结汇凭证应保留本币、原币两条银行行：{out[['source_idx', 'debit', 'credit', 'amount_basis']].to_dict('records')} {stats}")
+
 
 def check_engine():
     print("=== ⑮ 引擎真拿原币配原币流水：本币 700 / 原币 100 对流水 100 ===")

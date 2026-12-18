@@ -25,7 +25,7 @@
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
 
@@ -55,13 +55,15 @@ def transform_journal_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, Any]
     work = aligned.loc[aligned["amount_basis"] != BASIS_UNALIGNED].copy()
 
     original_rows: List[dict] = []
+    mixed_groups = set()
     year_month = pd.to_datetime(work["entry_date"], errors="coerce").dt.strftime("%Y-%m")
     group_keys = [year_month, work["voucher_no"]]
-    for _, group in work.groupby(group_keys, sort=False):
+    for group_key, group in work.groupby(group_keys, sort=False):
         bank_mask = group["level1_account"].astype(str).str.contains("银行存款", na=False)
         original_bank = group[bank_mask & (group["amount_basis"] == BASIS_ORIGINAL)].copy()
         if original_bank.empty:
             continue
+        mixed_groups.add(group_key)
         # 原币群：一条原始银行行只输出一条。金额用对齐结果，不读对方行的金额。
         original_bank["debit"] = original_bank["match_debit"]
         original_bank["credit"] = original_bank["match_credit"]
@@ -70,7 +72,7 @@ def transform_journal_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, Any]
 
     # 本币群：去掉原币行后再交给原逻辑，让它只把本币银行行当作模板 / 多账户判断。
     local_source = work.loc[work["amount_basis"] != BASIS_ORIGINAL].copy()
-    local_rows = _transform_local_journal(local_source, stats)
+    local_rows = _transform_local_journal(local_source, stats, mixed_groups=mixed_groups)
 
     if not original_rows:
         result = local_rows
@@ -89,14 +91,22 @@ def transform_journal_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, Any]
 
 
 def _transform_local_journal(df: pd.DataFrame,
-                             stats: Dict[str, Any]) -> pd.DataFrame:
-    """现有本币对方科目分析；`df` 只保留本币银行行（及其余非银行行）。"""
+                             stats: Dict[str, Any],
+                             mixed_groups: Optional[set] = None) -> pd.DataFrame:
+    """现有本币对方科目分析；`df` 只保留本币银行行（及其余非银行行）。
+
+    `mixed_groups` 是同时含有原币银行行的凭证键。它只用于一个兼容保护：混合
+    凭证里本币行被单独拿出后，若对方金额不为正，旧简单拆分会把模板改写成零；
+    此时退化为复杂聚合保留本币银行真实金额。纯本币凭证不传这层保护，原行为
+    完全不变。
+    """
+    mixed_groups = mixed_groups or set()
     # 凭证号在各月会重复（每月都从记-0001 开始），必须连同凭证年月一起分组。
     year_month = pd.to_datetime(df["entry_date"], errors="coerce").dt.strftime("%Y-%m")
     group_keys = [year_month, df["voucher_no"]]
     transformed_rows: List[dict] = []
 
-    for _, group in df.groupby(group_keys, sort=False):
+    for group_key, group in df.groupby(group_keys, sort=False):
         bank_mask = group["level1_account"].astype(str).str.contains("银行存款", na=False)
         bank_rows = group[bank_mask]
         other_rows = group[~bank_mask]
@@ -121,8 +131,15 @@ def _transform_local_journal(df: pd.DataFrame,
                 new_row["customer_name"] = ""
                 transformed_rows.append(new_row)
         elif len(other_subjects) == 1 and len(bank_accounts) <= 1:
-            stats["simple_count"] += 1
-            transformed_rows.extend(_split_simple(bank_rows, other_rows))
+            split, valid = _split_simple(bank_rows, other_rows)
+            if not valid and group_key in mixed_groups:
+                # 混合凭证的对方行是红字负数（如结汇财务费用）：旧路径有原币行一起
+                # 参与时并不会把本币行改成零；现在分群后改为聚合保留真实金额/客商。
+                stats["complex_count"] += 1
+                transformed_rows.extend(_aggregate_complex(bank_rows, other_rows))
+            else:
+                stats["simple_count"] += 1
+                transformed_rows.extend(split)
         elif len(other_subjects) == 1 and len(bank_accounts) > 1:
             stats["multi_bank_count"] += 1
             split = _try_split_multi_bank(bank_rows, other_rows)
@@ -139,9 +156,15 @@ def _transform_local_journal(df: pd.DataFrame,
     return result[[column for column in df.columns if column in result.columns]]
 
 
-def _split_simple(bank_rows: pd.DataFrame, other_rows: pd.DataFrame) -> List[dict]:
-    """单对方科目：以首条银行行为模板，每个对方行生成一条同方向的银行行。"""
+def _split_simple(bank_rows: pd.DataFrame,
+                  other_rows: pd.DataFrame) -> Tuple[List[dict], bool]:
+    """单对方科目：以首条银行行为模板，每个对方行生成一条同方向的银行行。
+
+    返回（生成行, 对方金额是否全为正）。是否在非正时退化由调用方按是否混合凭证
+    决定；纯本币路径继续原样生成，保持既有输出。
+    """
     result: List[dict] = []
+    valid = True
     template = bank_rows.iloc[0].to_dict()
     bank_is_debit = _to_float(template.get("debit", 0)) > 0
 
@@ -150,6 +173,8 @@ def _split_simple(bank_rows: pd.DataFrame, other_rows: pd.DataFrame) -> List[dic
         other_debit = _to_float(other.get("debit", 0))
         other_credit = _to_float(other.get("credit", 0))
         other_amount = other_debit if other_debit > 0 else other_credit
+        if other_amount <= 0:
+            valid = False
         if bank_is_debit:
             new_row["debit"] = other_amount
             new_row["credit"] = 0
@@ -159,7 +184,7 @@ def _split_simple(bank_rows: pd.DataFrame, other_rows: pd.DataFrame) -> List[dic
         party = other.get("customer_name", "")
         new_row["customer_name"] = str(party) if pd.notna(party) else ""
         result.append(new_row)
-    return result
+    return result, valid
 
 
 def _try_split_multi_bank(bank_rows: pd.DataFrame, other_rows: pd.DataFrame):
