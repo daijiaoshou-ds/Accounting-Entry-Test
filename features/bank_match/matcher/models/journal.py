@@ -27,6 +27,7 @@ class JournalEntry:
     source_idx: Optional[int] = None      # 变形前原始银行行的 index（拆分行共享同一来源）
     amount_basis: str = ""                # original / local_fallback；直接构造时可留空
     currency: str = ""                    # 核对金额的单位：原币种，或本币
+    allocation_view: str = "atom"         # atom：原本一行；parent：对方分摊前的原始父行
 
     @property
     def amount(self) -> float:

@@ -13,7 +13,8 @@
 不再拼路径。硬依赖「银行流水合并」：没跑完不能起跑。
 
 匹配按科目、月份、方向分块。程序在块内选择互不重叠的 1v1、Nv1、1vM、NvM
-关系；仅合计相符的余项单列。AI 复核处理仍未匹配且有候选的流水。
+关系；被对方科目拆分的原始父行整体与分摊明细同时作为互斥候选，按整套解释择优。
+仅合计相符的余项单列。AI 复核处理仍未匹配且有候选的流水。
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ def build() -> Feature:
     return Feature(
         **contract("bank_match"),
         description="接「银行流水合并」的规范表，按科目、月份、收支方向选择匹配组；"
-                    "剩余候选交 AI 复核（未达账项 / 指认候选）",
+                    "原始父行与分摊明细联合择优，剩余候选交 AI 复核（未达账项 / 指认候选）",
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
         stages=(
             Stage(id="link", title="接入银行流水合并结果", actor="program",

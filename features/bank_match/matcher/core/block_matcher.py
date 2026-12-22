@@ -44,9 +44,19 @@ def solve_block(
     dynamic_greedy: bool = True,
     vectorizer=None,
 ) -> Tuple[List[MatchGroup], List[JournalEntry], List[BankEntry]]:
-    """在同一科目、月份、方向内选择互不重叠的关系组。"""
+    """在同一科目、月份、方向内同时考虑原始父行与对方分摊，选择一套口径。
+
+    六阶段贪心只为旧的分摊明细生成初始方案；父行整体只作为追加候选进入全局
+    选择，不能被旧贪心提前占用。一旦某个父行整体入选，它的分摊子行不再作为
+    未匹配项重复报出；反过来选了明细，父行整体也不再冒充一条未配账载。
+    """
+    parent_entries = [
+        row for row in gl_entries
+        if getattr(row, "allocation_view", "") == "parent"
+    ]
+    legacy_gl = [row for row in gl_entries if row not in parent_entries]
     initial_matches = _initial_matches(
-        gl_entries, bank_entries, tol, date_window_days, dynamic_greedy, vectorizer
+        legacy_gl, bank_entries, tol, date_window_days, dynamic_greedy, vectorizer
     )
     # 初始方案中共享同一组流水的账行构成一个关系。后续可以整体替换该关系。
     seed_groups = defaultdict(list)
@@ -60,7 +70,19 @@ def solve_block(
     )
     used_gl = {row.idx for group in groups for row in group.gl}
     used_bank = {row.idx for group in groups for row in group.bank}
-    unmatched_gl = [row for row in gl_entries if row.idx not in used_gl]
+    selected_parent_sources = {
+        int(row.source_idx if row.source_idx is not None else row.idx)
+        for group in groups for row in group.gl
+        if getattr(row, "allocation_view", "") == "parent"
+    }
+    # 父行整体已定案时，其子行是同一笔钱的内部构成，不算未达；父行本身只是
+    # 一个候选视角，没入选也不能作为重复的 GL 行报出。
+    unmatched_gl = [
+        row for row in legacy_gl
+        if row.idx not in used_gl
+        and int(row.source_idx if row.source_idx is not None else row.idx)
+        not in selected_parent_sources
+    ]
     unmatched_bank = [row for row in bank_entries if row.idx not in used_bank]
     residual = balanced_residual(unmatched_gl, unmatched_bank, date_window_days)
     if residual:

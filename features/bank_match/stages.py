@@ -291,6 +291,9 @@ def run_match(ctx: Ctx) -> StageResult:
     ambiguous = int(matches.loc[matches["ambiguous"].astype(bool), "relation_id"].nunique())
     sizes = selected.groupby("relation_id", sort=False)[["gl_idx", "bank_idx"]].count()
     shapes = Counter(f"{gl}v{bank}" for gl, bank in sizes.itertuples(index=False, name=None))
+    views = selected.drop_duplicates("relation_id")["view"].fillna("").astype(str)
+    parent_groups = int((views == "parent").sum())
+    detail_groups = int((views == "detail").sum())
     balance_rows = matches.loc[methods == BALANCE_ONLY]
     unpaired_rows = int((bank_only["_status"] == "unpaired").sum())
     no_block_rows = int((bank_only["_status"] == "no_block").sum())
@@ -304,6 +307,8 @@ def run_match(ctx: Ctx) -> StageResult:
         "matched_pairs": int(len(selected)),
         "matched_bank_rows": matched_bank,
         "match_groups": dict(shapes),
+        "parent_view_groups": parent_groups,
+        "detail_view_groups": detail_groups,
         "balance_only_groups": int(balance_only),
         "balance_only_gl_rows": int(balance_rows["gl_idx"].count()),
         "balance_only_bank_rows": int(balance_rows["bank_idx"].count()),
@@ -326,6 +331,8 @@ def run_match(ctx: Ctx) -> StageResult:
                 f"流水 {facts['balance_only_bank_rows']:,} 笔）")
     if ambiguous:
         ctx.log(f"  存在同分方案 {ambiguous:,} 组")
+    if parent_groups:
+        ctx.log(f"  其中按原始父行整体解释 {parent_groups:,} 组（未采用对方分摊碎片）")
     if unpaired_rows:
         ctx.log(f"  ⚠ 另有 {unpaired_rows:,} 笔流水没配上科目（没有参与匹配），导出里单独列")
     if low:
@@ -561,7 +568,7 @@ def _bank_amount(row: Dict[str, Any]) -> Tuple[float, str]:
 
 # 三张明细表的列。空表也要带表头：没有待办 / 全部匹配时，用户看到的是
 # "0 行 + 列名"，而不是一张不知道本来该有什么的空 sheet。
-MATCH_COLUMNS = ["明细科目", "匹配组", "结构", "类型", "匹配方式", "GL日期", "GL凭证号", "GL摘要",
+MATCH_COLUMNS = ["明细科目", "匹配组", "结构", "类型", "匹配方式", "口径", "GL日期", "GL凭证号", "GL摘要",
                  "GL金额", "GL币种", "GL金额来源", "GL客商", "Bank日期", "Bank交易方",
                  "Bank金额", "Bank币种", "Bank收支", "Bank摘要", "Bank流水号", "差额"]
 UNSETTLED_COLUMNS = ["明细科目", "类型", "日期", "凭证号", "流水号", "摘要",
@@ -602,7 +609,9 @@ def _matched_rows(matches: List[Dict[str, Any]], gl: Dict[int, Dict[str, Any]],
         method = str(members[0]["method"])
         only_balance = method == BALANCE_ONLY
         ambiguous = bool(members[0].get("ambiguous", False))
+        view = _text(members[0].get("view"))
         status = "仅总额相符" if only_balance else ("存在同分方案" if ambiguous else "匹配")
+        view_label = {"parent": "原始父行整体", "detail": "对方分摊明细"}.get(view, "原始行")
         group_id = key[1] if key[0] == "relation" else f"L{number}"
         shape = f"{len(gl_rows)}v{len(bank_rows)}"
         for position, (gl_row, bank_row) in enumerate(zip_longest(gl_rows, bank_rows), 1):
@@ -615,6 +624,7 @@ def _matched_rows(matches: List[Dict[str, Any]], gl: Dict[int, Dict[str, Any]],
                 "结构": shape,
                 "类型": status,
                 "匹配方式": _method_label(method),
+                "口径": view_label,
                 "GL日期": _fmt_day(gl_row.get("date")) if gl_row else "",
                 "GL凭证号": _text(gl_row.get("voucher")),
                 "GL摘要": _text(gl_row.get("summary")),
@@ -974,6 +984,8 @@ def run_export(ctx: Ctx) -> StageResult:
             warnings.append(warning)
     match_facts = ctx.facts("match")
     match_groups = match_facts.get("match_groups") or {}
+    parent_groups = int(match_facts.get("parent_view_groups") or 0)
+    detail_groups = int(match_facts.get("detail_view_groups") or 0)
     balance_stats = {key: int(match_facts.get(key) or 0)
                      for key in ("balance_only_groups", "balance_only_gl_rows",
                                  "balance_only_bank_rows")}
@@ -986,6 +998,9 @@ def run_export(ctx: Ctx) -> StageResult:
                        f"流水 {balance_stats['balance_only_bank_rows']:,} 笔）")
     if ambiguous:
         summary.append(f"存在同分方案 {ambiguous:,} 组（核对结果按「类型」筛选）")
+    if parent_groups:
+        summary.append(f"按原始父行整体解释 {parent_groups:,} 组；"
+                       f"其余多笔/拆分口径见核对结果「口径」列")
     if low:
         summary.append(f"其中 {low:,} 项是纯时间窗口兜底匹配（导出「匹配方式」列可筛）")
 
@@ -994,6 +1009,8 @@ def run_export(ctx: Ctx) -> StageResult:
         "matched_rows": len(matched_rows),
         "matched_bank_rows": matched_bank,
         "match_groups": match_groups,
+        "parent_view_groups": parent_groups,
+        "detail_view_groups": detail_groups,
         **balance_stats,
         "ambiguous_groups": ambiguous,
         "ai_pairs": len(applied["pairs"]),

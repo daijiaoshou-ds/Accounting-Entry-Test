@@ -29,7 +29,8 @@ def check(condition, message):
         fails.append(message)
 
 
-def gl(idx, amount, *, day=None, party="", abstract="test", voucher=None, currency=""):
+def gl(idx, amount, *, day=None, party="", abstract="test", voucher=None, currency="",
+       source_idx=None, allocation_view="atom", parties=None):
     return JournalEntry(
         idx=idx,
         entry_date=day or date(2025, 1, 10),
@@ -40,8 +41,10 @@ def gl(idx, amount, *, day=None, party="", abstract="test", voucher=None, curren
         debit=amount if amount > 0 else 0.0,
         credit=-amount if amount < 0 else 0.0,
         customer_name=party,
-        counterparties=[party] if party else [],
+        counterparties=list(parties) if parties is not None else ([party] if party else []),
         currency=currency,
+        source_idx=source_idx,
+        allocation_view=allocation_view,
     )
 
 
@@ -129,6 +132,51 @@ def check_structure():
     check(methods(matches) == ["global_nvm"] and not ug and not ub, "同一币种的别名应当兼容")
     matches, ug, ub = solve_block([gl(0, 10), gl(1, 20)], [bank(0, 15)])
     check(not matches and len(ug) == 2 and len(ub) == 1, "金额不平时应保留原明细")
+
+
+def check_dual_views():
+    print("=== ⑨ 原始父行整体 vs 对方分摊明细 ===")
+    parent = gl(-1, -250, source_idx=0, allocation_view="parent",
+                parties=["A", "B"], voucher="V0")
+    child_a = gl(0, -100, party="A", source_idx=0, voucher="V0")
+    child_b = gl(1, -150, party="B", source_idx=0, voucher="V0")
+
+    # 银行实际只有一笔 250：整体父行正确。旧贪心也可能把两条子分摊聚到同笔流水，
+    # 新求解必须优先保留原始一行，且不能把子行当未达再报出。
+    matches, ug, ub = solve_block([child_a, child_b, parent], [bank(0, -250, abstract="报销款")])
+    check(len(matches) == 1 and matches[0].key == ((-1,), (0,))
+          and matches[0].view == "parent" and not matches[0].ambiguous,
+          f"一笔 250 应选原始父行整体，不是分摊碎片聚合：{matches}")
+    check(not ug and not ub, f"选了父行整体后子行不能再报未匹配：{ug} {ub}")
+    collected = engine.collect(
+        pd.DataFrame(),
+        [{"account": "建行", "matches": matches, "unmatched_gl": ug, "unmatched_bank": ub}],
+    )
+    exported = _matched_rows(
+        collected["matches"].to_dict("records"),
+        _gl_lookup(collected["gl"]),
+        _bank_lookup(pd.DataFrame([{"_idx": 0, "income": 0.0, "expense": 250.0,
+                                    "date": date(2025, 1, 10)}])),
+    )
+    check(len(exported) == 1 and exported[0]["口径"] == "原始父行整体"
+          and exported[0]["GL金额"] == 250.0 and exported[0]["差额"] == 0.0,
+          f"导出应标明父行整体口径与真实金额：{exported}")
+
+    # 银行实际分成两笔给不同对象：拆分明细才正确，且不丢父行口径的匹配。
+    stream = [bank(0, -100, party="A", abstract="货款"),
+              bank(1, -150, party="B", abstract="货款")]
+    matches, ug, ub = solve_block([child_a, child_b, parent], stream)
+    check({group.key for group in matches} == {((0,), (0,)), ((1,), (1,))}
+          and {group.view for group in matches} == {"detail"} and not ug and not ub,
+          f"分别给 A/B 的两笔流水应保留分摊明细：{matches} {ug} {ub}")
+
+    # 只认到一部分分摊时，父行整体不能冒充未配账载重复出现；剩下子行待解释。
+    matches, ug, ub = solve_block(
+        [child_a, child_b, parent], [bank(0, -100, party="A", abstract="货款")]
+    )
+    check([(row.idx, abs(row.amount)) for row in ug] == [(1, 150.0)]
+          and len(ub) == 0 and matches[0].view == "detail",
+          f"部分明细配上时只报剩余子行，不重复报父行：{matches} {ug} {ub}")
 
 
 def main() -> int:
@@ -242,6 +290,7 @@ def main() -> int:
           f"相关名应高于不相关名：related={related} unrelated={unrelated}")
     check(vectorizer.cosine_similarity("", "华为") == 0.0, "空名称相似度应为 0")
     check_structure()
+    check_dual_views()
 
     print("\n" + "=" * 70)
     if fails:

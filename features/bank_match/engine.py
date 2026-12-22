@@ -11,9 +11,10 @@
     ③ 收结果  matcher 的领域对象 → matches / unmatched_* / gl 四张行表。
     ④ 复核候选 未匹配流水在「同科目 + 同月 + 同方向」的剩余账里按可信度取前三。
 
-行号口径：`JournalEntry.idx` 是对方科目分析后条目表里的唯一序号（拆分行各有一个），
-`JournalEntry.source_idx` 才指向变形前的原始银行行；`BankEntry.idx` 是合并流水的
-全局 `_idx`，`_file/_row` 记回来源文件与文件内位置。下游复核 / 导出只认这些整数 idx。
+行号口径：`JournalEntry.idx` 是对方科目分析后条目表里的唯一序号（拆分行各有一个，
+被拆父行整体另用互不冲突的负数序号）；`JournalEntry.source_idx` 才指向变形前的
+原始银行行。`BankEntry.idx` 是合并流水的全局 `_idx`，`_file/_row` 记回来源文件与
+文件内位置。下游复核 / 导出只认这些整数 idx。
 """
 
 from __future__ import annotations
@@ -477,6 +478,7 @@ def collect(journal_frame_: pd.DataFrame, banks_results: List[Dict[str, Any]]
                     "gl_idx": gl.idx if gl is not None else None,
                     "bank_idx": bank_entry.idx if bank_entry is not None else None,
                     "method": group.method, "ambiguous": group.ambiguous,
+                    "view": getattr(group, "view", ""),
                 })
         for gl in result["unmatched_gl"]:
             _gl_row(gl, account)
@@ -487,7 +489,7 @@ def collect(journal_frame_: pd.DataFrame, banks_results: List[Dict[str, Any]]
                                    **_bank_row(bank_entry, account)})
 
     matches = pd.DataFrame(match_rows, columns=["account", "relation_id", "gl_idx",
-                                                 "bank_idx", "method", "ambiguous"])
+                                                 "bank_idx", "method", "ambiguous", "view"])
     return {
         "matches": matches.astype({"gl_idx": "Int64", "bank_idx": "Int64"}),
         "unmatched_gl": pd.DataFrame(gl_unmatched, columns=["account", "gl_idx"]),

@@ -73,6 +73,7 @@ def clean_journal(df: pd.DataFrame) -> Tuple[List[JournalEntry], List[dict]]:
                 source_idx=source_idx,
                 amount_basis=_str_or_empty(data.get("amount_basis")),
                 currency=_str_or_empty(data.get("currency")),
+                allocation_view=_str_or_empty(data.get("allocation_view")) or "atom",
             ))
         except Exception as exc:
             errors.append({"index": idx, "reason": str(exc), "raw": row.to_dict()})

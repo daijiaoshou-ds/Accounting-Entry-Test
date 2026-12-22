@@ -15,9 +15,10 @@ MAX_SUBSET_SCOPE = 16
 MAX_SUBSET_SIZE = 8
 MAX_AMOUNT_COMBINATIONS = 2_048
 MAX_AMOUNT_CHECKS = 100_000
-MAX_COMPONENT_BITS = 22
-MAX_SEARCH_STATES = 10_000
+MAX_COMPONENT_BITS = 64
+MAX_SEARCH_STATES = 300_000
 BALANCE_ONLY = "balance_only"
+VIEW_PARENT = "parent"
 
 
 @dataclass(frozen=True)
@@ -26,6 +27,7 @@ class MatchGroup:
     bank: tuple[BankEntry, ...]
     method: str
     ambiguous: bool = False
+    view: str = ""                  # "" 旧/普通明细；parent 原始父行整体；detail 分摊明细
 
     @property
     def key(self) -> tuple[tuple[int, ...], tuple[int, ...]]:
@@ -55,6 +57,38 @@ def _normalize(value: str | None) -> str:
     return "".join((value or "").casefold().split())
 
 
+def _is_parent(row: JournalEntry) -> bool:
+    return getattr(row, "allocation_view", "") == VIEW_PARENT
+
+
+def _raw_source(row: JournalEntry) -> int:
+    value = getattr(row, "source_idx", None)
+    return int(value) if value is not None else int(row.idx)
+
+
+def _parent_sources(rows) -> set[int]:
+    return {_raw_source(row) for row in rows if _is_parent(row)}
+
+
+def _is_detail(row: JournalEntry, parent_sources: set[int]) -> bool:
+    return not _is_parent(row) and _raw_source(row) in parent_sources
+
+
+def _gl_view_ok(rows, parent_sources: set[int]) -> bool:
+    """一个候选块不能一边用父行整体、一边又拿另一父行的分摊碎片。"""
+    has_parent = any(_is_parent(row) for row in rows)
+    has_detail = any(_is_detail(row, parent_sources) for row in rows)
+    return not (has_parent and has_detail)
+
+
+def _group_view(rows, parent_sources: set[int]) -> str:
+    if any(_is_parent(row) for row in rows):
+        return VIEW_PARENT
+    if any(_is_detail(row, parent_sources) for row in rows):
+        return "detail"
+    return ""
+
+
 def _shared_evidence(group: MatchGroup, similarity) -> int:
     summaries = {_normalize(row.abstract) for row in (*group.gl, *group.bank)}
     same_summary = len(summaries) == 1 and "" not in summaries
@@ -72,21 +106,25 @@ def _shared_evidence(group: MatchGroup, similarity) -> int:
 
 
 def _score(group: MatchGroup, similarity) -> tuple[int, ...]:
-    # 等额覆盖相同时，先比证据，再比较多对多数量和结构代价。
+    # 先比覆盖金额，再比实际消掉的银行流水笔数。不能按 GL 成员数计分：同一父行
+    # 拆成越多分摊碎片，成员数越虚高，会把“整笔父行 ↔ 一笔流水”挤掉。
     left, right = len(group.gl) - 1, len(group.bank) - 1
     gl_amount = sum(map(cents, group.gl))
     bank_amount = sum(map(cents, group.bank))
-    return (min(gl_amount, bank_amount), left + right + 2,
+    return (min(gl_amount, bank_amount), len(group.bank),
             -abs(gl_amount - bank_amount), _shared_evidence(group, similarity),
             -int(left > 0 and right > 0),
             -(left**2 + right**2 + 4 * left * right),
             -int(group.method.startswith("wild_")), -_span(group))
 
 
-def _by_amount(rows, key_for, levels, subset_scopes):
+def _by_amount(rows, key_for, levels, subset_scopes,
+               valid=None, view_class=None):
     amounts = defaultdict(dict)
 
     def add(group, method):
+        if valid is not None and not valid(group):
+            return
         ids = tuple(sorted(row.idx for row in group))
         amounts[sum(map(cents, group))].setdefault(ids, (group, method))
 
@@ -96,6 +134,8 @@ def _by_amount(rows, key_for, levels, subset_scopes):
         groups = defaultdict(list)
         for row in rows:
             key = key_for(row, level)
+            if view_class is not None:
+                key = (view_class(row),) + tuple(key)
             if key != ("",):
                 groups[key].append(row)
         for group in groups.values():
@@ -148,9 +188,19 @@ def _subset_scopes(gl, bank, baseline):
 
 def _candidates(gl, bank, baseline, window, gl_key, bank_key, similarity):
     gl_scopes, bank_scopes = _subset_scopes(gl, bank, baseline)
-    gl_amounts = _by_amount(gl, gl_key, 5, gl_scopes)
+    parent_sources = _parent_sources(gl)
+    valid_gl = lambda group: _gl_view_ok(group, parent_sources)
+    view_class = lambda row: (
+        "detail" if _is_detail(row, parent_sources) else "coarse"
+    )
+    gl_amounts = _by_amount(
+        gl, gl_key, 5, gl_scopes, valid=valid_gl, view_class=view_class,
+    )
     bank_amounts = _by_amount(bank, bank_key, 4, bank_scopes)
-    candidates = {group.key: group for group in baseline}
+    candidates = {
+        group.key: replace(group, view=_group_view(group.gl, parent_sources))
+        for group in baseline
+    }
     checks = 0
     for amount, gl_groups in gl_amounts.items():
         bank_groups = bank_amounts.get(amount)
@@ -166,10 +216,13 @@ def _candidates(gl, bank, baseline, window, gl_key, bank_key, similarity):
         for (gl_rows, gl_method), (bank_rows, bank_method) in product(
             gl_groups.values(), bank_groups.values()
         ):
+            if not _gl_view_ok(gl_rows, parent_sources):
+                continue
             if not _comparable_currency(gl_rows, bank_rows):
                 continue
             match = MatchGroup(gl_rows, bank_rows,
-                               _method(gl_rows, bank_rows, gl_method, bank_method))
+                               _method(gl_rows, bank_rows, gl_method, bank_method),
+                               view=_group_view(gl_rows, parent_sources))
             if _span(match) > window:
                 continue
             # 两边都多笔时，单靠等额没有组级关联证据。全块余项另作合计展示。
@@ -178,47 +231,58 @@ def _candidates(gl, bank, baseline, window, gl_key, bank_key, similarity):
     return candidates
 
 
-def _components(candidates):
+def _conflict_rows(group: MatchGroup, children_by_source) -> set[tuple]:
+    """候选实际排他的资源。
+
+    父行整体除了占自己的负数序号，还虚拟占用该父行的所有明细序号：这样它与
+    任意子行候选都冲突；不同子行候选彼此只占各自序号，仍可分别成立。
+    """
+    rows = {("gl", row.idx) for row in group.gl}
+    rows.update(("bank", row.idx) for row in group.bank)
+    for row in group.gl:
+        if _is_parent(row):
+            rows.update(
+                ("gl", child_idx)
+                for child_idx in children_by_source.get(_raw_source(row), ())
+            )
+    return rows
+
+
+def _components(candidates, children_by_source):
     by_row = defaultdict(list)
-    for key in candidates:
-        for side, members in enumerate(key):
-            for member in members:
-                by_row[side, member].append(key)
+    for key, group in candidates.items():
+        for row in _conflict_rows(group, children_by_source):
+            by_row[row].append(key)
     seen = set()
     for start in candidates:
         if start in seen:
             continue
         seen.add(start)
         queue = [start]
-        rows = set()
+        component: List[tuple] = []
         for key in queue:
-            for side, members in enumerate(key):
-                for member in members:
-                    row = side, member
-                    if row in rows:
-                        continue
-                    rows.add(row)
-                    for neighbor in by_row[row]:
-                        if neighbor not in seen:
-                            seen.add(neighbor)
-                            queue.append(neighbor)
-        yield queue
+            component.append(key)
+            for row in _conflict_rows(candidates[key], children_by_source):
+                for neighbor in by_row[row]:
+                    if neighbor not in seen:
+                        seen.add(neighbor)
+                        queue.append(neighbor)
+        yield component
 
 
 class _SearchLimit(Exception):
     pass
 
 
-def _choose(component, candidates, baseline, similarity):
+def _choose(component, candidates, baseline, similarity, children_by_source):
     original = [candidates[key] for key in component if key in baseline]
     if len(component) == len(original):
         return original
 
     by_row = defaultdict(list)
     for i, key in enumerate(component):
-        for side, members in enumerate(key):
-            for member in members:
-                by_row[side, member].append(i)
+        for row in _conflict_rows(candidates[key], children_by_source):
+            by_row[row].append(i)
 
     # 候选清单完全相同的多行总是一起被选中，搜索时可共用一位。
     signatures = sorted({tuple(options) for options in by_row.values()})
@@ -244,8 +308,8 @@ def _choose(component, candidates, baseline, similarity):
             return zero, (), 0
 
         choices = [
-            (bit, [i for i in memberships[bit] if masks[i] & remaining == masks[i]])
-            for bit in memberships if remaining & bit
+            (bit, [i for i in options if masks[i] & remaining == masks[i]])
+            for bit, options in memberships.items() if remaining & bit
         ]
         pivot, options = min(choices, key=lambda choice: len(choice[1]))
         # shared 记录所有同分解共有的关系。最优解可保留未配的明细。
@@ -278,12 +342,18 @@ def improve_groups(gl, bank, baseline, window, vectorizer, gl_key, bank_key) -> 
     """在受限组件内联合求解。组件超预算时保留已有方案。"""
     similarity = (lru_cache(maxsize=8_192)(vectorizer.cosine_similarity)
                   if vectorizer else lambda _a, _b: 0.0)
+    children_by_source = defaultdict(list)
+    for row in gl:
+        if not _is_parent(row):
+            children_by_source[_raw_source(row)].append(row.idx)
     candidates = _candidates(gl, bank, baseline, window, gl_key, bank_key, similarity)
     baseline_keys = {group.key for group in baseline}
     selected = []
-    for component in _components(candidates):
+    for component in _components(candidates, children_by_source):
         component.sort()
-        selected.extend(_choose(component, candidates, baseline_keys, similarity))
+        selected.extend(_choose(
+            component, candidates, baseline_keys, similarity, children_by_source,
+        ))
     return sorted(selected, key=lambda group: group.key)
 
 

@@ -24,7 +24,10 @@ from features.bank_match.matcher.core.amount_alignment import (  # noqa: E402
     CURRENCY_LOCAL,
     align_bank_amounts,
 )
-from features.bank_match.matcher.core.counterparty import transform_journal_df  # noqa: E402
+from features.bank_match.matcher.core.counterparty import (  # noqa: E402
+    transform_journal_df,
+    transform_journal_with_parents,
+)
 from features.bank_match.matcher.core.matcher import ReconciliationEngine  # noqa: E402
 
 fails = []
@@ -431,10 +434,61 @@ def check_engine():
         check(abs(gl.amount - 700.0) < 1e-9 and gl.amount_basis == BASIS_LOCAL_FALLBACK
               and gl.currency == CURRENCY_LOCAL,
               f"回退行的核对金额/来源不对：{gl}")
+
+
+def check_parent_view():
+    print("=== ⑱ 父行整体与分摊明细同时保留，由引擎按银行实际选取 ===")
+    local_rows = [
+        row(debit=0, credit=1459220, currency="", voucher="V-P", detail="银行存款-基本户"),
+        row(level1="管理费用", debit=1000000, credit=0, orig=None, currency="",
+            voucher="V-P", detail="管理费用-A", party="A"),
+        row(level1="管理费用", debit=459220, credit=0, orig=None, currency="",
+            voucher="V-P", detail="管理费用-B", party="B"),
+    ]
+    raw = make_frame(local_rows[:1] + [
+        {key: value for key, value in item.items() if key != "amount_orig"}
+        for item in local_rows[1:]
+    ])
+    children, parents, stats = transform_journal_with_parents(raw)
+    check(len(children) == 2 and children["credit"].astype(float).tolist() == [1000000.0, 459220.0]
+          and children["source_idx"].astype(int).tolist() == [0, 0],
+          f"分摊明细输出不能改变：{children.to_dict('records')}")
+    check(len(parents) == 1 and float(parents.iloc[0]["credit"]) == 1459220.0
+          and parents.iloc[0]["customer_name"] == "A，B"
+          and parents.iloc[0]["allocation_view"] == "parent"
+          and stats.get("parent_view_rows") == 1,
+          f"拆改金额后必须保留原始父行整体：{parents.to_dict('records')} {stats}")
+
+    matcher = ReconciliationEngine(raw)
+    one = pd.DataFrame([{
+        "tx_date": "2025-01-10", "counter_party": "张彩香", "income": 0.0,
+        "expense": 1459220.0, "abstract": "报销款", "serial_no": "P-1",
+    }])
+    result = matcher.match_account("银行存款-基本户", one)
+    check(len(result.matches) == 1 and result.matches[0].view == "parent"
+          and result.matches[0].gl[0].idx < 0
+          and abs(result.matches[0].gl[0].amount + 1459220.0) < 0.005
+          and not result.unmatched_gl and not result.unmatched_bank,
+          f"银行只有一笔时应用父行整体，不拿子分摊拼：{result.matches} {result.unmatched_gl}")
+
+    two = pd.DataFrame([
+        {"tx_date": "2025-01-10", "counter_party": "A", "income": 0.0,
+         "expense": 1000000.0, "abstract": "货款", "serial_no": "P-A"},
+        {"tx_date": "2025-01-10", "counter_party": "B", "income": 0.0,
+         "expense": 459220.0, "abstract": "货款", "serial_no": "P-B"},
+    ])
+    result = matcher.match_account("银行存款-基本户", two)
+    check(len(result.matches) == 2 and {group.view for group in result.matches} == {"detail"}
+          and {group.gl[0].idx for group in result.matches} == {0, 1}
+          and not result.unmatched_gl and not result.unmatched_bank,
+          f"银行确有两笔不同对象时仍应使用分摊明细：{result.matches} {result.unmatched_gl}")
+
+
 def main() -> int:
     check_alignment()
     check_grouping()
     check_engine()
+    check_parent_view()
     print("\n" + "=" * 70)
     if fails:
         print(f"❌ {len(fails)} 项失败：")

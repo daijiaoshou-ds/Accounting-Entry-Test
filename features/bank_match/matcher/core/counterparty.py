@@ -25,6 +25,7 @@
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from typing import Any, Dict, List, Optional, Tuple
 
 import pandas as pd
@@ -41,10 +42,23 @@ PARTY_DELIMITER = "，"
 
 def transform_journal_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, Any]]:
     """对齐银行行金额后分群做对方科目分析，返回（仅银行存款行的变形表, 各类型计数）。"""
+    transformed, _parents, stats = transform_journal_with_parents(df)
+    return transformed, stats
+
+
+def transform_journal_with_parents(
+    df: pd.DataFrame,
+) -> Tuple[pd.DataFrame, pd.DataFrame, Dict[str, Any]]:
+    """保留原有分摊明细，同时返回被拆父行的整体视图。
+
+    返回的父行只包含“分摊后与原始一行不再等价”的原始银行行：行数变多、金额被改写
+    或模板遗漏了同凭证其他银行行。正常未拆的行仍由原有明细直接承担，不重复造父行。
+    父行与明细共享 `source_idx`，由匹配求解器作为互斥的两种口径选择。
+    """
     stats = {"simple_count": 0, "complex_count": 0,
              "multi_bank_count": 0, "no_counterparty_count": 0}
     if df.empty:
-        return df.copy(), stats
+        return df.copy(), df.iloc[0:0].copy(), stats
 
     aligned, alignment = align_bank_amounts(df)
     stats["amount_alignment"] = alignment
@@ -72,7 +86,11 @@ def transform_journal_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, Any]
 
     # 本币群：去掉原币行后再交给原逻辑，让它只把本币银行行当作模板 / 多账户判断。
     local_source = work.loc[work["amount_basis"] != BASIS_ORIGINAL].copy()
-    local_rows = _transform_local_journal(local_source, stats, mixed_groups=mixed_groups)
+    raw_local_parents: List[dict] = []
+    local_rows = _transform_local_journal(
+        local_source, stats, mixed_groups=mixed_groups,
+        raw_parent_rows=raw_local_parents,
+    )
 
     if not original_rows:
         result = local_rows
@@ -87,12 +105,52 @@ def transform_journal_df(df: pd.DataFrame) -> Tuple[pd.DataFrame, Dict[str, Any]
     helper_columns = {"match_debit", "match_credit", "match_currency"}
     columns = [column for column in aligned.columns
                if column not in helper_columns and column in result.columns]
-    return result[columns].reset_index(drop=True), stats
+    children = result[columns].reset_index(drop=True)
+
+    # 只有真正改变粒度的本币父行才另立整体视图。金额/方向逐项相等且仅一条，
+    # 说明原逻辑并未改写它，继续用原行即可。
+    by_source: Dict[Any, List[pd.Series]] = defaultdict(list)
+    for _, child in children.iterrows():
+        by_source[child.get("source_idx")].append(child)
+    parent_rows: List[dict] = []
+    for raw_parent in raw_local_parents:
+        source = raw_parent.get("source_idx")
+        siblings = by_source.get(source, [])
+        if len(siblings) == 1 and _same_bank_amount(raw_parent, siblings[0]):
+            continue
+        parent = dict(raw_parent)
+        parent["allocation_view"] = "parent"
+        parent_rows.append(parent)
+    parent_columns = [column for column in aligned.columns if column in columns]
+    if parent_rows:
+        parent_frame = pd.DataFrame(parent_rows)
+        parent_frame = parent_frame[[
+            column for column in (*parent_columns, "allocation_view")
+            if column in parent_frame.columns
+        ]]
+    else:
+        parent_frame = children.iloc[0:0].copy()
+        parent_frame["allocation_view"] = pd.Series(dtype="object")
+    stats["parent_view_rows"] = len(parent_frame)
+    return children, parent_frame.reset_index(drop=True), stats
+
+
+def _same_bank_amount(parent: dict, child: pd.Series) -> bool:
+    """父行与唯一子行是否金额、方向、口径完全相同。"""
+    try:
+        for name in ("debit", "credit"):
+            if abs(float(parent.get(name) or 0.0) - float(child.get(name) or 0.0)) >= 0.005:
+                return False
+        return (str(parent.get("currency") or "") == str(child.get("currency") or "")
+                and str(parent.get("amount_basis") or "") == str(child.get("amount_basis") or ""))
+    except (TypeError, ValueError):
+        return False
 
 
 def _transform_local_journal(df: pd.DataFrame,
                              stats: Dict[str, Any],
-                             mixed_groups: Optional[set] = None) -> pd.DataFrame:
+                             mixed_groups: Optional[set] = None,
+                             raw_parent_rows: Optional[List[dict]] = None) -> pd.DataFrame:
     """现有本币对方科目分析；`df` 只保留本币银行行（及其余非银行行）。
 
     `mixed_groups` 是同时含有原币银行行的凭证键。它只用于一个兼容保护：混合
@@ -112,6 +170,10 @@ def _transform_local_journal(df: pd.DataFrame,
         other_rows = group[~bank_mask]
         if bank_rows.empty:
             continue
+        if raw_parent_rows is not None:
+            # 未拆前的原始本币银行行：金额/方向仍是银行行自己的，对方科目客商只作为
+            # 整体证据。原币群早已保持一行，不需要重复生成。
+            raw_parent_rows.extend(_aggregate_complex(bank_rows, other_rows))
 
         other_subjects = {
             str(value).strip()
