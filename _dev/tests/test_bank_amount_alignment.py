@@ -390,7 +390,8 @@ def check_engine():
     check(len(result.matches) == 1 and not result.unmatched_gl and not result.unmatched_bank,
           f"原币 100 没配上原币流水 100：{result.matches} / {result.unmatched_gl} / {result.unmatched_bank}")
     if result.matches:
-        gl, _banks, method = result.matches[0]
+        group = result.matches[0]
+        gl, method = group.gl[0], group.method
         check(abs(gl.amount - 100.0) < 1e-9 and method == "csr_1v1",
               f"匹配用的不是原币金额：amount={gl.amount} method={method}")
         check(gl.currency == "美元" and gl.amount_basis == BASIS_ORIGINAL and gl.source_idx == 0,
@@ -412,7 +413,7 @@ def check_engine():
     check(len(result.matches) == 1 and not result.unmatched_gl and not result.unmatched_bank,
           f"双列原币贷方 100 没配上支出流水 100：{result.matches}")
     if result.matches:
-        gl = result.matches[0][0]
+        gl = result.matches[0].gl[0]
         check(abs(gl.amount + 100.0) < 1e-9 and gl.currency == "美元"
               and gl.amount_basis == BASIS_ORIGINAL,
               f"双列原币贷方核对金额/方向不对：{gl.amount} {gl.currency} {gl.amount_basis}")
@@ -426,7 +427,7 @@ def check_engine():
     }]))
     check(len(result.matches) == 1, f"回退行应照旧参与本币金额匹配：{result.matches}")
     if result.matches:
-        gl = result.matches[0][0]
+        gl = result.matches[0].gl[0]
         check(abs(gl.amount - 700.0) < 1e-9 and gl.amount_basis == BASIS_LOCAL_FALLBACK
               and gl.currency == CURRENCY_LOCAL,
               f"回退行的核对金额/来源不对：{gl}")

@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
+from itertools import zip_longest
 from typing import Any, Dict, List, Tuple
 
 import pandas as pd
@@ -37,7 +38,9 @@ from .matcher.core.amount_alignment import (
     BASIS_UNALIGNED,
     CURRENCY_LOCAL,
     CURRENCY_ORIGINAL,
+    currency_key,
 )
+from .matcher.core.global_solver import BALANCE_ONLY
 
 REQUIRES = engine.REQUIRES
 
@@ -69,7 +72,7 @@ VALUE_ENUM = ("未达账项", "配候选1", "配候选2", "配候选3")
 # 复核待办一次给多少条：一条 = 一笔流水，比清洗的"业务等价组"碎
 REVIEW_LIMIT = 60
 
-# 匹配方式里这些是最后兜底（纯时间窗口凑的），导出要单独标出来
+# 纯时间窗口兜底的匹配方式。
 LOW_CONFIDENCE_PREFIX = "wild_"
 
 
@@ -82,11 +85,12 @@ def _upstream_id(ctx: Ctx) -> str:
 
 
 def _open_upstream(ctx: Ctx, jid: str) -> Job:
-    """先在**本任务所在的那个根目录**找上游，再退回默认根。
-
-    测试与临时目录里的任务不在 `_storage_jobs/` 下，`Job.open(jid)` 只认默认根，
-    会报"找不到任务"——上游其实就在隔壁。
-    """
+    """优先读取同一 Run 的合并结果，兼容独立运行的上游任务。"""
+    run_id = ctx.options.get("run")
+    if run_id and jid == f"{run_id}__bank_merge":
+        sibling = ctx.job.path.parent / "bank_merge"
+        if (sibling / "state.json").is_file():
+            return Job.open(sibling)
     try:
         return Job.open(ctx.job.path.parent / str(jid))
     except FileNotFoundError:
@@ -278,9 +282,16 @@ def run_match(ctx: Ctx) -> StageResult:
     ctx.save("gl.parquet", collected["gl"])
     ctx.save("bank_only.parquet", bank_only)
 
-    methods = collected["matches"]["method"].astype(str)
-    low = int(methods.str.startswith(LOW_CONFIDENCE_PREFIX).sum())
-    matched_bank = int(collected["matches"]["bank_idx"].nunique()) if len(collected["matches"]) else 0
+    matches = collected["matches"]
+    methods = matches["method"].astype(str)
+    balance_only = matches.loc[methods == BALANCE_ONLY, "relation_id"].nunique()
+    selected = matches.loc[methods != BALANCE_ONLY]
+    matched_bank = int(selected["bank_idx"].nunique())
+    low = int(matches.loc[methods.str.startswith(LOW_CONFIDENCE_PREFIX), "relation_id"].nunique())
+    ambiguous = int(matches.loc[matches["ambiguous"].astype(bool), "relation_id"].nunique())
+    sizes = selected.groupby("relation_id", sort=False)[["gl_idx", "bank_idx"]].count()
+    shapes = Counter(f"{gl}v{bank}" for gl, bank in sizes.itertuples(index=False, name=None))
+    balance_rows = matches.loc[methods == BALANCE_ONLY]
     unpaired_rows = int((bank_only["_status"] == "unpaired").sum())
     no_block_rows = int((bank_only["_status"] == "no_block").sum())
     alignment = matcher.counterparty_stats.get("amount_alignment") or {}
@@ -290,8 +301,13 @@ def run_match(ctx: Ctx) -> StageResult:
         "account_names": accounts,
         "gl_rows": int(len(collected["gl"])),
         "bank_rows": int(len(table)),
-        "matched_pairs": int(len(collected["matches"])),
+        "matched_pairs": int(len(selected)),
         "matched_bank_rows": matched_bank,
+        "match_groups": dict(shapes),
+        "balance_only_groups": int(balance_only),
+        "balance_only_gl_rows": int(balance_rows["gl_idx"].count()),
+        "balance_only_bank_rows": int(balance_rows["bank_idx"].count()),
+        "ambiguous_groups": ambiguous,
         "unmatched_gl": int(len(collected["unmatched_gl"])),
         "unmatched_bank": int(len(collected["unmatched_bank"])),
         "bank_without_gl": no_block_rows,
@@ -302,13 +318,18 @@ def run_match(ctx: Ctx) -> StageResult:
         "amount_alignment": alignment,
         "alignment_warnings": alignment_warnings,
     }
-    ctx.log(f"  匹配 {matched_bank:,} 笔流水（{facts['matched_pairs']:,} 对）；未匹配序时账 "
+    ctx.log(f"  匹配 {matched_bank:,} 笔流水（{sum(shapes.values()):,} 组）；未匹配序时账 "
             f"{facts['unmatched_gl']:,} 笔、流水 {facts['unmatched_bank']:,} 笔；"
             f"账上无对应的流水 {no_block_rows:,} 笔")
+    if balance_only:
+        ctx.log(f"  仅总额相符 {balance_only:,} 组（序时账 {facts['balance_only_gl_rows']:,} 笔、"
+                f"流水 {facts['balance_only_bank_rows']:,} 笔）")
+    if ambiguous:
+        ctx.log(f"  存在同分方案 {ambiguous:,} 组")
     if unpaired_rows:
         ctx.log(f"  ⚠ 另有 {unpaired_rows:,} 笔流水没配上科目（没有参与匹配），导出里单独列")
     if low:
-        ctx.log(f"  ⚠ 其中 {low:,} 对是纯时间窗口兜底（匹配方式 wild_*），导出里已标出")
+        ctx.log(f"  ⚠ 其中 {low:,} 组是纯时间窗口兜底（匹配方式 wild_*），导出里已标出")
     if alignment.get("original_rows") or alignment.get("unaligned_rows"):
         ctx.log(f"  金额口径：原币 {int(alignment.get('original_rows') or 0):,} 条原始银行行；"
                 f"本币回退 {int(alignment.get('fallback_rows') or 0):,} 条；"
@@ -376,31 +397,6 @@ AMOUNT_BASIS_LABELS = {
 def _basis_label(value: Any) -> str:
     key = _text(value)
     return AMOUNT_BASIS_LABELS.get(key, key)
-
-
-# 只用于月度表分组展示：银行流水的 USD 和序时账的「美元」归同一单位；人民币 /
-# 本币与回退行统一成「本币」。未知币种保留原写法（字母转大写），不猜汇率。
-_CURRENCY_KEYS = {
-    "USD": "美元", "美元": "美元", "美金": "美元",
-    "EUR": "欧元", "欧元": "欧元",
-    "HKD": "港币", "港币": "港币", "港元": "港币",
-    "JPY": "日元", "日元": "日元",
-    "GBP": "英镑", "英镑": "英镑",
-    "AUD": "澳元", "澳元": "澳元", "澳大利亚元": "澳元",
-    "CAD": "加元", "加元": "加元", "加拿大元": "加元",
-    "SGD": "新加坡元", "新加坡元": "新加坡元", "新元": "新加坡元",
-    "CHF": "瑞士法郎", "瑞士法郎": "瑞士法郎",
-    "CNY": CURRENCY_LOCAL, "RMB": CURRENCY_LOCAL, "CNH": CURRENCY_LOCAL,
-    "人民币": CURRENCY_LOCAL, "人民币元": CURRENCY_LOCAL, "本币": CURRENCY_LOCAL,
-}
-
-
-def _currency_key(value: Any) -> str:
-    text = _text(value).strip()
-    if not text:
-        return ""
-    upper = text.upper()
-    return _CURRENCY_KEYS.get(text) or _CURRENCY_KEYS.get(upper) or upper
 
 
 def _alignment_warnings(stats: Dict[str, Any]) -> List[str]:
@@ -565,7 +561,7 @@ def _bank_amount(row: Dict[str, Any]) -> Tuple[float, str]:
 
 # 三张明细表的列。空表也要带表头：没有待办 / 全部匹配时，用户看到的是
 # "0 行 + 列名"，而不是一张不知道本来该有什么的空 sheet。
-MATCH_COLUMNS = ["明细科目", "类型", "匹配方式", "GL日期", "GL凭证号", "GL摘要",
+MATCH_COLUMNS = ["明细科目", "匹配组", "结构", "类型", "匹配方式", "GL日期", "GL凭证号", "GL摘要",
                  "GL金额", "GL币种", "GL金额来源", "GL客商", "Bank日期", "Bank交易方",
                  "Bank金额", "Bank币种", "Bank收支", "Bank摘要", "Bank流水号", "差额"]
 UNSETTLED_COLUMNS = ["明细科目", "类型", "日期", "凭证号", "流水号", "摘要",
@@ -574,97 +570,77 @@ UNSETTLED_COLUMNS = ["明细科目", "类型", "日期", "凭证号", "流水号
 REVIEW_COLUMNS = ["流水行", "日期", "交易方", "金额", "币种", "复核结论", "指向", "说明"]
 
 
+def _export_group_key(row: Dict[str, Any], bank_counts: Counter):
+    relation_id = _text(row.get("relation_id"))
+    if relation_id:
+        return "relation", relation_id
+    # 旧运行的产物以配对边存储。新运行及 AI 指认自带组编号。
+    bank_idx, gl_idx = int(row["bank_idx"]), int(row["gl_idx"])
+    if bank_counts[bank_idx] > 1:
+        return "bank", bank_idx
+    return "gl", gl_idx
+
+
 def _matched_rows(matches: List[Dict[str, Any]], gl: Dict[int, Dict[str, Any]],
                   bank: Dict[int, Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """匹配明细。
+    """按关系组并排写两侧成员，组末填写两侧合计差额。"""
+    legacy = [row for row in matches if not _text(row.get("relation_id"))]
+    bank_counts = Counter(int(row["bank_idx"]) for row in legacy)
+    groups: Dict[tuple, List[Dict[str, Any]]] = {}
+    for row in matches:
+        key = _export_group_key(row, bank_counts)
+        groups.setdefault(key, []).append(row)
 
-    一对多（一笔账对多笔流水）和多对一（一笔流水拆给多笔账）都会让同一行的
-    金额在表里出现多次；这里**只在第一次出现时填金额**，第二次起留空——否则
-    按列求和会把一笔钱算两遍。
-
-    **差额按「组」算，不按行算**：聚合匹配是一侧一笔对另一侧多笔，行级相减
-    等于把同一笔钱重复减。真账里 GL 聚合 2,200 + 2,500 对流水 4,700，行级差额
-    -2,500、组级 0；按行算出来的差额全是噪声。差额写在这一组的最后一笔上，
-    像小计。
-    """
-    bank_count = Counter(int(item["bank_idx"]) for item in matches)
-    gl_count = Counter(int(item["gl_idx"]) for item in matches)
-
-    # 分组：一笔流水对多笔账归到流水；一笔账对多笔流水归到账；其余各是一对一
-    groups: List[List[int]] = []          # 组号 → 原序列下标
-    group_of: Dict[int, int] = {}         # 原序列下标 → 组号
-    slots: Dict[Tuple[str, int], int] = {}
-    for position, item in enumerate(matches):
-        bank_idx, gl_idx = int(item["bank_idx"]), int(item["gl_idx"])
-        if bank_count[bank_idx] > 1:
-            key: Tuple[str, int] = ("bank", bank_idx)
-        elif gl_count[gl_idx] > 1:
-            key = ("gl", gl_idx)
-        else:
-            key = ("one", len(groups))
-        if key not in slots:
-            slots[key] = len(groups)
-            groups.append([])
-        group_of[position] = slots[key]
-        groups[slots[key]].append(position)
-
-    diffs: Dict[int, float] = {}
-    for group_index, positions in enumerate(groups):
-        gl_ids = {int(matches[i]["gl_idx"]) for i in positions}
-        bank_ids = {int(matches[i]["bank_idx"]) for i in positions}
-        gl_sum = sum(float(gl[i].get("amount") or 0.0) for i in gl_ids if i in gl)
-        bank_sum = sum(_bank_amount(bank[i])[0] for i in bank_ids if i in bank)
-        diffs[group_index] = round(gl_sum - bank_sum, 2)
-
-    last_in_group = Counter(group_of.values())
-    rows: List[Dict[str, Any]] = []
-    seen_gl: set = set()
-    seen_bank: set = set()
-    for position, item in enumerate(matches):
-        gl_row = gl.get(int(item["gl_idx"]))
-        bank_row = bank.get(int(item["bank_idx"]))
-        if gl_row is None or bank_row is None:
-            continue
-        gl_idx = int(item["gl_idx"])
-        bank_idx = int(item["bank_idx"])
-        first_gl = gl_idx not in seen_gl
-        first_bank = bank_idx not in seen_bank
-        seen_gl.add(gl_idx)
-        seen_bank.add(bank_idx)
-        gl_amount = float(gl_row.get("amount") or 0.0)
-        bank_amount, bank_direction = _bank_amount(bank_row)
-        # 这一组的最后一笔到了 → 填组级差额；其余留空，免得看着像逐行差额
-        group_index = group_of[position]
-        last_in_group[group_index] -= 1
-        rows.append({
-            "明细科目": item["account"],
-            "类型": "匹配",
-            "匹配方式": _method_label(str(item["method"])),
-            "GL日期": _fmt_day(gl_row.get("date")) if first_gl else "",
-            "GL凭证号": _text(gl_row.get("voucher")) if first_gl else "",
-            "GL摘要": _text(gl_row.get("summary")) if first_gl else "",
-            "GL金额": round(gl_amount, 2) if first_gl else None,
-            "GL币种": _text(gl_row.get("currency")) if first_gl else "",
-            "GL金额来源": _basis_label(gl_row.get("amount_basis")) if first_gl else "",
-            "GL客商": _text(gl_row.get("party")) if first_gl else "",
-            "Bank日期": _fmt_day(bank_row.get("date")),
-            "Bank交易方": _text(bank_row.get("party")),
-            "Bank金额": round(bank_amount, 2) if first_bank else None,
-            "Bank币种": _text(bank_row.get("currency")),
-            "Bank收支": "收入" if bank_direction == "income" else "支出",
-            "Bank摘要": _text(bank_row.get("summary")),
-            "Bank流水号": _text(bank_row.get("serial")),
-            "差额": diffs[group_index] if last_in_group[group_index] == 0 else None,
-        })
-    return rows
+    result: List[Dict[str, Any]] = []
+    for number, (key, members) in enumerate(groups.items(), 1):
+        gl_ids = dict.fromkeys(int(row["gl_idx"]) for row in members if pd.notna(row["gl_idx"]))
+        bank_ids = dict.fromkeys(int(row["bank_idx"]) for row in members if pd.notna(row["bank_idx"]))
+        gl_rows = [gl[idx] for idx in gl_ids]
+        bank_rows = [bank[idx] for idx in bank_ids]
+        diff = round(sum(row["amount"] for row in gl_rows)
+                     - sum(_bank_amount(row)[0] for row in bank_rows), 2)
+        method = str(members[0]["method"])
+        only_balance = method == BALANCE_ONLY
+        ambiguous = bool(members[0].get("ambiguous", False))
+        status = "仅总额相符" if only_balance else ("存在同分方案" if ambiguous else "匹配")
+        group_id = key[1] if key[0] == "relation" else f"L{number}"
+        shape = f"{len(gl_rows)}v{len(bank_rows)}"
+        for position, (gl_row, bank_row) in enumerate(zip_longest(gl_rows, bank_rows), 1):
+            bank_amount, bank_direction = _bank_amount(bank_row) if bank_row else (None, "")
+            gl_row = gl_row or {}
+            bank_row = bank_row or {}
+            result.append({
+                "明细科目": members[0]["account"],
+                "匹配组": group_id,
+                "结构": shape,
+                "类型": status,
+                "匹配方式": _method_label(method),
+                "GL日期": _fmt_day(gl_row.get("date")) if gl_row else "",
+                "GL凭证号": _text(gl_row.get("voucher")),
+                "GL摘要": _text(gl_row.get("summary")),
+                "GL金额": gl_row.get("amount"),
+                "GL币种": _text(gl_row.get("currency")),
+                "GL金额来源": _basis_label(gl_row.get("amount_basis")),
+                "GL客商": _text(gl_row.get("party")),
+                "Bank日期": _fmt_day(bank_row.get("date")) if bank_row else "",
+                "Bank交易方": _text(bank_row.get("party")),
+                "Bank金额": bank_amount,
+                "Bank币种": _text(bank_row.get("currency")),
+                "Bank收支": ("收入" if bank_direction == "income" else "支出") if bank_row else "",
+                "Bank摘要": _text(bank_row.get("summary")),
+                "Bank流水号": _text(bank_row.get("serial")),
+                "差额": diff if position == max(len(gl_rows), len(bank_rows)) else None,
+            })
+    return result
 
 
 def _matched_bank_count(matches: List[Dict[str, Any]]) -> int:
-    """匹配成功的**流水笔数**（同一笔流水拆给多笔账只算一笔）。"""
-    return len({int(item["bank_idx"]) for item in matches if item.get("bank_idx") is not None})
+    """只统计已取得对应关系的有效流水行。"""
+    return len({int(row["bank_idx"]) for row in matches
+                if row["method"] != BALANCE_ONLY and pd.notna(row["bank_idx"])})
 
 
-METHOD_LABELS = {    "1v1": "一对一", "csr_1v1": "一对一",
+METHOD_LABELS = {"1v1": "一对一", "csr_1v1": "一对一",
     "gl_agg1": "GL聚合Bank-1级", "gl_agg2": "GL聚合Bank-2级",
     "gl_agg3": "GL聚合Bank-3级", "gl_agg4": "GL聚合Bank-4级",
     "gl_agg5": "GL聚合Bank-5级",
@@ -681,6 +657,8 @@ METHOD_LABELS = {    "1v1": "一对一", "csr_1v1": "一对一",
     "wild_bank_7d": "时序兜底-±7天", "wild_bank_month": "时序兜底-同月",
     "wild_gl_sameday": "时序兜底-同日", "wild_gl_2d": "时序兜底-±2天",
     "wild_gl_7d": "时序兜底-±7天", "wild_gl_month": "时序兜底-同月",
+    "global_nvm": "多对多",
+    BALANCE_ONLY: "余项合计",
     "AI指认": "AI指认",
 }
 
@@ -746,7 +724,7 @@ def _unmatched_rows(gl_unmatched: pd.DataFrame, bank_unmatched: pd.DataFrame,
             "客商/交易方": _text(bank_row.get("party")),
             "收入金额": round(amount, 2) if direction == "income" else 0.0,
             "支出金额": round(amount, 2) if direction == "expense" else 0.0,
-            "币种": _currency_key(bank_row.get("currency")),
+            "币种": currency_key(bank_row.get("currency")),
             "金额来源": "银行流水",
             "复核结论": verdict,
             "说明": notes.get(key, ""),
@@ -765,7 +743,7 @@ def _unmatched_rows(gl_unmatched: pd.DataFrame, bank_unmatched: pd.DataFrame,
             "客商/交易方": _text(bank_row.get("party")),
             "收入金额": round(amount, 2) if direction == "income" else 0.0,
             "支出金额": round(amount, 2) if direction == "expense" else 0.0,
-            "币种": _currency_key(bank_row.get("currency")),
+            "币种": currency_key(bank_row.get("currency")),
             "金额来源": "银行流水",
             "复核结论": "—",
             "说明": ("这份流水没配上银行明细科目，没有参与匹配；"
@@ -800,7 +778,7 @@ def _monthly_diff(gl: pd.DataFrame, table: pd.DataFrame,
         gl_part["amount_basis"] = ""
     gl_part["月"] = pd.to_datetime(gl_part["date"]).dt.to_period("M")
     gl_part["币种"] = [
-        ((_currency_key(currency) or CURRENCY_ORIGINAL)
+        ((currency_key(currency) or CURRENCY_ORIGINAL)
          if _text(basis) == BASIS_ORIGINAL else CURRENCY_LOCAL)
         for currency, basis in zip(gl_part["currency"], gl_part["amount_basis"])
     ]
@@ -818,7 +796,7 @@ def _monthly_diff(gl: pd.DataFrame, table: pd.DataFrame,
                       else [""] * len(bank_part))
     bank_units = []
     for account, raw in zip(bank_part["account"], raw_currencies):
-        unit = _currency_key(raw)
+        unit = currency_key(raw)
         if not unit:
             if str(account) == "（未配对流水）":
                 unit = "未注明"
@@ -853,7 +831,9 @@ def _monthly_diff(gl: pd.DataFrame, table: pd.DataFrame,
     if not matches.empty:
         # 「匹配笔数」按流水笔数算：一笔流水拆给多笔账只算一笔，
         # 否则月度表里的匹配数会比流水笔数还多
-        counted = matches.drop_duplicates(subset=["bank_idx"]).copy()
+        counted = matches.loc[(matches["method"] != BALANCE_ONLY)
+                              & matches["bank_idx"].notna()]
+        counted = counted.drop_duplicates(subset=["bank_idx"]).copy()
         counted["月"] = pd.to_datetime(
             counted["bank_idx"].map(
                 table.set_index("_idx")["date"].to_dict())).dt.to_period("M")
@@ -903,7 +883,7 @@ def _review_rows(candidates: Dict[str, List[Dict[str, Any]]],
             "日期": _fmt_day(row.get("date")) if row else "",
             "交易方": _text(row.get("party")) if row else "",
             "金额": round(amount, 2),
-            "币种": _currency_key(row.get("currency")) if row else "",
+            "币种": currency_key(row.get("currency")) if row else "",
             "复核结论": value,
             "指向": hint,
             "说明": notes.get(str(key), ""),
@@ -936,6 +916,7 @@ def run_export(ctx: Ctx) -> StageResult:
     pair_rows = matches.to_dict("records")
     for gl_idx, bank_idx in applied["pairs"]:
         pair_rows.append({"account": account_of.get(bank_idx, ""),
+                          "relation_id": f"AI-{gl_idx}", "ambiguous": False,
                           "gl_idx": gl_idx, "bank_idx": bank_idx, "method": "AI指认"})
     matched_rows = _matched_rows(pair_rows, gl, bank)
 
@@ -969,7 +950,7 @@ def run_export(ctx: Ctx) -> StageResult:
     no_block_rows = len(bank_only) - unpaired_rows
     summary = [
         f"{len(pairing.get('accounts') or [])} 个银行科目：匹配 {matched_bank:,} 笔流水"
-        f"（{len(matched_rows):,} 对，AI 指认 {len(applied['pairs'])} 笔）",
+        f"（AI 指认 {len(applied['pairs'])} 笔）",
         f"未匹配：序时账 {unmatched_gl_left:,} 笔、流水 {unmatched_bank_left:,} 笔"
         + (f"；账上无对应月/方向的流水 {no_block_rows:,} 笔" if no_block_rows else "")
         + (f"；没配上科目的流水 {unpaired_rows:,} 笔" if unpaired_rows else ""),
@@ -991,15 +972,30 @@ def run_export(ctx: Ctx) -> StageResult:
     for warning in _alignment_warnings(alignment):
         if warning not in warnings:
             warnings.append(warning)
-    if "low_confidence" in ctx.facts("match"):
-        low = int(ctx.facts("match").get("low_confidence") or 0)
-        if low:
-            summary.append(f"其中 {low:,} 对是纯时间窗口兜底匹配（导出「匹配方式」列可筛）")
+    match_facts = ctx.facts("match")
+    match_groups = match_facts.get("match_groups") or {}
+    balance_stats = {key: int(match_facts.get(key) or 0)
+                     for key in ("balance_only_groups", "balance_only_gl_rows",
+                                 "balance_only_bank_rows")}
+    balance_only = balance_stats["balance_only_groups"]
+    ambiguous = int(match_facts.get("ambiguous_groups") or 0)
+    low = int(match_facts.get("low_confidence") or 0)
+    if balance_only:
+        summary.append(f"仅总额相符 {balance_only:,} 组（序时账 "
+                       f"{balance_stats['balance_only_gl_rows']:,} 笔、"
+                       f"流水 {balance_stats['balance_only_bank_rows']:,} 笔）")
+    if ambiguous:
+        summary.append(f"存在同分方案 {ambiguous:,} 组（核对结果按「类型」筛选）")
+    if low:
+        summary.append(f"其中 {low:,} 项是纯时间窗口兜底匹配（导出「匹配方式」列可筛）")
 
     facts = {
         "accounts": len(pairing.get("accounts") or []),
         "matched_rows": len(matched_rows),
         "matched_bank_rows": matched_bank,
+        "match_groups": match_groups,
+        **balance_stats,
+        "ambiguous_groups": ambiguous,
         "ai_pairs": len(applied["pairs"]),
         "unmatched_gl": unmatched_gl_left,
         "unmatched_bank": unmatched_bank_left,

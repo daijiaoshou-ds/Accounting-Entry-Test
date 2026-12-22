@@ -8,13 +8,18 @@ import sys
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 
 from features.bank_match.matcher.core.block_matcher import solve_block  # noqa: E402
+from features.bank_match.matcher.core.global_solver import BALANCE_ONLY, cents  # noqa: E402
 from features.bank_match.matcher.models.bank_statement import BankEntry  # noqa: E402
 from features.bank_match.matcher.models.journal import JournalEntry  # noqa: E402
 from features.bank_match.matcher.utils.name_vectorizer import NameVectorizer  # noqa: E402
+from features.bank_match import engine  # noqa: E402
+from features.bank_match.stages import _bank_lookup, _gl_lookup, _matched_rows  # noqa: E402
 
 fails = []
 
@@ -24,7 +29,7 @@ def check(condition, message):
         fails.append(message)
 
 
-def gl(idx, amount, *, day=None, party="", abstract="test", voucher=None):
+def gl(idx, amount, *, day=None, party="", abstract="test", voucher=None, currency=""):
     return JournalEntry(
         idx=idx,
         entry_date=day or date(2025, 1, 10),
@@ -36,10 +41,11 @@ def gl(idx, amount, *, day=None, party="", abstract="test", voucher=None):
         credit=-amount if amount < 0 else 0.0,
         customer_name=party,
         counterparties=[party] if party else [],
+        currency=currency,
     )
 
 
-def bank(idx, amount, *, day=None, party="", abstract=""):
+def bank(idx, amount, *, day=None, party="", abstract="", currency=""):
     return BankEntry(
         idx=idx,
         tx_date=day or date(2025, 1, 10),
@@ -48,11 +54,81 @@ def bank(idx, amount, *, day=None, party="", abstract=""):
         expense=-amount if amount < 0 else 0.0,
         abstract=abstract,
         serial_no=f"S{idx}",
+        currency=currency,
     )
 
 
 def methods(matches):
-    return [method for _gl, _banks, method in matches]
+    return [group.method for group in matches]
+
+
+def check_structure():
+    print("=== ⑧ 冲突关系联合选择与金额守恒 ===")
+    ledger = [gl(0, 10), gl(1, 20), gl(2, 30), gl(3, 40)]
+    stream = [bank(0, 30), bank(1, 70)]
+    matches, ug, ub = solve_block(ledger, stream)
+    check({group.key for group in matches} == {((0, 1), (0,)), ((2, 3), (1,))}
+          and not ug and not ub, f"应选两组 2v1：{matches}")
+
+    ledger = [gl(0, 100), gl(1, 60), gl(2, 75)]
+    stream = [bank(0, 60), bank(1, 40), bank(2, 135)]
+    matches, ug, ub = solve_block(ledger, stream)
+    check({group.key for group in matches} == {((0,), (0, 1)), ((1, 2), (2,))}
+          and not ug and not ub, f"错误 1v1 应让位给 1v2 和 2v1：{matches}")
+
+    later = date(2025, 1, 20)
+    ledger = [gl(0, 100, abstract="手续费"),
+              gl(1, 10, day=later, abstract="归集款"),
+              gl(2, 20, day=later, abstract="归集款")]
+    fees = [bank(0, 10, abstract="手续费")]
+    fees.extend(bank(i, 3, abstract="手续费") for i in range(1, 31))
+    stream = [*fees, bank(31, 30, day=later, abstract="归集款")]
+    matches, ug, ub = solve_block(ledger, stream)
+    check({group.key for group in matches} == {((0,), tuple(range(31))), ((1, 2), (31,))}
+          and not ug and not ub, "长批次也应参与冲突求解并收回被占用的 10 元流水")
+
+    ledger = [gl(0, 40, party="甲"), gl(1, 60, party="甲"), gl(2, 20, party="乙")]
+    stream = [bank(0, 45, party="甲"), bank(1, 55, party="甲"), bank(2, 90, party="乙")]
+    matches, ug, ub = solve_block(ledger, stream)
+    check(len(matches) == 1 and matches[0].key == ((0, 1), (0, 1))
+          and matches[0].method == "global_nvm" and ug == ledger[-1:] and ub == stream[-1:],
+          f"应找到真实 2v2，保留不平余项：{matches} {ug} {ub}")
+    check(sum(map(cents, ug)) - sum(map(cents, ub))
+          == sum(map(cents, ledger)) - sum(map(cents, stream)), "非平衡块差额必须守恒")
+    collected = engine.collect(
+        pd.DataFrame(),
+        [{"account": "建行", "matches": matches,
+          "unmatched_gl": ug, "unmatched_bank": ub}],
+    )
+    exported = _matched_rows(collected["matches"].to_dict("records"),
+                             _gl_lookup(collected["gl"]),
+                             _bank_lookup(pd.DataFrame([
+                                 {"_idx": item.idx, "income": item.income,
+                                  "expense": item.expense, "date": item.tx_date}
+                                 for item in stream
+                             ])))
+    check(len(exported) == 2
+          and {row["结构"] for row in exported} == {"2v2"}
+          and {row["类型"] for row in exported} == {"匹配"}
+          and sorted(row["GL金额"] for row in exported) == [40.0, 60.0]
+          and sorted(row["Bank金额"] for row in exported) == [45.0, 55.0]
+          and [row["差额"] for row in exported].count(0.0) == 1,
+          f"导出要保留 2v2 关系组，不重复或漏掉两边金额：{exported}")
+
+    ledger = [gl(0, 40), gl(1, 60)]
+    stream = [bank(0, 45), bank(1, 55)]
+    matches, ug, ub = solve_block(ledger, stream)
+    check(methods(matches) == [BALANCE_ONLY] and not ug and not ub,
+          f"缺业务证据的守恒余项应标为仅总额相符：{matches}")
+    ledger = [gl(0, 40, party="甲", currency="USD"), gl(1, 60, party="甲", currency="美元")]
+    stream = [bank(0, 45, party="甲", currency="CNY"), bank(1, 55, party="甲", currency="人民币")]
+    matches, ug, ub = solve_block(ledger, stream)
+    check(not matches and ug == ledger and ub == stream, "不同已知币种不能按数值合成 2v2")
+    stream = [bank(0, 45, party="甲", currency="USD"), bank(1, 55, party="甲", currency="美元")]
+    matches, ug, ub = solve_block(ledger, stream)
+    check(methods(matches) == ["global_nvm"] and not ug and not ub, "同一币种的别名应当兼容")
+    matches, ug, ub = solve_block([gl(0, 10), gl(1, 20)], [bank(0, 15)])
+    check(not matches and len(ug) == 2 and len(ub) == 1, "金额不平时应保留原明细")
 
 
 def main() -> int:
@@ -63,7 +139,7 @@ def main() -> int:
     b2 = bank(1, 200, day=date(2025, 1, 2), party="乙")
     matches, ug, ub = solve_block([g1, g2], [b1, b2])
     check(methods(matches) == ["csr_1v1", "csr_1v1"], f"1v1 方法不对：{methods(matches)}")
-    check(matches[0][1] == [b1] and matches[1][1] == [b2], f"1v1 配对对象不对：{matches}")
+    check(matches[0].bank == (b1,) and matches[1].bank == (b2,), f"1v1 配对对象不对：{matches}")
     check(not ug and not ub, f"1v1 不该剩未匹配：{ug} {ub}")
 
     print("=== ② 多笔账凑一笔流水：摘要+日期+客商同级聚合 ===")
@@ -71,10 +147,10 @@ def main() -> int:
     gb = gl(1, 2500, day=date(2025, 1, 3), party="甲", abstract="付货款", voucher="V2")
     target = bank(0, 4700, day=date(2025, 1, 3), party="甲")
     matches, ug, ub = solve_block([ga, gb], [target])
-    check(methods(matches) == ["gl_agg2", "gl_agg2"],
+    check(methods(matches) == ["gl_agg2"],
           f"两笔账应按二级聚合配给同一笔流水：{methods(matches)}")
-    check(len(matches) == 2 and all(m[1] == [target] for m in matches),
-          f"两条匹配结果应指向同一笔流水：{matches}")
+    check(len(matches) == 1 and matches[0].gl == (ga, gb) and matches[0].bank == (target,),
+          f"两条账应在同一组：{matches}")
     check(not ug and not ub, f"聚合后两边应清空：{ug} {ub}")
 
     print("=== ③ 多笔流水凑一笔账：动态选账、按交易方聚合 ===")
@@ -83,7 +159,7 @@ def main() -> int:
     x2 = bank(1, 200, day=date(2025, 1, 3), party="甲", abstract="货款")
     matches, ug, ub = solve_block([one], [x1, x2])
     check(methods(matches) == ["csr_agg2"], f"两笔流水应按二级聚合：{methods(matches)}")
-    check(len(matches) == 1 and {id(b) for b in matches[0][1]} == {id(x1), id(x2)},
+    check(len(matches) == 1 and {row.idx for row in matches[0].bank} == {x1.idx, x2.idx},
           f"聚合组应同时包含两笔流水：{matches}")
     check(not ug and not ub, f"聚合后两边应清空：{ug} {ub}")
 
@@ -95,9 +171,10 @@ def main() -> int:
     matches, ug, ub = solve_block([same1, same2], [pay1, pay2])
     check(methods(matches) == ["csr_1v1_backtrack", "csr_1v1_backtrack"],
           f"成组条目应留到回溯 1v1：{methods(matches)}")
-    check(len({id(m[0]) for m in matches}) == 2
-          and len({id(m[1][0]) for m in matches}) == 2,
+    check(len({m.gl[0].idx for m in matches}) == 2
+          and len({m.bank[0].idx for m in matches}) == 2,
           f"回溯结果不该重复占用：{matches}")
+    check(all(group.ambiguous for group in matches), f"同分互换应标明歧义：{matches}")
     check(not ug and not ub, f"回溯后两边应清空：{ug} {ub}")
 
     print("=== ⑤ 子集和 DP：双向各凑一次（3 笔以内，3=100+150+50） ===")
@@ -108,9 +185,9 @@ def main() -> int:
         bank(2, 50, party="D", abstract="d"),
     ]
     matches, ug, ub = solve_block([dp_gl], dp_banks)
-    check(len(matches) == 1 and matches[0][2] == "dp_subset",
+    check(methods(matches) == ["dp_subset"],
           f"多笔流水凑账应走 DP：{methods(matches)}")
-    check(len(matches[0][1]) == 3 and abs(sum(b.amount for b in matches[0][1]) - 300) < 0.005,
+    check(len(matches[0].bank) == 3 and sum(map(cents, matches[0].bank)) == 30_000,
           f"DP 组合金额不对：{matches}")
     check(not ug and not ub, f"DP 后两边应清空：{ug} {ub}")
 
@@ -121,9 +198,10 @@ def main() -> int:
         gl(2, 50, party="D", abstract="d"),
     ]
     matches, ug, ub = solve_block(reverse_gls, [reverse_bank])
-    check(len(matches) == 3 and set(methods(matches)) == {"gl_dp_subset"},
+    check(methods(matches) == ["gl_dp_subset"],
           f"多笔账凑流水应走 GL-DP：{methods(matches)}")
-    check(all(m[1] == [reverse_bank] for m in matches), f"三条账应对同一笔流水：{matches}")
+    check(matches[0].gl == tuple(reverse_gls) and matches[0].bank == (reverse_bank,),
+          f"三条账应对同一笔流水：{matches}")
     check(not ug and not ub, f"反向 DP 后两边应清空：{ug} {ub}")
 
     print("=== ⑥ 纯时间窗兜底：双向多笔凑一笔（同日） ===")
@@ -136,7 +214,7 @@ def main() -> int:
     matches, ug, ub = solve_block([far_gl], old_banks, date_window_days=0)
     check(methods(matches) == ["wild_bank_sameday"],
           f"多笔流水应按同日时序兜底：{methods(matches)}")
-    check(len(matches) == 1 and len(matches[0][1]) == 2, f"兜底组应有两笔流水：{matches}")
+    check(len(matches) == 1 and len(matches[0].bank) == 2, f"兜底组应有两笔流水：{matches}")
     check(not ug and not ub, f"兜底后两边应清空：{ug} {ub}")
 
     far_bank = bank(0, 300, day=date(2025, 1, 31), party="甲")
@@ -145,9 +223,10 @@ def main() -> int:
         gl(1, 200, day=date(2025, 1, 10), party="丙", abstract="b"),
     ]
     matches, ug, ub = solve_block(old_gls, [far_bank], date_window_days=0)
-    check(methods(matches) == ["wild_gl_sameday", "wild_gl_sameday"],
+    check(methods(matches) == ["wild_gl_sameday"],
           f"多笔账应按同日时序兜底：{methods(matches)}")
-    check(all(m[1] == [far_bank] for m in matches), f"兜底结果应对同一笔流水：{matches}")
+    check(matches[0].gl == tuple(old_gls) and matches[0].bank == (far_bank,),
+          f"兜底结果应对同一笔流水：{matches}")
     check(not ug and not ub, f"反向兜底后两边应清空：{ug} {ub}")
 
     print("=== ⑦ 公司名相似度：清洗、bigram、TF-IDF 余弦 ===")
@@ -162,6 +241,7 @@ def main() -> int:
     check(0 < related < 1 and unrelated < related,
           f"相关名应高于不相关名：related={related} unrelated={unrelated}")
     check(vectorizer.cosine_similarity("", "华为") == 0.0, "空名称相似度应为 0")
+    check_structure()
 
     print("\n" + "=" * 70)
     if fails:
@@ -169,7 +249,7 @@ def main() -> int:
         for item in fails:
             print(f"   - {item}")
         return 1
-    print("✅ 银行流水匹配算法核心全部通过（六阶段 + 名称相似度）")
+    print("✅ 银行流水匹配算法核心全部通过（结构选择 + 金额守恒）")
     return 0
 
 

@@ -1,9 +1,8 @@
-"""块内匹配：同一明细科目、同一月份、同一收支方向内的六阶段漏斗。
+"""块内匹配：六阶段提供初始方案，冲突候选由整体求解器联合选择。
 
 调用方把账和流水切成 `(科目, 年-月, 收支)` 块后，本模块只做块内撮合。输入两边
 的金额都站在银行存款一侧（收入侧为正、支出侧为负），块内实际只比较绝对金额。
-每一笔流水和每一条账最多被占用一次；匹配结果形如
-`(JournalEntry, [BankEntry, ...], method)`，`method` 记录是哪一级规则配上的。
+每一笔流水和每一条账最多属于一个关系组。初始方案由以下规则生成：
 
     阶段  方法（method）                         谁能配谁 / 核心约束
     1     csr_1v1                             金额、日期都过的严格 1v1；跳过同凭证同客商
@@ -21,7 +20,7 @@
 客商相似度（`NameVectorizer`）只负责「同金额多候选打分」，不改变金额/日期硬约束；
 单候选时各阶段直接收下，不走阈值淘汰。阶段 2 按相似度均值选组，阶段 3 用
 `select_best_match`（多组时低于 0.6 则降到下一级聚合）。各阶段按固定顺序执行，
-前阶段已占用的流水/账立即从后阶段消失，因此匹配顺序本身就是算法的一部分。
+整个初始方案生成后，仍可由整体求解器替换其中互相争用明细的组。
 """
 from __future__ import annotations
 
@@ -30,23 +29,54 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 from features.bank_match.matcher.core.similarity_filter import select_best_match
 from features.bank_match.matcher.core.subset_sum import subset_sum_dp_with_fallback
+from .global_solver import MatchGroup, balanced_residual, improve_groups
+from ..models.bank_statement import BankEntry
+from ..models.journal import JournalEntry
 
-Match = Tuple[Any, List[Any], str]
+Match = Tuple[JournalEntry, List[BankEntry], str]
 
 
 def solve_block(
+    gl_entries: Sequence[JournalEntry],
+    bank_entries: Sequence[BankEntry],
+    tol: float = 0.01,
+    date_window_days: int = 31,
+    dynamic_greedy: bool = True,
+    vectorizer=None,
+) -> Tuple[List[MatchGroup], List[JournalEntry], List[BankEntry]]:
+    """在同一科目、月份、方向内选择互不重叠的关系组。"""
+    initial_matches = _initial_matches(
+        gl_entries, bank_entries, tol, date_window_days, dynamic_greedy, vectorizer
+    )
+    # 初始方案中共享同一组流水的账行构成一个关系。后续可以整体替换该关系。
+    seed_groups = defaultdict(list)
+    for gl, banks, method in initial_matches:
+        seed_groups[tuple(banks), method].append(gl)
+    baseline = [MatchGroup(tuple(gls), banks, method)
+                for (banks, method), gls in seed_groups.items()]
+    groups = improve_groups(
+        gl_entries, bank_entries, baseline, date_window_days,
+        vectorizer, _gl_agg_key, _bank_agg_key,
+    )
+    used_gl = {row.idx for group in groups for row in group.gl}
+    used_bank = {row.idx for group in groups for row in group.bank}
+    unmatched_gl = [row for row in gl_entries if row.idx not in used_gl]
+    unmatched_bank = [row for row in bank_entries if row.idx not in used_bank]
+    residual = balanced_residual(unmatched_gl, unmatched_bank, date_window_days)
+    if residual:
+        return [*groups, residual], [], []
+    return groups, unmatched_gl, unmatched_bank
+
+
+def _initial_matches(
     gl_entries: Sequence[Any],
     bank_entries: Sequence[Any],
     tol: float = 0.01,
     date_window_days: int = 31,
     dynamic_greedy: bool = True,
     vectorizer=None,
-) -> Tuple[List[Match], List[Any], List[Any]]:
-    """在一个已经按科目+月份+方向切好的块里执行六阶段匹配。
-
-    返回 `(matches, unmatched_gl, unmatched_bank)`；未匹配两边按原输入顺序返回。
-    `dynamic_greedy` 只影响阶段 3：True 每轮重算候选最少的账优先，False 按原顺序。
-    """
+) -> List[Match]:
+    """六阶段规则生成可行初始匹配。"""
     state = _BlockState(list(gl_entries), list(bank_entries))
     grouped_gl_ids, grouped_bank_ids = _one_to_one_skip_sets(state.gls, state.banks)
 
@@ -78,7 +108,7 @@ def solve_block(
             state.add_matches(_wild_gl_entries_fit_bank(
                 state.unmatched_gl(), state.unmatched_bank(), tol, vectorizer
             ))
-    return state.matches, state.unmatched_gl(), state.unmatched_bank()
+    return state.matches
 
 
 class _BlockState:

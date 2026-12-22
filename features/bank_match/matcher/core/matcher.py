@@ -12,7 +12,7 @@ matcher 只接收标准列（列名固定、日期已由 `journal_io` 解析）�
     原始银行行对齐核对金额 → 按来源分群做对方科目分析
     → 清洗为 JournalEntry / BankEntry → 按明细科目分账
     → 当前科目流水清洗 + 公司名向量化
-    → 按 (年-月, 收支方向) 分块 → `solve_block` 六阶段匹配
+    → 按 (年-月, 收支方向) 分块 → `solve_block` 选择关系组
     → 汇总该科目的 matches / unmatched_gl / unmatched_bank
 
 缺少流水的块不调用块匹配，直接将该块账全部记为未匹配；流水的月份/方向在账上没有
@@ -33,6 +33,7 @@ from features.bank_match.matcher.core.cleaner import (
     split_by_month_and_direction,
 )
 from features.bank_match.matcher.core.counterparty import transform_journal_df
+from features.bank_match.matcher.core.global_solver import MatchGroup
 from features.bank_match.matcher.utils.name_vectorizer import NameVectorizer
 
 
@@ -40,7 +41,7 @@ from features.bank_match.matcher.utils.name_vectorizer import NameVectorizer
 class ReconciliationResult:
     """一个银行存款明细科目的核对结果。"""
 
-    matches: List[tuple] = field(default_factory=list)   # (gl, [banks], method)
+    matches: List[MatchGroup] = field(default_factory=list)
     unmatched_gl: List[Any] = field(default_factory=list)
     unmatched_bank: List[Any] = field(default_factory=list)
 
@@ -69,7 +70,7 @@ class ReconciliationEngine:
         """用当前科目的银行流水核对指定明细科目。
 
         向量化器在这里拟合：语料 = 全账银行存款分录的客商 + **当前科目**银行流水
-        的交易方。随后每个 `(年, 月, 收支方向)` 块独立走六阶段匹配，不同块之间
+        的交易方。随后每个 `(年, 月, 收支方向)` 块独立选择关系，不同块之间
         不会互相占用或配对。
         """
         result = ReconciliationResult()

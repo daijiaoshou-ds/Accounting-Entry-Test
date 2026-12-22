@@ -12,10 +12,8 @@
 把文件复制进任务（`ctx.input("bank")`），页面按资料卡渲染两份；这个功能自己
 不再拼路径。硬依赖「银行流水合并」：没跑完不能起跑。
 
-现行算法见 `docs/design/bank/algorithm.md`：匹配本身是确定性的
-（1v1 → 双向聚合漏斗 → 回溯/DP → 时序兜底），AI 只在**匹配完还剩下、且程序
-给出了候选**的地方判断"是不是同一笔、还是未达账项"。因为剩下的才是真正需要
-业务判断的：金额相近但交易方不同（第三方代收付）、记错金额、跨期未达。
+匹配按科目、月份、方向分块。程序在块内选择互不重叠的 1v1、Nv1、1vM、NvM
+关系；仅合计相符的余项单列。AI 复核处理仍未匹配且有候选的流水。
 """
 
 from __future__ import annotations
@@ -31,8 +29,8 @@ from . import stages as s
 def build() -> Feature:
     return Feature(
         **contract("bank_match"),
-        description="接「银行流水合并」的规范表，按「银行存款-XX」明细科目核对："
-                    "精确/聚合/DP 匹配后，把剩余可配对项交 AI 复核（未达账项 / 指认候选）",
+        description="接「银行流水合并」的规范表，按科目、月份、收支方向选择匹配组；"
+                    "剩余候选交 AI 复核（未达账项 / 指认候选）",
         accept=(".xlsx", ".xls", ".xlsm", ".csv"),
         stages=(
             Stage(id="link", title="接入银行流水合并结果", actor="program",

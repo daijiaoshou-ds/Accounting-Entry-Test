@@ -101,6 +101,7 @@ def clean_bank(df: pd.DataFrame) -> Tuple[List[BankEntry], List[dict]]:
                 expense=_parse_amount(data.get("expense")),
                 abstract=_str_or_empty(data.get("abstract")),
                 serial_no=_str_or_empty(data.get("serial_no")),
+                currency=_str_or_empty(data.get("currency")),
             ))
         except Exception as exc:
             errors.append({"index": idx, "reason": str(exc), "raw": row.to_dict()})

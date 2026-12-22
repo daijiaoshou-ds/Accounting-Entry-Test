@@ -82,6 +82,31 @@ def _text(value: Any) -> str:
     return str(value).strip()
 
 
+# 统一核对币种：银行流水的 USD 和序时账的「美元」归同一单位；人民币 /
+# 本币与回退行统一成「本币」。未知币种保留原写法（字母转大写），不猜汇率。
+_CURRENCY_KEYS = {
+    "USD": "美元", "美元": "美元", "美金": "美元",
+    "EUR": "欧元", "欧元": "欧元",
+    "HKD": "港币", "港币": "港币", "港元": "港币",
+    "JPY": "日元", "日元": "日元",
+    "GBP": "英镑", "英镑": "英镑",
+    "AUD": "澳元", "澳元": "澳元", "澳大利亚元": "澳元",
+    "CAD": "加元", "加元": "加元", "加拿大元": "加元",
+    "SGD": "新加坡元", "新加坡元": "新加坡元", "新元": "新加坡元",
+    "CHF": "瑞士法郎", "瑞士法郎": "瑞士法郎",
+    "CNY": CURRENCY_LOCAL, "RMB": CURRENCY_LOCAL, "CNH": CURRENCY_LOCAL,
+    "人民币": CURRENCY_LOCAL, "人民币元": CURRENCY_LOCAL, "本币": CURRENCY_LOCAL,
+}
+
+
+def currency_key(value: Any) -> str:
+    text = _text(value).strip()
+    if not text:
+        return ""
+    upper = text.upper()
+    return _CURRENCY_KEYS.get(text) or _CURRENCY_KEYS.get(upper) or upper
+
+
 def _source_index(idx: Any) -> Any:
     """原始表 index 保持原值；普通 RangeIndex 的 numpy 整数转成 Python int。"""
     return int(idx) if isinstance(idx, (int,)) or hasattr(idx, "item") else idx

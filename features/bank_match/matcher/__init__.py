@@ -6,7 +6,8 @@
     matcher/core/matcher.py         编排：一份账准备一次，按明细科目与月份×方向分块
     matcher/core/counterparty.py    对方科目分析：把对方客商带到银行分录
     matcher/core/cleaner.py         标准列 → 领域条目、按科目/月份/方向分组
-    matcher/core/block_matcher.py   块内六阶段匹配（1v1 → 双向聚合 → 回溯/DP → 时序兜底）
+    matcher/core/block_matcher.py   块内初始匹配与余项统计
+    matcher/core/global_solver.py   候选生成与冲突关系选择
     matcher/core/similarity_filter.py、subset_sum.py、utils/name_vectorizer.py
                                     多候选名称择优、子集和求解、公司名向量化
 """

@@ -14,6 +14,7 @@ class BankEntry:
     expense: float                    # 支出金额
     abstract: str                     # 摘要
     serial_no: Optional[str] = None   # 流水号
+    currency: str = ""                # 原表币种，空值表示未注明
 
     @property
     def amount(self) -> float:

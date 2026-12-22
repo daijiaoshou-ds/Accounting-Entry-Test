@@ -19,6 +19,7 @@
 from __future__ import annotations
 
 import re
+from itertools import zip_longest
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 import pandas as pd
@@ -461,15 +462,21 @@ def collect(journal_frame_: pd.DataFrame, banks_results: List[Dict[str, Any]]
                 "amount": abs(float(entry.amount or 0.0)),
                 "direction": "income" if entry.is_income else "expense"}
 
+    next_relation = 0
     for result in banks_results:
         account = result["account"]
-        for gl, bank_entries, method in result["matches"]:
-            _gl_row(gl, account)
-            for bank_entry in bank_entries:
-                bank_seen.add(int(bank_entry.idx))
+        for group in result["matches"]:
+            next_relation += 1
+            for gl in group.gl:
+                _gl_row(gl, account)
+            bank_seen.update(int(row.idx) for row in group.bank)
+            # 每一侧的明细只写一次。编号关联整组，两列同排只是并列展示。
+            for gl, bank_entry in zip_longest(group.gl, group.bank):
                 match_rows.append({
-                    "account": account, "gl_idx": int(gl.idx),
-                    "bank_idx": int(bank_entry.idx), "method": str(method),
+                    "account": account, "relation_id": f"R{next_relation}",
+                    "gl_idx": gl.idx if gl is not None else None,
+                    "bank_idx": bank_entry.idx if bank_entry is not None else None,
+                    "method": group.method, "ambiguous": group.ambiguous,
                 })
         for gl in result["unmatched_gl"]:
             _gl_row(gl, account)
@@ -479,9 +486,10 @@ def collect(journal_frame_: pd.DataFrame, banks_results: List[Dict[str, Any]]
             bank_unmatched.append({"account": account, "bank_idx": int(bank_entry.idx),
                                    **_bank_row(bank_entry, account)})
 
+    matches = pd.DataFrame(match_rows, columns=["account", "relation_id", "gl_idx",
+                                                 "bank_idx", "method", "ambiguous"])
     return {
-        "matches": pd.DataFrame(match_rows,
-                                columns=["account", "gl_idx", "bank_idx", "method"]),
+        "matches": matches.astype({"gl_idx": "Int64", "bank_idx": "Int64"}),
         "unmatched_gl": pd.DataFrame(gl_unmatched, columns=["account", "gl_idx"]),
         "unmatched_bank": pd.DataFrame(bank_unmatched,
                                        columns=["account", "bank_idx", "amount", "direction"]),
