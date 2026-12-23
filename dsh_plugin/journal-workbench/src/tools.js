@@ -1,5 +1,5 @@
 /**
- * 11 个 journal_* 工具 + 一个按需加载器 journal_load。
+ * 正式线索 11 个 journal_* 工具 + 实验区 3 个 journal_lab_* 工具 + 按需加载器。
  *
  * 工具不直接全量注册到 DSH 根作用域：插件常驻的只有 journal_load，它只把指定
  * 分组的工具注册进**调用者自己的 agent scope**。否则任何会话（包括根本不碰
@@ -13,7 +13,7 @@
  * 只剩一行通用错误，而模型需要看到"表里没有这一列""取值不在 value_enum 里"
  * 这种能直接改的具体原因。
  */
-export function createTools(ops, intake) {
+export function createTools(ops, intake, lab) {
   return [
     textTool({
       name: 'journal_features',
@@ -323,6 +323,86 @@ export function createTools(ops, intake) {
         additionalProperties: false,
       },
     }, (args, agent) => ops.report(args, agent)),
+
+    textTool({
+      name: 'journal_lab_brief',
+      description: '实验区入口（只读）：返回实验目标、原始文件清单与绝对路径、可写工作目录、'
+        + '机器答案 JSON 的格式、已冻结的验收定义、最近回执，以及人工确认后沉淀的验收经验。'
+        + '原件只读；分析、写脚本、清洗口径都由你决定，不需要字段映射或固定流程。'
+        + '正式交付不是 Excel：把机器答案写到 work/ 下，再由平台验收和渲染。',
+      parameters: {
+        type: 'object',
+        properties: { lab: { type: 'string', description: '实验 id（lab_…）' } },
+        required: ['lab'], additionalProperties: false,
+      },
+    }, async (args, agent) => {
+      if (!lab) throw new Error('实验区模块未加载')
+      return JSON.stringify(await lab.brief(agent, args))
+    }),
+
+    textTool({
+      name: 'journal_lab_acceptance',
+      description: '由你定义这次“什么叫合格”，平台冻结后执行：提交验收标题、范围、若干准则。'
+        + 'method=check 的自动检查必须有 checker_path 指向 work/ 下的 Python 脚本；'
+        + 'method=review 的是不能自动验证、必须留给人判断的准则，平台不会假装通过。'
+        + 'severity=error 未通过则阻断；warning 未通过只形成提示。验收定义一旦登记不可改写，'
+        + '后续提交都按它判；不要在验收脚本里硬编码答案，也不要既当考生又放宽考卷。'
+        + '检查脚本环境变量：LAB_ANSWER_PATH 指向本次答案快照；LAB_LAB_DIR、LAB_WORK_DIR、'
+        + 'LAB_ACCEPTANCE_DIR、LAB_SOURCE_DIR 给实验路径；LAB_CHECK_RESULT 指定必须写出的结果 JSON。'
+        + '结果格式 {"results":{"准则id":{"ok":true,"detail":"说明","samples":["定位到行的证据"]}}}。'
+        + '脚本只读原件与答案，向 LAB_CHECK_RESULT 写结果，不要改答案或原件。',
+      parameters: {
+        type: 'object',
+        properties: {
+          lab: { type: 'string' },
+          title: { type: 'string', description: '这次验收定义的标题' },
+          scope: { type: 'string', description: '验收覆盖的对象、期间或口径' },
+          notes: { type: 'string', description: '标准来源、取舍与说明' },
+          checker_path: { type: 'string', description: 'work/ 下的自动检查脚本相对路径，如 work/check.py' },
+          criteria: {
+            type: 'array', description: '至少一条；由 AI 根据本实验目标制定',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string', description: '本验收定义内唯一的稳定 id' },
+                statement: { type: 'string', description: '可阅读、可判断的验收要求' },
+                method: { type: 'string', enum: ['check', 'review'] },
+                severity: { type: 'string', enum: ['error', 'warning'] },
+              },
+              required: ['id', 'statement', 'method'], additionalProperties: false,
+            },
+          },
+        },
+        required: ['lab', 'title', 'criteria'], additionalProperties: false,
+      },
+    }, async (args, agent) => {
+      if (!lab) throw new Error('实验区模块未加载')
+      return JSON.stringify(await lab.registerAcceptance(agent, args))
+    }),
+
+    textTool({
+      name: 'journal_lab_submit',
+      description: '交机器答案并触发平台验收、程序渲染。answer_path 是 work/ 下的 JSON，'
+        + '不是 Excel。答案包含 title、summary、可选 findings/assumptions/limitations 和 tables '
+        + '（每表有 columns:[{key,label,type}] 与 rows:[对象]，每行显式含所有列 key）。'
+        + '平台先快照答案、校验结构、对原件算哈希，再运行冻结的验收脚本；'
+        + '返回 receipt：status=accepted / accepted_with_warnings / needs_review / rejected，'
+        + '逐条 outcome、detail、samples 定位问题。被驳回或待复核时可修正答案再交，形成新版本；'
+        + '验收定义和原件快照不能被答案改写。通过或仅待人工复核时，平台会自动渲染落盘 xlsx，'
+        + '不需要你自己造/回读 Excel；重点放在把答案做对。',
+      parameters: {
+        type: 'object',
+        properties: {
+          lab: { type: 'string' },
+          answer_path: { type: 'string', description: 'work/ 下的答案 JSON 相对路径，如 work/answer.json' },
+          note: { type: 'string', description: '本次提交改了什么或为什么，可选' },
+        },
+        required: ['lab', 'answer_path'], additionalProperties: false,
+      },
+    }, async (args, agent) => {
+      if (!lab) throw new Error('实验区模块未加载')
+      return JSON.stringify(await lab.submit(agent, args))
+    }),
   ]
 }
 
@@ -335,6 +415,7 @@ export function createTools(ops, intake) {
  */
 const TOOL_GROUPS = {
   intake: ['journal_intake_brief', 'journal_intake_rescan', 'journal_intake_submit'],
+  lab: ['journal_lab_brief', 'journal_lab_acceptance', 'journal_lab_submit'],
   review: [
     'journal_next', 'journal_todos', 'journal_submit', 'journal_report',
     'journal_lessons', 'journal_features',
@@ -357,8 +438,8 @@ const TOOL_GROUPS = {
  * 加载结果文本可能丢掉（模型没照做/会话重建），所以返回里明确提醒：工具仅在
  * 当前会话有效，之后调用若报未知工具，再调 journal_load 即可。
  */
-export function createToolLoader(ops, intake) {
-  const allTools = createTools(ops, intake)
+export function createToolLoader(ops, intake, lab) {
+  const allTools = createTools(ops, intake, lab)
   const byName = new Map(allTools.map((tool) => [tool.name, tool]))
   const groups = { ...TOOL_GROUPS, all: allTools.map((tool) => tool.name) }
   const loaded = new Map()
@@ -379,19 +460,20 @@ export function createToolLoader(ops, intake) {
   const loader = textTool({
     name: 'journal_load',
     description: '会计分录工作台加载器：要把资料交给审计工作台配置（AI 上传）、读表起功能、'
-      + '看进度/待办、复核或汇报时，先调用本工具加载对应的 journal_* 工具。'
+      + '看进度/待办、复核或汇报，或在实验区交答案时，先调用本工具加载对应的 journal_* 工具。'
       + '加载前其他 journal_* 工具不在工具列表里；工具只加载到当前会话。',
     parameters: {
       type: 'object',
       properties: {
         group: {
           type: 'string',
-          enum: ['all', 'intake', 'review', 'workflow'],
+          enum: ['all', 'intake', 'review', 'workflow', 'lab'],
           description: '要加载哪一组，默认 all。'
             + 'intake＝AI 上传字段方案（journal_intake_brief、journal_intake_rescan、journal_intake_submit）；'
             + 'review＝复核会话（journal_next、journal_todos、journal_submit、journal_report、journal_lessons、journal_features）；'
             + 'workflow＝从读表、起功能到复核汇报的完整操作（除 intake 外的 8 个）；'
-            + 'all＝全部 11 个。',
+            + 'lab＝通用实验区（journal_lab_brief、journal_lab_acceptance、journal_lab_submit）；'
+            + 'all＝全部 14 个。',
         },
       },
       additionalProperties: false,

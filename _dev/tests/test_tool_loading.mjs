@@ -2,10 +2,10 @@
  * journal 工具按需加载的测试（对应 Excel Use 的 xl_load 模式）。
  *
  * 钉住的事：
- *   ① 只有 journal_load 常驻根工具表，11 个 journal_* 不默认全量注册；
+ *   ① 只有 journal_load 常驻根工具表，14 个 journal_*（含实验区 3 个）不默认全量注册；
  *   ② 加载只注册进调用者自己的 agent scope，别的 agent 看不到、拿不到；
- *   ③ 分组正确：intake 只给三个上传工具、review 只给复核所需六个、workflow 八个；
- *   ④ 同 agent 重复调用/交叉分组不重复注册，缺的只补一次；all 最终十一个齐全；
+ *   ③ 分组正确：intake 三个上传工具、review 六个、workflow 八个、lab 三个实验工具；
+ *   ④ 同 agent 重复调用/交叉分组不重复注册，缺的只补一次；all 最终十四个齐全；
  *   ⑤ agent 销毁可 forget、插件卸载可 disposeAll，之后还能重新加载；
  *   ⑥ 某个工具注册失败不拖垮其余，也不把它记成已加载（可重试）；
  *   ⑦ 非法分组/没有 agent 工具注册能力返回明确的失败文本；
@@ -22,8 +22,10 @@ const ALL_NAMES = [
   'journal_features', 'journal_inspect', 'journal_intake_brief', 'journal_intake_rescan',
   'journal_intake_submit', 'journal_start', 'journal_next', 'journal_todos',
   'journal_lessons', 'journal_submit', 'journal_report',
+  'journal_lab_brief', 'journal_lab_acceptance', 'journal_lab_submit',
 ]
 const INTAKE = ['journal_intake_brief', 'journal_intake_rescan', 'journal_intake_submit']
+const LAB = ['journal_lab_brief', 'journal_lab_acceptance', 'journal_lab_submit']
 const REVIEW = [
   'journal_next', 'journal_todos', 'journal_submit', 'journal_report',
   'journal_lessons', 'journal_features',
@@ -71,15 +73,15 @@ const wire = (tool) => JSON.stringify({ name: tool.name, description: tool.descr
 
 // ── ① / ⑧ 工具目录与大小 ──────────────────────────────────────────────────
 const allTools = createTools(ops, intake)
-check(allTools.length === 11 && ALL_NAMES.every((name) => allTools.some((t) => t.name === name)),
-  `createTools 应产出全部 11 个实现，实际 ${allTools.map((t) => t.name)}`)
+check(allTools.length === 14 && ALL_NAMES.every((name) => allTools.some((t) => t.name === name)),
+  `createTools 应产出全部 14 个实现，实际 ${allTools.map((t) => t.name)}`)
 const allWireChars = allTools.reduce((sum, tool) => sum + wire(tool).length, 0)
 
 const toolset = createToolLoader(ops, intake)
 const { loader } = toolset
 check(loader.name === 'journal_load', `常驻加载器应叫 journal_load，实际 ${loader.name}`)
 const loaderSchema = loader.parameters
-check(loaderSchema?.properties?.group?.enum?.join(',') === 'all,intake,review,workflow',
+check(loaderSchema?.properties?.group?.enum?.join(',') === 'all,intake,review,workflow,lab',
   `group 枚举不对：${JSON.stringify(loaderSchema)}`)
 check(!loaderSchema?.required?.includes('group'), 'group 应可省略（默认 all）')
 const loaderWireChars = wire(loader).length
@@ -139,19 +141,19 @@ check(a.registry.has('journal_intake_brief') === false, 'workflow 不该顺带�
 // ── ④ all 补齐全部，之后幂等 ─────────────────────────────────────────────
 out = await loader.execute({}, { agent: a.agent })
 check(a.registry.size === ALL_NAMES.length && ALL_NAMES.every((name) => a.registry.has(name)),
-  `A 加载 all 后应十一个齐全，实际 ${[...a.registry.keys()]}`)
-check(a.registrations() === beforeWorkflow + 5,
-  `A 加载 all 应只再补 intake 三个，实际累计 ${a.registrations()}`)
+  `A 加载 all 后应十四个齐全，实际 ${[...a.registry.keys()]}`)
+check(a.registrations() === beforeWorkflow + 8,
+  `A 加载 all 应只再补 intake 三个 + lab 三个，实际累计 ${a.registrations()}`)
 const afterAll = a.registrations()
 out = await loader.execute({ group: 'all' }, { agent: a.agent })
 check(a.registrations() === afterAll && out.includes('此前已加载'),
   '全部加载后再调 all 应直接返回，不该重复注册')
 
-// B 从 intake 扩到 all：补另外八个
+// B 从 intake 扩到 all：补另外十一个（workflow 八个 + lab 三个）
 const beforeBAll = b.registrations()
 await loader.execute({ group: 'all' }, { agent: b.agent })
-check(b.registrations() === beforeBAll + 8 && b.registry.size === ALL_NAMES.length,
-  `B 从 intake 扩到 all 应补八个，实际新增 ${b.registrations() - beforeBAll}`)
+check(b.registrations() === beforeBAll + 11 && b.registry.size === ALL_NAMES.length,
+  `B 从 intake 扩到 all 应补十一个，实际新增 ${b.registrations() - beforeBAll}`)
 
 // ── ⑦ 非法分组 / 没有可注册工具的 agent ─────────────────────────────────
 const badGroup = await loader.execute({ group: '__proto__' }, { agent: a.agent })
@@ -203,4 +205,4 @@ if (failures.length) {
   process.exit(1)
 }
 console.log(`✅ journal 工具按需加载：常驻仅 journal_load（${loaderWireChars} 字，全量 ${allWireChars} 字）；`
-  + 'intake=3 / review=6 / workflow=8 / all=11；agent 隔离、幂等、遗忘与回收、单点注册失败可重试')
+  + 'intake=3 / review=6 / workflow=8 / lab=3 / all=14；agent 隔离、幂等、遗忘与回收、单点注册失败可重试')

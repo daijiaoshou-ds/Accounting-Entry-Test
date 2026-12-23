@@ -44,10 +44,10 @@ const MIME = {
  * 安全边界只有一条：**不信任浏览器传来的路径**。下载只认 `state.json` 里登记过的
  * 产物（`resolveDownload`），上传只写进当前工作区的 `<ws>/uploads/`。
  */
-export function registerRoutes(ctx, { ops, settings, env, tasks, preview, intake }) {
+export function registerRoutes(ctx, { ops, settings, env, tasks, preview, intake, lab }) {
   const server = ctx.get('webServer')
   if (!server || typeof server.register !== 'function') return () => {}
-  const deps = { ops, settings, env, tasks, preview, intake }
+  const deps = { ops, settings, env, tasks, preview, intake, lab }
   return server.register({
     kind: 'prefix',
     path: ROUTE,
@@ -95,7 +95,7 @@ async function toNode(res, response) {
   res.end(body)
 }
 
-async function handle(ctx, { ops, settings, env, tasks, preview, intake }, request) {
+async function handle(ctx, { ops, settings, env, tasks, preview, intake, lab }, request) {
   const url = new URL(request.url, 'http://dsh.local')
   const route = url.pathname.slice(ROUTE.length).replace(/\/+$/, '') || '/'
   const method = (request.method || 'GET').toUpperCase()
@@ -172,6 +172,34 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake }, reque
       return json({ ok: true, pending: list })
     }
 
+    // ── 实验区：独立于 task.json / 正式复核的通用 AI 任务 ──
+    if (method === 'GET' && route === '/lab/list') {
+      return json({ ok: true, ...(await lab.list(agent)) })
+    }
+    if (method === 'GET' && route === '/lab/view') {
+      return json({ ok: true, lab: await lab.view(agent, param(url, 'id')) })
+    }
+    if (method === 'GET' && route === '/lab/library') {
+      return json({ ok: true, ...(await lab.library(agent)) })
+    }
+    if (method === 'GET' && route === '/lab/download') {
+      const kind = url.searchParams.get('kind') || 'render'
+      const id = param(url, 'lab')
+      const hit = kind === 'lesson-checker'
+        ? await lab.fileRaw(agent, id, 'lesson-checker', { file: url.searchParams.get('file') || '' })
+        : await lab.download(agent, { lab: id, submission: param(url, 'submission'), kind })
+      const data = readFileSync(hit.path)
+      return new Response(data, {
+        headers: {
+          'content-type': hit.type || 'application/octet-stream',
+          'content-length': String(data.length),
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(hit.filename)}`,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        },
+      })
+    }
+
     if (method === 'GET' && route === '/download') {
       const hit = await ops.resolveDownload(
         { job_id: param(url, 'id'), key: param(url, 'key') },
@@ -209,6 +237,12 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake }, reque
     // 上传的 body 是文件字节，不能当 JSON 解析：先分流再读体
     if (method === 'POST' && route === '/upload') {
       return json(await upload(request, settings, url, agent, intake))
+    }
+    if (method === 'POST' && route === '/lab/upload') {
+      const raw = Buffer.from(await request.arrayBuffer())
+      return json(await lab.addSource(agent, {
+        lab: url.searchParams.get('lab'), name: url.searchParams.get('name'), data: raw,
+      }))
     }
 
     if (method === 'POST') {
@@ -299,6 +333,10 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake }, reque
       if (route === '/intake/cancel') {
         return json({ ok: true, ...(await intake.cancel(who, payload)) })
       }
+      if (route === '/lab/create') return json({ ok: true, lab: await lab.create(who, payload) })
+      if (route === '/lab/delete') return json(await lab.remove(who, payload.lab || payload.id))
+      if (route === '/lab/promote') return json(await lab.promote(who, payload))
+      if (route === '/lab/lesson-delete') return json(await lab.deleteLesson(who, payload.lesson || payload.id))
       if (route === '/tasks/delete') {
         return json({ ok: true, removed: await tasks.remove(who, payload.id) })
       }

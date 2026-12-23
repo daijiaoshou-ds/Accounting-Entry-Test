@@ -1,6 +1,7 @@
 import { registerRoutes } from './src/http.js'
 import { createEnv } from './src/env.js'
 import { createIntake } from './src/intake.js'
+import { createLab } from './src/lab.js'
 import { createNotifier } from './src/notify.js'
 import { createOps } from './src/ops.js'
 import { createPreview } from './src/preview.js'
@@ -44,12 +45,13 @@ export function apply(ctx, config) {
   // AI 上传：批次/草稿状态机 + 工具后端（只写 uploads/<batch>/.intake.json）
   const intake = createIntake({ settings, notify: notifier, tasks })
   const env = createEnv({ settings })
+  const lab = createLab({ settings })
   // 结果页的表格预览：产物 → 文字矩阵，按文件缓存；跑完不用下载也能看内容
   const preview = createPreview({ ops, settings })
 
   // 根上只常驻 journal_load 一个加载器：它按调用者把所需分组的 journal_* 工具
   // 注册进那个 agent 自己的 scope（别的会话看不见），避免全量 schema 每轮注入。
-  const toolset = createToolLoader(ops, intake)
+  const toolset = createToolLoader(ops, intake, lab)
   ctx.on('agent/disposed', ({ agent }) => toolset.forget(agent))
   ctx.effect(() => {
     const disposeLoader = ctx.tools.register(toolset.loader)
@@ -59,7 +61,7 @@ export function apply(ctx, config) {
     }
   }, 'journal-workbench: tools')
 
-  installRoutes(ctx, { ops, settings, env, tasks, preview, intake })
+  installRoutes(ctx, { ops, settings, env, tasks, preview, intake, lab })
 
   ctx.effect(() => () => runner.dispose(), 'journal-workbench: runner')
 }

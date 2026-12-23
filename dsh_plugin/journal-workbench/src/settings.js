@@ -161,6 +161,9 @@ export function makeSettings(ctx, config) {
   const autoWake = cfg.autoWake === true
 
   const reviewPreset = pickString(cfg.reviewPreset) || DEFAULT_REVIEW_PRESET
+  const labCheckTimeoutMs = Number(cfg.labCheckTimeoutMs) > 0
+    ? Math.min(30 * 60 * 1000, Math.max(1000, Math.floor(Number(cfg.labCheckTimeoutMs))))
+    : 180_000
 
   // 打包版：引擎随插件走，用户目录里那才是项目根（venv / 模型 / 任务都在这儿）
   const bundledRepo = syncBundledEngine()
@@ -216,7 +219,9 @@ export function makeSettings(ctx, config) {
     return fixedJobs || join(repo, '_storage_jobs')
   }
 
-  return { repoFor, pythonFor, venvFor, jobsFor, timeoutMs, reviewLimit, autoWake, reviewPreset }
+  return {
+    repoFor, pythonFor, venvFor, jobsFor, timeoutMs, reviewLimit, autoWake, reviewPreset, labCheckTimeoutMs,
+  }
 }
 
 /**
