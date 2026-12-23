@@ -1,0 +1,203 @@
+import { createCustomModeTools } from './tools.js'
+
+/** 第六个 DSH agent preset 的身份。工作台 bundle 声明它，本模块把它接到实验账本。 */
+export const CUSTOM_PRESET_ID = 'custom'
+export const CUSTOM_PRESET_NAME = '定制模式'
+
+const MAX_SOURCE_BYTES = 128 * 1024 * 1024
+const MAX_GOAL_CHARS = 12_000
+
+function clip(value, max = 400) {
+  const text = String(value ?? '')
+  return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+/** 从一段自然语言目标里取一个能放进列表的短标题；完整原话另存 goal，不改写。 */
+export function customTitleFromGoal(text) {
+  const oneLine = String(text || '').replace(/\s+/g, ' ').trim()
+  if (!oneLine) return '定制实验'
+  const chars = [...oneLine]
+  return chars.length > 36 ? `${chars.slice(0, 36).join('')}…` : oneLine
+}
+
+/**
+ * 只取用户真正发来的消息。运行上下文注入、目标驱动的续跑消息不是用户资料。
+ * 文件块与图片块保留 DSH 给的不可变附件 id；正文只取 text，不把附件元数据当目标。
+ */
+export function readUserInputs(messages) {
+  const texts = []
+  const files = []
+  for (const message of Array.isArray(messages) ? messages : []) {
+    if (!message || message.role !== 'user') continue
+    if (message.source?.kind && message.source.kind !== 'user') continue
+    const content = Array.isArray(message.content) ? message.content : []
+    for (const block of content) {
+      if (!block || typeof block !== 'object') continue
+      if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
+        texts.push(block.text)
+      } else if (block.type === 'file' && block.attachment?.attachmentId) {
+        files.push({
+          kind: 'file', ref: block.attachment, message_id: String(message.id || ''),
+          name: block.attachment.name || `附件-${block.attachment.attachmentId}`,
+        })
+      } else if (block.type === 'image' && block.attachment?.attachmentId) {
+        files.push({
+          kind: 'image', ref: block.attachment, message_id: String(message.id || ''),
+          name: block.attachment.name || '',
+        })
+      }
+    }
+  }
+  return { text: texts.join('\n').trim(), files }
+}
+
+function imageExtension(mediaType) {
+  return ({ 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' })[mediaType] || 'img'
+}
+
+async function readAttachment(attachments, item) {
+  if (!attachments) throw new Error('DSH 附件服务不可用')
+  if (item.kind === 'file') {
+    if (typeof attachments.readFileStream !== 'function') throw new Error('附件服务不支持读取文件')
+    const chunks = []
+    let bytes = 0
+    for await (const chunk of attachments.readFileStream(item.ref)) {
+      const buf = Buffer.from(chunk)
+      bytes += buf.length
+      if (bytes > MAX_SOURCE_BYTES) throw new Error('单个附件超过 128MB')
+      chunks.push(buf)
+    }
+    return Buffer.concat(chunks)
+  }
+  if (typeof attachments.readImage !== 'function') throw new Error('附件服务不支持读取图片')
+  const stored = await attachments.readImage(item.ref)
+  if (!stored?.data) throw new Error('附件服务没有返回图片字节')
+  const buf = Buffer.from(stored.data)
+  if (buf.length > MAX_SOURCE_BYTES) throw new Error('单个附件超过 128MB')
+  return buf
+}
+
+/**
+ * 定制模式的 Host 侧接线。
+ *
+ * - preset 本身只负责该模式的提示词与常规文件/命令能力；实验工具在这里按
+ *   agent 自动挂载，只在预设为 custom 的会话里出现。
+ * - 首个用户回合进入模型前，平台先建实验并绑定 session id；原生文件/图片附件
+ *   按原始字节收进 lab store。模型忘调工具，账也已经落下。
+ * - 后续用户补充资料仍归同一实验；一旦验收定义冻结，实验账本拒绝追加，并把
+ *   没留存成功的附件原因显示在 brief/工作台上，不悄悄漏掉。
+ */
+export function createCustomMode({ ctx, lab }) {
+  if (!lab) throw new Error('createCustomMode 需要实验账本')
+  const mounted = new Map()
+
+  function isCustomAgent(agent) {
+    if (!agent) return false
+    const registry = ctx.get?.('agentPresets')
+    try {
+      if (registry?.composedPreset?.(agent.ctx) === CUSTOM_PRESET_ID) return true
+    } catch { /* 尚未绑定或注册表未加载时看会话头 */ }
+    try {
+      if (registry?.presetForSession?.(agent.session) === CUSTOM_PRESET_ID) return true
+    } catch { /* 无 session 的测试替身 */ }
+    return agent.session?.header?.agentPreset === CUSTOM_PRESET_ID
+  }
+
+  async function ingest(agent, messages) {
+    const inputs = readUserInputs(messages)
+    let bound = await lab.findBySession(agent)
+    if (!bound) {
+      bound = await lab.openForSession(agent, {
+        sessionId: String(agent.id),
+        preset: CUSTOM_PRESET_ID,
+        goal: inputs.text.slice(0, MAX_GOAL_CHARS),
+        name: customTitleFromGoal(inputs.text),
+      })
+    }
+    if (!inputs.files.length) return
+    const attachments = ctx.get?.('attachments')
+    for (const item of inputs.files) {
+      const { ref } = item
+      const name = item.name || `图片-${String(ref.attachmentId).slice(-8)}.${imageExtension(ref.mediaType)}`
+      const origin = {
+        session_id: String(agent.id), message_id: item.message_id,
+        attachment_id: String(ref.attachmentId), original_name: String(ref.name || name),
+        kind: item.kind,
+      }
+      try {
+        const data = await readAttachment(attachments, item)
+        if (!data.length) throw new Error('附件是空的（0 字节）')
+        await lab.addSource(agent, {
+          lab: bound.id, name, data, origin, uniqueName: true,
+        })
+      } catch (error) {
+        await lab.recordInputIssue(agent, String(agent.id), `附件「${name}」未写入原件快照：${error?.message || String(error)}`)
+      }
+    }
+  }
+
+  async function preStep(agent, payload, next) {
+    try {
+      await ingest(agent, payload?.messages || [])
+    } catch (error) {
+      // 实验账本建不出来时不要假装工作已经落盘：阻断这一回合并说明原因。
+      throw new Error(`定制模式没能建立实验记录：${error?.message || String(error)}`)
+    }
+    return next()
+  }
+
+  function attach(agent) {
+    if (!isCustomAgent(agent) || mounted.has(agent)) return false
+    if (!agent?.ctx?.tools || typeof agent.ctx.tools.register !== 'function') {
+      throw new Error('定制模式收到的 Agent 没有可注册工具的上下文')
+    }
+    const disposers = []
+    try {
+      // 旧实验区的 journal_load 是面向标准会话的加载器，不适用于已经自动绑定
+      // 专属工具的定制模式；在当前 agent 层遮掉，避免模型再走“先加载”。
+      if (typeof agent.ctx.tools.restrict === 'function') {
+        try {
+          const lift = agent.ctx.tools.restrict({ deny: ['journal_load'] })
+          if (typeof lift === 'function') disposers.push(lift)
+        } catch {
+          // 没有挂旧加载器（例如只装本插件的裁剪环境）就无需遮；不能因此挡住定制模式。
+        }
+      }
+      for (const tool of createCustomModeTools(lab)) {
+        const dispose = agent.ctx.tools.register(tool)
+        if (typeof dispose === 'function') disposers.push(dispose)
+      }
+      const offStep = agent.ctx.on?.('agent/pre-step', (payload, next) => preStep(agent, payload, next))
+      if (typeof offStep === 'function') disposers.push(offStep)
+    } catch (error) {
+      for (const dispose of disposers.reverse()) {
+        try { dispose() } catch { /* 挂载失败时尽力回滚 */ }
+      }
+      throw new Error(`定制模式工具挂载失败：${error?.message || String(error)}`)
+    }
+    mounted.set(agent, { disposers })
+    return true
+  }
+
+  function unmount(agent) {
+    const hit = mounted.get(agent)
+    if (!hit) return
+    mounted.delete(agent)
+    for (const dispose of hit.disposers.reverse()) {
+      try { dispose() } catch { /* agent scope 可能已经先回收 */ }
+    }
+  }
+
+  const offCreated = ctx.on('agent/created', ({ agent }) => { attach(agent) })
+  const offDisposed = ctx.on('agent/disposed', ({ agent }) => { unmount(agent) })
+
+  return {
+    attach, unmount, preStep, isCustomAgent,
+    toolsFor() { return createCustomModeTools(lab) },
+    dispose() {
+      for (const agent of [...mounted.keys()]) unmount(agent)
+      if (typeof offCreated === 'function') offCreated()
+      if (typeof offDisposed === 'function') offDisposed()
+    },
+  }
+}

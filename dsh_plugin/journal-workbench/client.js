@@ -912,7 +912,7 @@ window.__ModuleLoader__.load({
             body: file,
           }).then(read)
         },
-        /** 实验区原件：任意文件按原始字节上传，不带类型、表头或映射。 */
+        /** 旧实验入口的 HTTP 上传兼容：任意文件按原始字节；定制模式由 Host 从会话附件自动留存。 */
         labUpload(file, labId) {
           return fetch(`${API}/lab/upload${qs({
             name: file.name, lab: labId, sid: getSessionId(),
@@ -2211,7 +2211,7 @@ window.__ModuleLoader__.load({
   font-size:12.5px;color:var(--jw-dim);white-space:nowrap;overflow:hidden;
   text-overflow:ellipsis;min-width:0}
 
-/* ── 实验区：与固定资料/功能卡片分开的一套冷色实验台 ── */
+/* ── 定制实验：与固定资料/功能卡片分开的一套冷色实验台 ── */
 .jw-lab{overflow:auto;background:
   radial-gradient(1100px 380px at 8% -8%,color-mix(in srgb,#6366f1 11%,transparent),transparent 68%),
   var(--dsw-alias-bg-base)}
@@ -2262,14 +2262,6 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
 .jw-lab-goal{font-size:14px;line-height:1.8;white-space:pre-wrap;margin:0}
 .jw-lab-empty{padding:20px;text-align:center;border:1px dashed var(--jw-line-strong);border-radius:13px;
   color:var(--jw-dim);font-size:12.5px;line-height:1.8;background:var(--jw-sunken)}
-.jw-lab-form{display:grid;gap:13px}
-.jw-lab-field{display:grid;gap:6px}
-.jw-lab-field>span{font-size:12px;font-weight:600;color:var(--jw-dim)}
-.jw-lab-field .jw-input,.jw-lab-field .jw-textarea{width:100%;box-sizing:border-box;font:inherit;font-size:13.5px}
-.jw-lab-field .jw-textarea{min-height:118px;resize:vertical;line-height:1.7;padding:10px 12px}
-.jw-lab-prompt{font:12px/1.75 var(--ds-font-family-code,ui-monospace,monospace);white-space:pre-wrap;
-  background:var(--jw-sunken);border:1px solid var(--jw-line);border-radius:11px;padding:13px 15px;
-  max-height:260px;overflow:auto;margin:9px 0 0;user-select:text}
 .jw-lab-path{font:11.5px/1.6 var(--ds-font-family-code,ui-monospace,monospace);color:var(--jw-dim);
   word-break:break-all;background:var(--jw-sunken);padding:7px 9px;border-radius:8px}
 .jw-lab-source{display:flex;gap:9px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--jw-line)}
@@ -2278,9 +2270,10 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
   align-items:center;justify-content:center;flex:none;color:var(--jw-dim)}
 .jw-lab-source-name{font-size:13px;font-weight:560;word-break:break-all}
 .jw-lab-source-meta{font-size:11px;color:var(--jw-dim);margin-top:2px;word-break:break-all}
-.jw-lab-upload{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:13px}
 .jw-lab-drop{padding:12px 14px;border:1px dashed color-mix(in srgb,#6366f1 35%,var(--jw-line));border-radius:11px;
   background:color-mix(in srgb,#6366f1 4%,transparent);font-size:12.5px;color:var(--jw-dim);line-height:1.7}
+.jw-lab-critical{padding:8px 0;border-top:1px solid var(--jw-line)}
+.jw-lab-critical:first-of-type{margin-top:9px}
 .jw-lab-status{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 9px;
   font-size:11.5px;font-weight:600;white-space:nowrap;background:var(--jw-sunken);color:var(--jw-dim)}
 .jw-lab-status.good{color:var(--jw-good);background:var(--jw-good-soft)}
@@ -2303,7 +2296,6 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
 .jw-lab-lesson+.jw-lab-lesson{margin-top:8px}
 .jw-lab-lesson p{margin:4px 0 0;font-size:12.5px;line-height:1.7;color:var(--jw-dim)}
 .jw-lab-inline{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap}
-.jw-lab-copy{max-width:100%;font-size:12px;overflow-wrap:anywhere}
 @media(max-width:780px){.jw-lab-hero{grid-template-columns:1fr;padding:23px 20px}.jw-lab-hero h1{font-size:23px}
   .jw-lab-wrap{padding:16px 13px 42px}.jw-lab-panel{padding:16px}.jw-lab-crit{grid-template-columns:1fr}}
 `
@@ -5722,10 +5714,11 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       ].filter(Boolean).join(' · ')
     }
 
-    // ── 实验区：AI 只交机器答案；平台冻结验收、执行回执、程序渲染 ──────────
+    // ── 定制实验：定制模式会话自动落盘；AI 交机器答案，平台冻结验收、执行回执、程序渲染 ──
 
     const LAB_STATUS = {
       draft: ['草稿', ''],
+      in_progress: ['已接单 · 待提交', 'brand'],
       acceptance_set: ['验收已冻结', 'brand'],
       accepted: ['已验收', 'good'],
       accepted_with_warnings: ['通过·有提示', 'warn'],
@@ -5744,19 +5737,7 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       return h('span', { className: `jw-lab-status${tone ? ` ${tone}` : ''}` }, label)
     }
 
-    /** 让人复制给 DSH 会话里 AI 的启动语：只给目标、位置和可用基础设施，不规定方法。 */
-    function buildLabPrompt(lab) {
-      return [
-        `审计工作台的实验区里有一个实验「${lab.name}」（实验 id：${lab.id}）。`,
-        `目标：${lab.goal}`,
-        '',
-        '请先调用 journal_load(group="lab") 加载实验区工具，再用 journal_lab_brief 获取原始文件、工作目录和当前状态。',
-        '原始资料都在 brief 里，格式可能很脏、也可能只是相关资料的一部分：请自己看实际内容、自己决定口径、清洗、工具和分析步骤，不要套固定字段或流程。',
-        '正式交答案之前，先按目标和实际资料自行制定本次验收标准，调用 journal_lab_acceptance 冻结；能自动验证的写成 work/ 下的检查脚本，不能自动验证的用 review 明确留给人。',
-        '分析完成后把机器可读的答案 JSON 写到工作目录，调用 journal_lab_submit 提交。不要自己制作最终 Excel：平台验收后会用程序渲染，你不需要回读版式；按回执修正实质答案即可。',
-        '证据不足的候选不要写成确认；最终把核对了什么、哪些还不能确认、交付文件在哪告诉用户。',
-      ].join('\n')
-    }
+    const labOrigin = (lab) => lab.origin === 'custom' ? '定制模式会话' : '旧版工作台实验'
 
     function LabSpace({ api, onJournal }) {
       const [labs, setLabs] = useState([])
@@ -5767,10 +5748,6 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       const [busy, setBusy] = useState('')
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
-      const [creating, setCreating] = useState(false)
-      const [name, setName] = useState('')
-      const [goal, setGoal] = useState('')
-      const fileRef = useRef(null)
 
       const loadList = useCallback(async () => {
         try {
@@ -5794,7 +5771,11 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
         }
       }, [api])
 
-      useEffect(() => { loadList() }, [loadList])
+      useEffect(() => {
+        loadList()
+        const timer = window.setInterval(() => { loadList() }, 4000)
+        return () => window.clearInterval(timer)
+      }, [loadList])
       useEffect(() => {
         setDetail(null)
         if (!selectedId) return undefined
@@ -5807,45 +5788,6 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
         setBusy(label)
         setError('')
         try { await fn() } catch (caught) { setError(caught.message) } finally { setBusy('') }
-      }
-
-      const createLab = () => run('create', async () => {
-        const data = await api.post('/lab/create', { name, goal })
-        setName('')
-        setGoal('')
-        setCreating(false)
-        await loadList()
-        setSelectedId(data.lab.id)
-        setNotice('实验已建好。先放资料，再把提示词交给 AI。')
-      })
-
-      const uploadFiles = async (event) => {
-        const files = Array.from(event.target.files || [])
-        event.target.value = ''
-        if (!files.length || !selectedId) return
-        await run('upload', async () => {
-          let done = 0
-          try {
-            for (const file of files) {
-              await api.labUpload(file, selectedId)
-              done += 1
-            }
-            setNotice(`已留存 ${done} 份原件；原始字节未被改写。`)
-          } finally {
-            await loadDetail(selectedId)
-            await loadList()
-          }
-        })
-      }
-
-      const copyPrompt = async (text) => {
-        setError('')
-        try {
-          await navigator.clipboard.writeText(text)
-          setNotice('提示词已复制。切到 DSH 会话发给 AI；实验不绑死某一个会话。')
-        } catch {
-          setNotice('浏览器未允许写剪贴板：请直接选中下方提示词复制。')
-        }
       }
 
       const removeLab = (id) => {
@@ -5862,7 +5804,7 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       const promote = (criterionId) => run(`promote:${criterionId}`, async () => {
         const data = await api.post('/lab/promote', {
           lab: selectedId, criterion_id: criterionId,
-          note: '由人工在实验区确认：这条验收要求值得被后续任务参考。',
+          note: '由人工在定制实验里确认：这条验收要求值得被后续任务参考。',
         })
         await loadDetail(selectedId)
         await loadList()
@@ -5882,11 +5824,11 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
         h('div', { className: 'jw-head-brand' },
           h('span', { className: 'jw-mark', 'aria-hidden': 'true' }, h(Icon, { name: 'sparkle', size: 15 })),
           h('h2', { className: 'jw-title' }, '审计工作台'),
-          h('span', { className: 'jw-lab-badge' }, '实验区 · Lab')),
+          h('span', { className: 'jw-lab-badge' }, '定制模式 · Custom')),
         h('span', { className: 'jw-spacer' }),
         h('div', { className: 'jw-mode-nav' },
           h('button', { className: 'jw-mode-btn', onClick: onJournal }, h(Icon, { name: 'table', size: 13 }), '正式工作区'),
-          h('button', { className: 'jw-mode-btn lab on', 'aria-current': 'page' }, h(Icon, { name: 'sparkle', size: 13 }), '实验区')),
+          h('button', { className: 'jw-mode-btn lab on', 'aria-current': 'page' }, h(Icon, { name: 'sparkle', size: 13 }), '定制实验')),
         h('button', {
           className: 'jw-btn jw-btn-ghost jw-btn-icon', title: '刷新实验', 'aria-label': '刷新实验',
           onClick: () => { loadList(); if (selectedId) loadDetail(selectedId) },
@@ -5896,26 +5838,27 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       body.push(error && h('div', { className: 'jw-banner err' }, h(Icon, { name: 'alert', size: 15 }), h('span', null, error)))
       body.push(notice && !error && h('div', { className: 'jw-banner ok' }, h(Icon, { name: 'check', size: 15 }), h('span', null, notice)))
 
-      if (!selectedId && !creating) {
+      if (!selectedId) {
         body.push(h('section', { className: 'jw-lab-hero' },
           h('div', null,
-            h('span', { className: 'jw-lab-badge' }, 'Outcome first · AI inside'),
-            h('h1', null, '只说你要什么，', h('br'), '剩下交给 AI。'),
-            h('p', null, '实验区不选资料类型、不配字段映射、不规定算法。AI 自己看原件、自己定验收、自己迭代；平台只把原件、答案、验收回执和程序渲染的底稿接住。')),
+            h('span', { className: 'jw-lab-badge' }, 'Custom mode · 按这一次定制'),
+            h('h1', null, '说清目标和材料，', h('br'), 'AI 把这件活定制出来。'),
+            h('p', null, '在 DSH 新会话里选「定制模式」，附上资料、告诉 AI 要什么。它自己看原件、定办法、先写验收；平台替这次会话建实验、执行回执并调用程序渲染。结果自动落在这里，不用来页面填表，也不用再来回复制指令。')),
           h('div', { className: 'jw-lab-route' },
-            [['1', '把任何格式的原始文件直接放进来'], ['2', '把目标交给 AI；它自己制定验收并求解'], ['3', '机器答案交回平台；验收后由程序生成 Excel']]
+            [['1', 'DSH 新会话 → 选「定制模式」→ 给资料、说目标'], ['2', 'AI 针对这一次定制做法，提交前先定并冻结验收'], ['3', '答案由平台验收、程序渲染；全过程自动落入定制实验']]
               .map(([n, text]) => h('div', { key: n, className: 'jw-lab-route-item' },
                 h('span', { className: 'jw-lab-route-num' }, n), h('span', null, text))))))
-        body.push(h('div', { className: 'jw-row' },
-          h('button', { className: 'jw-btn jw-btn-primary', onClick: () => { setCreating(true); setNotice('') } },
-            h(Icon, { name: 'plus', size: 15 }), '新建实验'),
-          h('span', { className: 'jw-muted jw-small' }, '原件留底 · AI 定验收 · 平台执行 · 程序渲染')))
+        body.push(h('div', { className: 'jw-lab-drop' },
+          h('strong', null, '从这里开始只做一件事：去 DSH 开新会话，选择「定制模式」。'),
+          h('div', { className: 'jw-muted jw-small', style: { marginTop: 4 } },
+            '首条任务消息进来时，平台自动建实验并绑定会话；附件按原始字节留存。工作台只负责看账、人工复核和取交付件。')))
         body.push(h('div', { className: 'jw-lab-section' },
-          h('h3', null, '实验'), h('span', { className: 'jw-count' }, String(labs.length))))
-        if (loading) body.push(h('div', { className: 'jw-lab-empty' }, '正在读取实验区…'))
+          h('h3', null, '定制实验'), h('span', { className: 'jw-count' }, String(labs.length)),
+          h('span', { className: 'jw-muted jw-small' }, '自动刷新 · 原件留底 · 逐版回执 · 程序渲染')))
+        if (loading) body.push(h('div', { className: 'jw-lab-empty' }, '正在读取定制实验…'))
         else if (!labs.length) {
           body.push(h('div', { className: 'jw-lab-empty' },
-            '还没有实验。新建一个，把原始资料直接放进来——不需要先在上传页对齐任何模板。'))
+            '还没有定制实验。去 DSH 新建会话，模式选「定制模式」，把目标和资料直接交给 AI；它开始工作前，这里就会出现这一次的实验。'))
         } else {
           body.push(h('div', { className: 'jw-lab-grid' }, labs.map((item) => h('button', {
             key: item.id, className: 'jw-lab-card', onClick: () => { setSelectedId(item.id); setNotice(''); setError('') },
@@ -5925,6 +5868,7 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
           h('h3', null, item.name),
           h('p', null, item.goal),
           h('div', { className: 'jw-lab-card-meta' },
+            h('span', null, labOrigin(item)), h('span', null, '·'),
             h('span', null, `原件 ${item.source_count}`), h('span', null, '·'),
             h('span', null, `提交 ${item.submission_count}`), h('span', null, '·'),
             h('span', null, item.acceptance_version ? '验收已冻结' : '验收待 AI 制定'),
@@ -5944,23 +5888,6 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
               }, h(Icon, { name: 'trash', size: 13 }))),
             h('p', null, `适用：${item.applies_to || item.title} · 来源实验「${item.source?.lab_name || ''}」 · ${item.method === 'check' ? '可执行检查模板已归档' : '人工判断准则'}`)))))
         }
-      } else if (!selectedId && creating) {
-        body.push(h('div', { className: 'jw-lab-panel' },
-          h('header', null, h('div', null,
-            h('div', { className: 'jw-lab-kicker' }, 'New experiment'),
-            h('h3', null, '新建实验'))),
-          h('div', { className: 'jw-lab-form' },
-            h('label', { className: 'jw-lab-field' }, h('span', null, '实验名称'),
-              h('input', { className: 'jw-input', value: name, maxLength: 100, placeholder: '如：1 月银行流水与序时账核对',
-                onChange: (event) => setName(event.target.value) })),
-            h('label', { className: 'jw-lab-field' }, h('span', null, '目标——只说要得到什么；不用写步骤、字段或算法'),
-              h('textarea', { className: 'jw-textarea', value: goal, maxLength: 12000,
-                placeholder: '如：确认每笔银行流水是否都已被序时账记录，不能确认或对应不唯一的要保留并说明依据。',
-                onChange: (event) => setGoal(event.target.value) })),
-            h('div', { className: 'jw-actions', style: { marginTop: 2 } },
-              h('button', { className: 'jw-btn jw-btn-primary', disabled: !!busy || !name.trim() || !goal.trim(), onClick: createLab },
-                h(Icon, { name: 'plus', size: 14 }), busy === 'create' ? '正在建立…' : '建立实验'),
-              h('button', { className: 'jw-btn jw-btn-ghost', onClick: () => { setCreating(false); setError('') } }, '取消')))))
       } else {
         const active = detail && detail.id === selectedId ? detail : null
         body.push(h('div', { className: 'jw-row', style: { marginBottom: 12 } },
@@ -5970,8 +5897,8 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
         if (!active) body.push(h('div', { className: 'jw-lab-empty' }, '正在读取实验详情…'))
         else {
           const contract = active.acceptance
-          const prompt = buildLabPrompt(active)
           const locked = !!active.acceptance_version
+          const issues = active.input_errors || []
           body.push(h('div', { className: 'jw-lab-panel' },
             h('header', null,
               h('div', { style: { flex: 1, minWidth: 240 } },
@@ -5981,44 +5908,47 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
                 h(LabStatus, { status: active.status }),
                 h('button', { className: 'jw-btn jw-btn-ghost jw-btn-icon', title: '删除实验', 'aria-label': '删除实验',
                   disabled: !!busy, onClick: () => removeLab(active.id) }, h(Icon, { name: 'trash', size: 14 })))),
-            h('p', { className: 'jw-lab-goal' }, active.goal)))
+            h('p', { className: 'jw-lab-goal' }, active.goal),
+            h('div', { className: 'jw-lab-inline', style: { marginTop: 11 } },
+              h('span', { className: 'jw-lab-tag', style: { marginLeft: 0 } }, `${labOrigin(active)} · 目标原文`),
+              active.session_id && h('span', { className: 'jw-lab-path' }, `会话 ${active.session_id}`)),
+            h('p', { className: 'jw-muted jw-small', style: { margin: '8px 0 0' } },
+              '这条实验由「定制模式」会话自动落入；平台按会话绑定，不接受另一个会话向它提交答案。')))
 
-          body.push(h('div', { className: 'jw-lab-panel' },
+          issues.length > 0 && body.push(h('div', { className: 'jw-lab-panel' },
             h('header', null, h('div', { style: { flex: 1 } },
-              h('div', { className: 'jw-lab-kicker' }, 'Wake the agent'),
-              h('h3', null, '交给 AI'))),
-            h('div', { className: 'jw-lab-drop' },
-              '把下面这段发给 DSH 会话里的 AI。它会自己加载实验区工具；只拿到目标、原件位置和验收/提交协议，没有预设算法或字段。'),
-            h('div', { className: 'jw-row', style: { marginTop: 9 } },
-              h('button', { className: 'jw-btn jw-btn-primary', disabled: !active.sources.length, onClick: () => copyPrompt(prompt) },
-                h(Icon, { name: 'link', size: 14 }), '复制提示词'),
-              !active.sources.length && h('span', { className: 'jw-muted jw-small' }, '先至少放入一份原始资料')),
-            h('pre', { className: 'jw-lab-prompt' }, prompt)))
+              h('div', { className: 'jw-lab-kicker' }, 'Input issues'),
+              h('h3', null, `未写入原件的附件 · ${issues.length} 条`))),
+            h('div', { className: 'jw-banner err', style: { marginBottom: 0 } },
+              h(Icon, { name: 'alert', size: 15 }),
+              h('span', null, '以下附件没有进入这次实验的证据快照；AI 的 brief 也会看到，不能当作已留存资料。')),
+            h('div', { style: { marginTop: 9 } }, issues.map((item, index) => h('div', {
+              key: `${item.at}-${index}`, className: 'jw-lab-critical',
+            },
+              h('div', { className: 'jw-lab-source-meta' }, String(item.at || '').slice(0, 19).replace('T', ' ')),
+              h('div', { className: 'jw-lab-crit-statement' }, item.message))))))
 
           body.push(h('div', { className: 'jw-lab-panel' },
             h('header', null,
               h('div', { style: { flex: 1 } },
                 h('div', { className: 'jw-lab-kicker' }, 'Immutable sources'),
-                h('h3', null, `原始资料 · ${active.sources.length} 份`))),
+                h('h3', null, `原始资料 · ${active.sources.length} 份`)),
+              h('span', { className: 'jw-muted jw-small' },
+                locked ? '验收已登记，输入快照已锁定' : '验收登记前可继续在会话里补充资料')),
             active.sources.length
               ? h('div', null, active.sources.map((item) => h('div', { key: item.id, className: 'jw-lab-source' },
                 h('span', { className: 'jw-lab-source-icon' }, h(Icon, { name: 'file', size: 14 })),
                 h('div', { style: { flex: 1, minWidth: 0 } },
                   h('div', { className: 'jw-lab-source-name' }, item.name),
                   h('div', { className: 'jw-lab-source-meta' },
-                    `${fmtBytes(item.bytes)} · 快照 v${item.version} · SHA-256 ${String(item.sha256).slice(0, 16)}…`),
+                    `${fmtBytes(item.bytes)} · 快照 v${item.version} · SHA-256 ${String(item.sha256).slice(0, 16)}…`
+                      + (item.origin?.kind === 'image' ? ' · 会话图片' : item.origin ? ' · 会话附件' : '')),
                   h('div', { className: 'jw-lab-path', title: item.path }, item.path)))))
-              : h('div', { className: 'jw-lab-empty' }, '这里可以放任何东西：Excel、CSV、PDF、图片、邮件、压缩包或格式混乱的导出文件。不选类型、不选表、不配字段。'),
-            h('div', { className: 'jw-lab-upload' },
-              h('input', { ref: fileRef, type: 'file', multiple: true, style: { display: 'none' }, onChange: uploadFiles }),
-              locked
-                ? h('span', { className: 'jw-muted jw-small' }, '验收定义已冻结，输入快照随之锁定。需要换资料请新建实验。')
-                : h(React.Fragment, null,
-                  h('button', { className: 'jw-btn', disabled: busy === 'upload', onClick: () => fileRef.current && fileRef.current.click() },
-                    h(Icon, { name: 'upload', size: 14 }), busy === 'upload' ? '正在留存原件…' : '添加任意文件'),
-                  h('span', { className: 'jw-muted jw-small' }, '可多选；原件只增不改。AI 的工作目录：', )
-                  )),
-            !locked && h('div', { className: 'jw-lab-path', style: { marginTop: 10 } }, `work_dir：${active.work_dir || ''}`)))
+              : h('div', { className: 'jw-lab-empty' },
+                active.origin === 'custom'
+                  ? '这次会话没有可自动留存的附件；如果用户给的是本机路径，由 AI 用自己的文件工具读取并按验收留存依据。'
+                  : '旧版实验没有绑定定制模式会话；原件按当时上传的快照保留，不再提供页面补传。'),
+            h('div', { className: 'jw-lab-path', style: { marginTop: 10 } }, `AI 的专属工作目录：${active.work_dir || ''}`)))
 
           body.push(h('div', { className: 'jw-lab-panel' },
             h('header', null, h('div', { style: { flex: 1 } },
@@ -6026,7 +5956,7 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
               h('h3', null, '验收定义'))),
             !contract
               ? h('div', { className: 'jw-lab-empty' },
-                '还没有验收定义。它由 AI 看完目标和资料后自己提出，经 journal_lab_acceptance 冻结；平台不预置“标准答案”，也不能被作答者事后放宽。')
+                '还没有验收定义。它由定制模式的 AI 看完目标和资料后自己提出，经 journal_custom_acceptance 冻结；平台不预置“标准答案”，也不能被作答者事后放宽。')
               : h(React.Fragment, null,
                 h('div', { className: 'jw-row', style: { marginBottom: 7 } },
                   h('strong', null, contract.title || active.name),
@@ -6048,7 +5978,7 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
               h('h3', null, `提交与验收回执 · ${active.submissions.length} 版`))),
             !active.submissions.length
               ? h('div', { className: 'jw-lab-empty' },
-                '等待 AI 交机器答案。Excel 不由 AI 交付：答案 JSON 通过平台验收后，由程序统一生成可丢弃、可重建的工作簿。')
+                '等待这次定制模式会话的 AI 交机器答案。Excel 不由 AI 交付：答案 JSON 通过平台验收后，由程序统一生成可丢弃、可重建的工作簿。')
               : [...active.submissions].reverse().map((submission) => {
                 const receipt = submission.receipt || {}
                 return h('div', { key: submission.id, className: 'jw-lab-sub' },
@@ -6122,7 +6052,7 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       // 旧版本删任务留下的 .trash：页面只报个数、给一次清空，不当回收站用
       const [trash, setTrash] = useState({ count: 0, bytes: 0 })
       const [taskId, setTaskId] = useState('')
-      // 两条互不打扰的入口：正式工作区沿用资料门槛/固定功能；实验区不读写 task.json。
+      // 两条互不打扰的入口：正式工作区沿用资料门槛/固定功能；定制实验账本不读写 task.json。
       const [space, setSpace] = useState('journal')
       const [env, setEnv] = useState(null)
       const [repo, setRepo] = useState('')
@@ -6557,9 +6487,9 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
         h('div', { className: 'jw-mode-nav' },
           h('button', { className: 'jw-mode-btn on', 'aria-current': 'page' }, h(Icon, { name: 'table', size: 12 }), '工作区'),
           h('button', {
-            className: 'jw-mode-btn lab', title: '实验区：任意资料、AI 自定方法、程序验收与渲染',
+            className: 'jw-mode-btn lab', title: '定制实验：定制模式会话自动落盘，平台验收、人工复核与程序渲染',
             onClick: () => { setError(''); setNotice(''); setSpace('lab') },
-          }, h(Icon, { name: 'sparkle', size: 12 }), '实验区')),
+          }, h(Icon, { name: 'sparkle', size: 12 }), '定制实验')),
         h('button', {
           className: 'jw-btn jw-btn-ghost jw-btn-icon',
           title: t('refresh'),
@@ -7072,7 +7002,7 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       __internals: { Icon, ICONS, Workbench, JobView, Stages, ReviewTable, ResultPanel, EnvPanel,
         SheetPreview, SheetTable, ReportFrame, windowOf, columnLayout, textWidth, WorkspaceCreate, DatasetAdd, DatasetPanel, TaskRail, EnvCard,
         FeatureTile, Detail, featureState, chipClass, pollDelay, runIsStale, hasActiveRun,
-        ConfigEdit, IntakePendingBanner, DICT, translate, LabSpace, LabStatus, buildLabPrompt, LAB_STATUS, LAB_OUTCOME },
+        ConfigEdit, IntakePendingBanner, DICT, translate, LabSpace, LabStatus, labOrigin, LAB_STATUS, LAB_OUTCOME },
     }
   },
 })

@@ -407,6 +407,91 @@ export function createTools(ops, intake, lab) {
 }
 
 /**
+ * 定制模式的四个会话绑定工具：brief、验收、提交复用实验账本；include 补收本机路径资料。
+ *
+ * 和 journal_load 那 14 个分开：目标模式由 Host 在 agent/created 时直接挂进
+ * 当前 agent 的 scope，首次模型请求就可见。模型不传 lab id——Host 根据当前
+ * 会话找到平台替它建的实验，避免同一会话指到别的实验。底层仍复用同一套
+ * 验收、提交与渲染实现，不另造一套规则。
+ */
+export function createCustomModeTools(lab) {
+  if (!lab) return []
+  const names = ['journal_lab_brief', 'journal_lab_acceptance', 'journal_lab_submit']
+  const boundTool = async (agent) => {
+    try {
+      const bound = await lab.findBySession(agent)
+      return bound?.id ? { id: bound.id } : null
+    } catch (error) {
+      return { error: `失败：${error?.message || String(error)}` }
+    }
+  }
+  const tools = createTools(null, null, lab).filter((tool) => names.includes(tool.name)).map((tool) => {
+    const properties = { ...tool.parameters.properties }
+    delete properties.lab
+    const required = (tool.parameters.required || []).filter((name) => name !== 'lab')
+    return {
+      ...tool,
+      name: tool.name.replace('journal_lab_', 'journal_custom_'),
+      description: tool.description.replace(/journal_lab_/g, 'journal_custom_')
+        + ' 这是定制模式会话的自动绑定工具：不要传 lab id，平台按当前会话确定实验。',
+      parameters: {
+        type: 'object',
+        properties,
+        ...(required.length ? { required } : {}),
+        additionalProperties: false,
+      },
+      execute: async (args, exec) => {
+        const bound = await boundTool(exec?.agent)
+        if (bound?.error) return bound.error
+        if (!bound) {
+          return '失败：当前会话未绑定定制实验。请如实告诉用户这次会话没有被审计工作台接住，不要向用户索要实验 id 或要求手工复制协议。'
+        }
+        return tool.execute({ ...(args || {}), lab: bound.id }, exec)
+      },
+    }
+  })
+  tools.push({
+    name: 'journal_custom_include',
+    description: '把用户在本次定制模式会话里明确提供的本机文件路径收进本次实验的原件区：'
+      + '按原始字节复制、记 SHA-256 与只增的版本号。原生附件已由平台自动留存，不用再调此工具；'
+      + '只有资料只在用户给出的本机路径上时才用。可一次给多个文件，path 应是文件不是目录；'
+      + '相对路径按项目根解析。不要用它擅自收集用户没提到的文件。原件只读，返回每个文件是否入档、'
+      + '文件名/版本/哈希或失败原因；入档后 AI 可在 brief 里看到绝对路径。',
+    parameters: {
+      type: 'object',
+      properties: {
+        paths: {
+          type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 60,
+          description: '用户明确提供、要作为证据留档的本机文件路径列表',
+        },
+        note: { type: 'string', description: '这些文件是什么、与本次目标的关系，可选' },
+      },
+      required: ['paths'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value ?? '') }],
+    },
+    execute: async (args, exec) => {
+      const bound = await boundTool(exec?.agent)
+      if (bound?.error) return bound.error
+      if (!bound) {
+        return '失败：当前会话未绑定定制实验。请如实告诉用户这次会话没有被审计工作台接住，不要向用户索要实验 id 或要求手工复制协议。'
+      }
+      try {
+        return JSON.stringify(await lab.includePaths(exec.agent, {
+          lab: bound.id, paths: args?.paths, note: args?.note,
+        }))
+      } catch (error) {
+        return `失败：${error?.message || String(error)}`
+      }
+    },
+  })
+  return tools
+}
+
+/**
  * 工具的按用途分组（组间可以有交集：journal_features、复核工具在 review 与
  * workflow 都会出现；同一 agent 重复加载只登记一次）。
  *

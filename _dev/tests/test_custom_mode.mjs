@@ -1,0 +1,328 @@
+/**
+ * 定制模式：第六个预设的 Host 接线。
+ *
+ * 用真实临时实验账本和模拟的 DSH Agent/附件事件钉住：
+ *   ① 非 custom 的会话不被接管、不挂工具；
+ *   ② custom 会话首条用户消息进来即建实验并绑定，正文原样作目标，自动取短名；
+ *   ③ 原生文件、图片附件按原始字节留存，重复事件幂等，同名附件不覆盖，补充资料归同一实验；
+ *   ④ 坏附件不吞掉实验，也不让 AI 误以为资料齐全；
+ *   ⑤ 三个专属工具零参数 lab 绑定；验收冻结、提交、回执、程序渲染与工作台视图全通；
+ *   ⑥ 冻结后追加附件只留问题记录，不改原件；会话/工具按 agent 隔离，销毁可回收。
+ *
+ *     node _dev/tests/test_custom_mode.mjs
+ */
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+
+import { createLab } from '../../dsh_plugin/journal-workbench/src/lab.js'
+import {
+  CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, createCustomMode, customTitleFromGoal, readUserInputs,
+} from '../../dsh_plugin/journal-workbench/src/custom_mode.js'
+
+const REPO = process.cwd()
+const PYTHON = join(REPO, '.venv', 'Scripts', 'python.exe')
+const work = mkdtempSync(join(tmpdir(), 'custom-mode-'))
+const jobs = join(work, 'jobs')
+const failures = []
+const check = (ok, message) => { if (!ok) failures.push(message) }
+const sha = (data) => createHash('sha256').update(data).digest('hex')
+const settings = {
+  repoFor: async () => REPO,
+  jobsFor: () => jobs,
+  pythonFor: () => PYTHON,
+  labCheckTimeoutMs: 30_000,
+}
+const lab = createLab({ settings })
+
+const fileBytes = Buffer.from('PK\u0003\u0004 任意二进制账表，不是程序生成的假 CSV', 'utf8')
+const flowBytes = Buffer.from('\ufeff交易日期,支出,收入\n2025-01-02,100.00,\n', 'utf8')
+const receiptBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 255, 10, 13, 42])
+const attachments = new Map([
+  ['att_ledger', { kind: 'file', bytes: fileBytes }],
+  ['att_flow', { kind: 'file', bytes: flowBytes }],
+  ['att_receipt', { kind: 'image', bytes: receiptBytes }],
+  ['att_late', { kind: 'file', bytes: Buffer.from('验收冻结后才传到的补充资料') }],
+  ['att_broken', { kind: 'file', bytes: Buffer.from('读不出来') }],
+])
+const attachmentService = {
+  readFileStream(ref) {
+    if (ref.attachmentId === 'att_broken') {
+      return (async function* () { throw new Error('模拟磁盘读取失败') })()
+    }
+    const data = attachments.get(ref.attachmentId)?.bytes || Buffer.alloc(0)
+    return (async function* () {
+      yield data.subarray(0, Math.floor(data.length / 2))
+      yield data.subarray(Math.floor(data.length / 2))
+    })()
+  },
+  async readImage(ref) {
+    return { data: attachments.get(ref.attachmentId)?.bytes || Buffer.alloc(0) }
+  },
+}
+
+const handlers = new Map()
+function on(event, fn) {
+  if (!handlers.has(event)) handlers.set(event, new Set())
+  handlers.get(event).add(fn)
+  return () => handlers.get(event)?.delete(fn)
+}
+const services = {
+  agentPresets: {
+    composedPreset: (ctx) => ctx?._preset || null,
+    presetForSession: (session) => session?.header?.agentPreset || null,
+  },
+  attachments: attachmentService,
+}
+const rootCtx = { on, get: (name) => services[name] }
+const custom = createCustomMode({ ctx: rootCtx, lab })
+
+function makeAgent(id, preset) {
+  const tools = new Map()
+  const listeners = new Map()
+  const restrictions = []
+  const ctx = {
+    _preset: preset,
+    tools: {
+      register(definition) {
+        if (tools.has(definition.name)) throw new Error(`重复工具 ${definition.name}`)
+        tools.set(definition.name, definition)
+        return () => { tools.delete(definition.name) }
+      },
+      restrict(filter) {
+        restrictions.push(filter)
+        return () => { restrictions.splice(restrictions.indexOf(filter), 1) }
+      },
+    },
+    on(event, fn) {
+      if (!listeners.has(event)) listeners.set(event, new Set())
+      listeners.get(event).add(fn)
+      return () => listeners.get(event)?.delete(fn)
+    },
+  }
+  return {
+    id, ctx, tools, listeners, restrictions,
+    session: { header: { id, agentPreset: preset } },
+  }
+}
+
+async function fire(event, payload) {
+  for (const fn of [...(handlers.get(event) || [])]) await fn(payload)
+}
+
+async function step(agent, messages) {
+  const listeners = [...(agent.listeners.get('agent/pre-step') || [])]
+  let value = { kind: 'enter', messages }
+  for (const fn of listeners.reverse()) {
+    let called = false
+    value = await fn({ messages, turn: 1, step: 1 }, async () => {
+      if (called) throw new Error('next 被调了两次')
+      called = true
+      return { kind: 'enter', messages }
+    })
+    if (!called) throw new Error('pre-step 监听器未调用 next()')
+  }
+  return value
+}
+
+const textBlock = (text) => ({ type: 'text', text })
+const fileBlock = (id, name, bytes) => ({
+  type: 'file', attachment: { attachmentId: id, name, bytes },
+})
+
+try {
+  // ── 纯函数：短名不改目标，输入只取真实用户；两类附件都能识别 ──
+  check(CUSTOM_PRESET_ID === 'custom' && CUSTOM_PRESET_NAME === '定制模式', '定制模式身份常量不对')
+  const bundlePatch = readFileSync(join(REPO, 'dsh_plugin', 'journal-workbench', 'cordis.patch.yml'), 'utf8')
+  check(bundlePatch.includes('- id: preset-custom') && bundlePatch.includes("name: '@deepseek-ai/dsh-agent-preset'")
+    && bundlePatch.includes('id: custom') && bundlePatch.includes('name: 定制模式') && bundlePatch.includes('order: 6')
+    && !/^\s*- id: preset-(standard|chat|ptc|minimal|cordis)\b/m.test(bundlePatch),
+  'bundle patch 没有独立声明第六个 preset，或误覆盖内置模式')
+  for (const plugin of ['@deepseek-ai/dsh-persona', '@deepseek-ai/dsh-tool-fs', '@deepseek-ai/dsh-tool-fs-search',
+    '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-ask-user']) {
+    check(bundlePatch.includes(`name: '${plugin}'`), `定制模式 preset 缺常规能力 ${plugin}`)
+  }
+  const personaText = bundlePatch.slice(bundlePatch.indexOf('prefix: |-'), bundlePatch.indexOf('- id: time-context'))
+  check(personaText.includes('定制模式') && personaText.includes('journal_custom_brief')
+    && personaText.includes('journal_custom_acceptance') && personaText.includes('journal_custom_submit')
+    && personaText.includes('journal_custom_include') && personaText.includes('不能事后放宽标准')
+    && personaText.includes('不要把自制的最终 Excel 当交付物'),
+  'preset 系统提示词没写清自动绑定、自定验收或交付边界')
+  check(!/(用 Python|先清洗|先按金额|左右连接|固定映射|bucket_)/.test(personaText), 'preset 系统提示词偷偷规定了固定方法')
+  check(customTitleFromGoal('  帮我\n匹配   银行流水  ') === '帮我 匹配 银行流水', '自动短名没有收敛空白')
+  check([...customTitleFromGoal('一'.repeat(50))].length === 37 && customTitleFromGoal('') === '定制实验', '自动短名截断/空目标兜底不对')
+  const parsed = readUserInputs([
+    { role: 'assistant', content: [textBlock('不是用户')] },
+    { role: 'user', source: { kind: 'goal' }, content: [textBlock('自动续跑')] },
+    { role: 'user', id: 'm1', source: { kind: 'user' }, content: [
+      textBlock('帮我核对'), fileBlock('att_ledger', '账.xlsx', 10),
+      { type: 'image', attachment: { attachmentId: 'att_receipt', name: '回单.png', mediaType: 'image/png' } },
+    ] },
+  ])
+  check(parsed.text === '帮我核对' && parsed.files.length === 2 && parsed.files[1].kind === 'image', '用户输入提取不对')
+
+  // ── ① 模式隔离：标准模式不进定制接线 ──
+  const standard = makeAgent('session-standard', 'standard')
+  await fire('agent/created', { agent: standard })
+  check(standard.tools.size === 0 && !(standard.listeners.get('agent/pre-step')?.size), '标准模式被误挂了定制工具或监听')
+  check(await lab.list(null).then((x) => x.labs.length === 0), '标准模式不该自动建实验')
+
+  // ── ② ③ 首条用户消息自动建账；文件/图片原字节留存；重复步幂等 ──
+  const a = makeAgent('session-custom-a', 'custom')
+  await fire('agent/created', { agent: a })
+  check([...a.tools.keys()].sort().join(',') === 'journal_custom_acceptance,journal_custom_brief,journal_custom_include,journal_custom_submit',
+    `custom 会话工具不对：${[...a.tools.keys()]}`)
+  check(!a.tools.has('journal_lab_brief') && !a.tools.get('journal_custom_submit').parameters.properties.lab,
+    '专属工具不应暴露 lab 参数或沿用旧名字')
+  check(a.restrictions.length === 1 && a.restrictions[0].deny?.join(',') === 'journal_load',
+    '定制模式没有在自身作用域遮掉旧的 journal_load')
+  const firstMessage = {
+    role: 'user', id: 'msg-a-1', source: { kind: 'user' },
+    content: [
+      textBlock('帮我匹配银行流水，确认每笔付款对应哪一笔业务。'),
+      fileBlock('att_ledger', '乱码资料.dat', fileBytes.length),
+      fileBlock('att_flow', '银行流水.csv', flowBytes.length),
+      { type: 'image', attachment: { attachmentId: 'att_receipt', name: '回单.png', mediaType: 'image/png', bytes: receiptBytes.length } },
+    ],
+  }
+  const decision = await step(a, [firstMessage])
+  check(decision.kind === 'enter' && decision.messages[0] === firstMessage, 'pre-step 不该改写用户消息')
+  let labs = (await lab.list(null)).labs
+  check(labs.length === 1 && labs[0].origin === 'custom' && labs[0].session_id === 'session-custom-a'
+    && labs[0].status === 'in_progress', `首条用户消息后未自动建账：${JSON.stringify(labs)}`)
+  const labA = labs[0]
+  check(labA.name === customTitleFromGoal(firstMessage.content[0].text)
+    && labA.goal === firstMessage.content[0].text, '自动实验名称/原始目标不对')
+  let viewA = await lab.view(null, labA.id)
+  check(viewA.source_count === 3 && viewA.sources.every((s) => s.origin?.session_id === 'session-custom-a'),
+    `自动附件数量/来源不对：${JSON.stringify(viewA.sources)}`)
+  check(viewA.sources[0].sha256 === sha(fileBytes) && readFileSync(viewA.sources[0].path).equals(fileBytes)
+    && viewA.sources[1].sha256 === sha(flowBytes) && viewA.sources[2].sha256 === sha(receiptBytes),
+  '自动留存改写了原文件/图片字节或哈希')
+  check(viewA.sources[0].bytes === fileBytes.length && viewA.input_errors.length === 0, '附件大小/输入问题记录不对')
+
+  await step(a, [firstMessage])
+  viewA = await lab.view(null, labA.id)
+  check(viewA.source_count === 3 && (await lab.list(null)).labs.length === 1, '重复收到同一消息/附件时没有幂等')
+
+  // 后续补充资料仍归同一实验；同名不同附件不覆盖。
+  const followup = {
+    role: 'user', id: 'msg-a-2', source: { kind: 'user' },
+    content: [
+      textBlock('再补一份同名流水。'),
+      fileBlock('att_late', '银行流水.csv', attachments.get('att_late').bytes.length),
+    ],
+  }
+  await step(a, [followup])
+  viewA = await lab.view(null, labA.id)
+  check(viewA.source_count === 4 && viewA.sources[3].name === '银行流水 (2).csv'
+    && readFileSync(viewA.sources[3].path).equals(attachments.get('att_late').bytes),
+  `补充的同名附件覆盖了旧件或没归同一实验：${JSON.stringify(viewA.sources.map((x) => x.name))}`)
+
+  // ── ④ 损坏附件：实验仍在，问题可见，不阻止其余工作 ──
+  await step(a, [{ role: 'user', id: 'msg-a-bad', content: [fileBlock('att_broken', '坏附件.xlsx', 4)] }])
+  viewA = await lab.view(null, labA.id)
+  check(viewA.source_count === 4 && viewA.input_errors.length === 1
+    && viewA.input_errors[0].message.includes('坏附件.xlsx') && viewA.input_errors[0].message.includes('模拟磁盘读取失败'),
+  `坏附件未记明原因或污染了原件：${JSON.stringify(viewA.input_errors)}`)
+
+  // ── ⑤ 零参数 lab 绑定：brief → 冻结验收 → 提交 → 回执 → 程序渲染 ──
+  const briefText = await a.tools.get('journal_custom_brief').execute({}, { agent: a })
+  const brief = JSON.parse(briefText)
+  check(brief.ok && brief.lab.id === labA.id && brief.sources.length === 4 && brief.input_errors.length === 1,
+    `journal_custom_brief 没拿到平台替它建的实验：${briefText.slice(0, 300)}`)
+  const workdir = join(jobs, '.labs', labA.id, 'work')
+  check(brief.work_dir === workdir, 'brief 返回的工作目录不是该实验的 work/')
+  mkdirSync(workdir, { recursive: true })
+  // 只在用户给出的本机路径上：工具复制原始字节，逐条报告；不能因为一个坏路径把别的好文件忘了。
+  const localFile = join(work, '本机路径资料.xlsx')
+  const localBytes = Buffer.from('从本机路径读到的原始字节——不是会话附件')
+  writeFileSync(localFile, localBytes)
+  const includedText = await a.tools.get('journal_custom_include').execute({
+    paths: [localFile, join(work, '不存在的文件.xlsx')], note: '用户消息里点名的两份资料',
+  }, { agent: a })
+  const included = JSON.parse(includedText)
+  check(included.ok && included.included === 1 && included.failed === 1
+    && included.results[0].ok && included.results[0].sha256 === sha(localBytes)
+    && included.results[1].ok === false && included.results[1].error.includes('不存在'),
+  `本机路径入档结果不对：${includedText}`)
+  const afterInclude = await lab.view(null, labA.id)
+  const pathSource = afterInclude.sources.find((x) => x.origin?.kind === 'local_path')
+  check(afterInclude.source_count === 5 && pathSource?.origin.local_path === localFile
+    && readFileSync(pathSource.path).equals(localBytes), '本机路径资料没有按原始字节留档或没写来源')
+  const againIncluded = JSON.parse(await a.tools.get('journal_custom_include').execute({ paths: [localFile] }, { agent: a }))
+  check(againIncluded.existing === 1 && againIncluded.included === 0
+    && (await lab.view(null, labA.id)).source_count === 5, '同一路径同字节重复登记不幂等')
+  writeFileSync(join(workdir, 'check.py'), [
+    'import json, os',
+    'with open(os.environ["LAB_ANSWER_PATH"], encoding="utf-8") as fh:',
+    '    answer = json.load(fh)',
+    'rows = answer["tables"]["matches"]["rows"]',
+    'assert len(rows) == 1',
+    'with open(os.environ["LAB_CHECK_RESULT"], "w", encoding="utf-8") as fh:',
+    '    json.dump({"results": {"matched": {"ok": rows[0]["source"] == "A", "detail": "核对匹配依据", "samples": []}}}, fh)',
+  ].join('\n'), 'utf8')
+  const contractText = await a.tools.get('journal_custom_acceptance').execute({
+    title: '这一次的银行流水匹配验收',
+    criteria: [{ id: 'matched', statement: '匹配依据正确，样本可追溯。', method: 'check', severity: 'error' }],
+    checker_path: 'work/check.py',
+  }, { agent: a })
+  const contract = JSON.parse(contractText)
+  check(contract.version === 1 && contract.lab_id === labA.id && contract.criteria.length === 1,
+    `journal_custom_acceptance 没冻结到绑定实验：${contractText.slice(0, 300)}`)
+  writeFileSync(join(workdir, 'answer.json'), JSON.stringify({
+    title: '银行流水匹配结果', summary: '一笔付款已匹配到业务 A。',
+    tables: { matches: {
+      label: '匹配明细', columns: [{ key: 'source', label: '业务', type: 'text' }], rows: [{ source: 'A' }],
+    } },
+  }), 'utf8')
+  const receiptText = await a.tools.get('journal_custom_submit').execute({ answer_path: 'work/answer.json', note: '首版' }, { agent: a })
+  const receipt = JSON.parse(receiptText)
+  check(receipt.status === 'accepted' && receipt.rendered && existsSync(join(jobs, '.labs', labA.id, 'renders', 's0001.xlsx')),
+    `journal_custom_submit 没完成平台验收/渲染：${receiptText.slice(0, 500)}`)
+  viewA = await lab.view(null, labA.id)
+  check(viewA.status === 'accepted' && viewA.submission_count === 1 && viewA.submissions[0].render_exists,
+    '定制实验结果没同步进工作台视图')
+
+  // 验收冻结后用户再补附件：原件仍冻结，问题写入账本，AI 的 brief 看得到。
+  await step(a, [{ role: 'user', id: 'msg-a-after', content: [fileBlock('att_late', '更晚的资料.csv', 12)] }])
+  const lockedView = await lab.view(null, labA.id)
+  const lockedBrief = JSON.parse(await a.tools.get('journal_custom_brief').execute({}, { agent: a }))
+  check(lockedView.source_count === 5 && lockedView.acceptance_version === 1
+    && lockedView.input_errors.some((x) => x.message.includes('更晚的资料.csv') && x.message.includes('冻结'))
+    && lockedBrief.input_errors.length === lockedView.input_errors.length,
+  '冻结后追加附件没有留下可见的拒收原因，或篡改了原件')
+
+  // ── ⑥ 会话隔离：另一条定制会话有自己的实验，一个实验的工具不能替另一会话作答 ──
+  const b = makeAgent('session-custom-b', 'custom')
+  await fire('agent/created', { agent: b })
+  const noBind = await a.tools.get('journal_custom_brief').execute({}, { agent: b })
+  check(noBind.startsWith('失败：') && noBind.includes('未绑定'), '没有绑定的会话不该借用别的实验')
+  await step(b, [{ role: 'user', id: 'msg-b-1', content: [textBlock('另一个独立任务'), fileBlock('att_ledger', '另一份.xlsx', fileBytes.length)] }])
+  labs = (await lab.list(null)).labs
+  const labB = labs.find((x) => x.session_id === 'session-custom-b')
+  check(labs.length === 2 && labB && labB.id !== labA.id && labB.goal === '另一个独立任务', '第二会话没建独立实验')
+  const briefB = JSON.parse(await b.tools.get('journal_custom_brief').execute({}, { agent: b }))
+  check(briefB.lab.id === labB.id && briefB.lab.goal === '另一个独立任务' && briefB.sources.length === 1,
+    '第二会话读到了别的实验或自己的原件不完整')
+  const noTools = await a.tools.get('journal_custom_brief').execute({}, { agent: standard })
+  check(noTools.startsWith('失败：') && noTools.includes('未绑定'), '标准模式误用绑定工具时没被拒绝')
+
+  await fire('agent/disposed', { agent: a })
+  check(a.tools.size === 0 && a.restrictions.length === 0 && !(a.listeners.get('agent/pre-step')?.size),
+    'agent 销毁后定制工具/限制/监听未回收')
+  check(b.tools.size === 4, '销毁 A 误伤了 B')
+  custom.dispose()
+  check(b.tools.size === 0 && !(handlers.get('agent/created')?.size) && !(handlers.get('agent/disposed')?.size || new Set()).size,
+    'dispose 未回收所有定制注册')
+} finally {
+  rmSync(work, { recursive: true, force: true })
+}
+
+if (failures.length) {
+  console.error(`❌ 定制模式接线 ${failures.length} 项失败：`)
+  failures.forEach((item) => console.error(`   - ${item}`))
+  process.exit(1)
+}
+console.log('✅ 定制模式接线：会话自动建账、原生文件/图片原字节留存、补充资料与坏附件可见、零参数绑定验收/提交/渲染、会话隔离与回收')

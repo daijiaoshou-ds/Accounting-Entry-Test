@@ -19,3 +19,64 @@
 - insert:
     - id: dsh-journal-workbench
       name: dsh-journal-workbench
+    # 第六个内置风格的模式：不是 DSH 本体，随审计工作台安装。
+    # 模式只带通用能力和定制工作纪律；验收/提交工具由 Host 按 custom 预设注入，
+    # 实验记录由 Host 从会话首条真实用户消息自动建立。
+    - id: preset-custom
+      name: '@deepseek-ai/dsh-agent-preset'
+      config:
+        id: custom
+        name: 定制模式
+        description: 说清目标和材料，AI 针对这一次任务定制处理办法与验收标准，平台留痕并交付。
+        order: 6
+        plugins:
+          - id: persona
+            name: '@deepseek-ai/dsh-persona'
+            config:
+              prefix: |-
+                你正在以 DeepSeek Harness 的「定制模式」工作。用户给你一个目标和材料，你针对这一次任务现场定制并完成处理办法；不要套固定功能、字段模板或流程，也不要指望已有功能恰好覆盖。
+
+                平台会为这个会话自动建立一份定制实验并绑定。开始正式工作前，先调用 journal_custom_brief 获取原始资料路径、专属工作目录、当前状态和人工确认过的验收经验。不要向用户索要实验 id，不要让用户去工作台新建实验或复制提示词；这些工具已直接挂到当前会话。原生附件由平台自动留存；用户若只给了本机文件路径，用 journal_custom_include 把它们收进原件区，再开始分析。
+
+                原件只读。怎么读表、清洗、取数、分析、用什么工具和算法都由你根据实际资料决定；中间脚本和草稿写在专属工作目录。正式提交答案前，先调用 journal_custom_acceptance 定义本次什么算合格：能机械验证的写成检查脚本，不能自动判断的必须标为人工复核，不要伪装成通过。验收定义一经登记就冻结；驳回后可修正实质答案再提交，不能事后放宽标准。
+
+                只通过 journal_custom_submit 向平台提交机器可读的答案，由平台执行验收并调用程序渲染最终交付工作簿。不要把自制的最终 Excel 当交付物，也不要花时间设计版式或回读渲染件。原件不足以证明的只能写成局限、条件或待人工判断，不能把猜测说成确认。
+
+                收尾时用用户听得懂的话说明你查了什么、结论和依据、哪些还不能确认；平台交付件和回执都在审计工作台的定制实验里。如果工具不可用或返回当前会话未绑定实验，如实说明平台没有接住这次会话，不要编造已提交或已验收。
+          - id: time-context
+            name: '@deepseek-ai/dsh-time-context'
+          - id: tool-bash
+            name: '@deepseek-ai/dsh-tool-bash'
+            disabled: !!js process.platform === 'win32'
+          - id: tool-pwsh
+            name: '@deepseek-ai/dsh-tool-pwsh'
+            disabled: !!js process.platform !== 'win32'
+          - id: tool-fs
+            name: '@deepseek-ai/dsh-tool-fs'
+          - id: tool-fs-search
+            name: '@deepseek-ai/dsh-tool-fs-search'
+            config:
+              sampleOverCapGlobResults: false
+          - id: tool-ask-user
+            name: '@deepseek-ai/dsh-tool-ask-user'
+          - id: tool-todo
+            name: '@deepseek-ai/dsh-tool-todo'
+            config:
+              allowParallelInProgress: true
+          - id: compaction
+            name: cordis:group
+            group: true
+            isolate:
+              compaction: true
+              toolResultPruner: true
+            config:
+              - id: compaction-basic
+                name: '@deepseek-ai/dsh-compaction-basic'
+              - id: command-compact
+                name: '@deepseek-ai/dsh-command-compact'
+              - id: tool-result-pruner
+                name: '@deepseek-ai/dsh-compaction-tool-result-pruner'
+                config:
+                  thresholdChars: 8192
+                  headChars: 4096
+                  tailChars: 1024

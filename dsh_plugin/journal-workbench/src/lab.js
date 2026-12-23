@@ -4,7 +4,7 @@ import {
   chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync,
   rmSync, statSync, writeFileSync,
 } from 'node:fs'
-import { basename, dirname, extname, join, relative, resolve, sep } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { killTree, runPython, stderrTail } from './cli.js'
@@ -83,6 +83,7 @@ function summaryOf(lab) {
   return {
     id: lab.id, name: lab.name, goal: lab.goal, status: lab.status || 'draft',
     created_at: lab.created_at, updated_at: lab.updated_at,
+    origin: lab.origin || 'workbench', session_id: lab.session_id || '',
     source_version: lab.source_version || 0,
     source_count: (lab.sources || []).length,
     acceptance_version: lab.acceptance_version || 0,
@@ -130,6 +131,7 @@ export function createLab({ settings }) {
     return (lab.sources || []).filter((item) => Number(item.version) <= Number(version)).map((item) => ({
       id: item.id, name: item.name, version: item.version,
       bytes: item.bytes, sha256: item.sha256, uploaded_at: item.uploaded_at,
+      ...(item.origin ? { origin: item.origin } : {}),
       path: join(dir, 'sources', 'files', item.stored_name),
     }))
   }
@@ -147,7 +149,7 @@ export function createLab({ settings }) {
     return { labs }
   }
 
-  async function create(agent, { name, goal } = {}) {
+  async function createRecord(agent, { name, goal, origin, status, sessionId, preset } = {}) {
     const cleanName = String(name || '').trim()
     const cleanGoal = String(goal || '').trim()
     if (!cleanName) throw new Error('请给实验起个名字')
@@ -169,23 +171,101 @@ export function createLab({ settings }) {
     }
     const stamp = now()
     const lab = {
-      version: 1, id, name: cleanName, goal: cleanGoal, status: 'draft',
+      version: 1, id, name: cleanName, goal: cleanGoal, status: status || 'draft',
       created_at: stamp, updated_at: stamp, source_version: 0, sources: [],
       acceptance_version: 0, submissions: [], last_submission: '', promoted: [],
+      origin: origin || 'workbench',
+      ...(sessionId ? { session_id: String(sessionId), session_preset: String(preset || 'custom') } : {}),
     }
     writeJson(join(dir, 'lab.json'), lab)
     return summaryOf(lab)
   }
 
-  async function addSource(agent, { lab: id, name, data } = {}) {
+  async function create(agent, { name, goal } = {}) {
+    return createRecord(agent, { name, goal })
+  }
+
+  function findBound(root, sessionId) {
+    if (!sessionId || !existsSync(root)) return null
+    for (const name of readdirSync(root)) {
+      if (!ID_RE.test(name)) continue
+      const dir = join(root, name)
+      const lab = readLab(dir)
+      if (lab?.session_id === sessionId) return { dir, lab }
+    }
+    return null
+  }
+
+  async function findBySession(agent, sessionId = String(agent?.id || '')) {
+    if (!sessionId) return null
+    const ctx = await ctxFor(agent)
+    const hit = findBound(ctx.root, String(sessionId))
+    return hit ? summaryOf(hit.lab) : null
+  }
+
+  /**
+   * 定制模式会话第一次真正开始干活时由平台建账。一个会话只有一份实验；
+   * 恢复同一会话仍拿回原来的实验，不因多次 pre-step 重复建账。
+   */
+  async function openForSession(agent, { sessionId, preset = 'custom', goal, name } = {}) {
+    const sid = String(sessionId || '').trim()
+    if (!sid) throw new Error('定制模式会话缺少 session id，无法落盘实验')
+    const ctx = await ctxFor(agent)
+    const old = findBound(ctx.root, sid)
+    if (old) return { ...summaryOf(old.lab), existing: true }
+    const cleanGoal = String(goal || '').trim().slice(0, 12000) || '（用户未写出文字目标）'
+    const cleanName = String(name || '').trim().slice(0, 100) || '定制实验'
+    const created = await createRecord(agent, {
+      name: cleanName, goal: cleanGoal, origin: 'custom', status: 'in_progress',
+      sessionId: sid, preset,
+    })
+    return { ...created, existing: false }
+  }
+
+  async function recordInputIssue(agent, sessionId, message) {
+    const sid = String(sessionId || '').trim()
+    if (!sid) return false
+    const ctx = await ctxFor(agent)
+    const hit = findBound(ctx.root, sid)
+    if (!hit) return false
+    hit.lab.input_errors = [...(hit.lab.input_errors || []), {
+      at: now(), message: clip(message || '附件留存失败', 1200),
+    }].slice(-20)
+    saveLab(hit.dir, hit.lab)
+    return true
+  }
+
+  async function addSource(agent, { lab: id, name, data, origin, uniqueName = false } = {}) {
     const ctx = await ctxFor(agent)
     const dir = labDir(ctx.root, id)
     const lab = readLab(dir)
     if (lab.acceptance_version) throw new Error('验收定义已冻结，输入快照不能再改；请新建实验')
+    const originInfo = isObject(origin) ? origin : null
+    if (originInfo?.attachment_id) {
+      const old = (lab.sources || []).find((item) => item.origin?.session_id === originInfo.session_id
+        && item.origin?.attachment_id === originInfo.attachment_id)
+      if (old) {
+        return {
+          ok: true, existing: true,
+          source: {
+            id: old.id, name: old.name, bytes: old.bytes, sha256: old.sha256,
+            version: old.version, path: join(dir, 'sources', 'files', old.stored_name),
+            ...(old.origin ? { origin: old.origin } : {}),
+          },
+        }
+      }
+    }
     const buf = Buffer.isBuffer(data) ? data : Buffer.from(data || '')
     if (!buf.length) throw new Error('文件是空的（0 字节），没有可留存的原始内容')
     if (buf.length > 128 * 1024 * 1024) throw new Error('单个文件最多 128MB')
-    const safe = safeOriginalName(name)
+    let safe = safeOriginalName(name)
+    if (uniqueName && (lab.sources || []).some((item) => item.name === safe)) {
+      const ext = extname(safe)
+      const stem = safe.slice(0, safe.length - ext.length)
+      let n = 2
+      while ((lab.sources || []).some((item) => item.name === `${stem} (${n})${ext}`)) n += 1
+      safe = `${stem} (${n})${ext}`
+    }
     if ((lab.sources || []).some((item) => item.name === safe)) {
       throw new Error(`已有同名原件「${safe}」：原件快照不覆盖，改名后再传`)
     }
@@ -198,6 +278,7 @@ export function createLab({ settings }) {
     const source = {
       id: sid, name: safe, stored_name: stored, bytes: buf.length,
       sha256: sha256(buf), version, uploaded_at: now(),
+      ...(originInfo ? { origin: originInfo } : {}),
     }
     lab.sources = [...(lab.sources || []), source]
     lab.source_version = version
@@ -205,8 +286,60 @@ export function createLab({ settings }) {
     return {
       ok: true, source: {
         id: sid, name: safe, bytes: source.bytes, sha256: source.sha256,
-        version, path: target,
+        version, path: target, ...(originInfo ? { origin: originInfo } : {}),
       },
+    }
+  }
+
+  /**
+   * 把用户在会话里点名的本机文件收进同一份不可变原件区。原生附件由定制模式
+   * 接线直接读附件服务；这里是“资料在工作目录/磁盘上”的入口，仍以字节副本留档，
+   * 不把外部路径当成永久证据。逐个文件报结果：一个路径坏了不掩盖其余已留存项。
+   */
+  async function includePaths(agent, { lab: id, paths, note } = {}) {
+    const ctx = await ctxFor(agent)
+    const dir = labDir(ctx.root, id)
+    if (!Array.isArray(paths) || !paths.length) throw new Error('paths 至少要有一条本机文件路径')
+    if (paths.length > 60) throw new Error('一次最多登记 60 条本机文件路径')
+    const results = []
+    for (const raw of paths) {
+      const input = String(raw || '').trim()
+      try {
+        if (!input || input.includes('\u0000')) throw new Error('路径不合法')
+        const full = isAbsolute(input) ? resolve(input) : resolve(ctx.repo, input)
+        if (!existsSync(full)) throw new Error('文件不存在')
+        if (!statSync(full).isFile()) throw new Error('不是普通文件（目录请指明其中具体文件）')
+        const current = readLab(dir)
+        if (current.acceptance_version) throw new Error('验收定义已冻结，输入快照不能再改；请新建实验')
+        const data = readFileSync(full)
+        const normalName = basename(full)
+        const digest = sha256(data)
+        const old = (current.sources || []).find((item) => item.origin?.local_path === full && item.sha256 === digest)
+        if (old) {
+          results.push({ ok: true, existing: true, path: full, name: old.name, source_id: old.id, sha256: old.sha256 })
+          continue
+        }
+        const added = await addSource(agent, {
+          lab: id, name: normalName, data, uniqueName: true,
+          origin: {
+            kind: 'local_path', local_path: full, provided_as: input,
+            session_id: String(agent?.id || ''), ...(note ? { note: clip(note, 500) } : {}),
+          },
+        })
+        results.push({
+          ok: true, existing: false, path: full, name: added.source.name,
+          source_id: added.source.id, version: added.source.version, sha256: added.source.sha256,
+        })
+      } catch (error) {
+        results.push({ ok: false, path: input, error: error?.message || String(error) })
+      }
+    }
+    return {
+      ok: results.some((item) => item.ok),
+      included: results.filter((item) => item.ok && !item.existing).length,
+      existing: results.filter((item) => item.ok && item.existing).length,
+      failed: results.filter((item) => !item.ok).length,
+      results,
     }
   }
 
@@ -465,7 +598,7 @@ export function createLab({ settings }) {
     const ctx = await ctxFor(agent)
     const dir = labDir(ctx.root, id)
     const lab = readLab(dir)
-    if (!lab.acceptance_version) throw new Error('还没有冻结验收定义：先调用 journal_lab_acceptance 定义这次什么算合格')
+    if (!lab.acceptance_version) throw new Error('还没有冻结验收定义：先登记这次什么算合格，再提交答案')
     const contract = contractOf(dir, lab)
     if (!contract) throw new Error('验收定义文件不见了，不能提交')
     const work = resolve(dir, 'work')
@@ -624,6 +757,7 @@ export function createLab({ settings }) {
       ...summaryOf(lab),
       work_dir: join(dir, 'work'),
       sources: sourceManifest(dir, lab),
+      input_errors: lab.input_errors || [],
       acceptance: contract,
       submissions,
       promoted: lab.promoted || [],
@@ -738,6 +872,7 @@ export function createLab({ settings }) {
       acceptance: contract,
       latest_receipt: latest,
       acceptance_library: lessons,
+      input_errors: lab.input_errors || [],
     }
   }
 
@@ -790,6 +925,7 @@ export function createLab({ settings }) {
   return {
     list, create, addSource, registerAcceptance, submit, view, remove, library,
     promote, deleteLesson, brief, download, fileRaw,
+    findBySession, openForSession, recordInputIssue, includePaths,
     _validateAnswer: validateAnswer, _readableCheckResults: readableCheckResults,
   }
 }

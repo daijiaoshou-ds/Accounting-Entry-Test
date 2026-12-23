@@ -1,8 +1,8 @@
 {
   "name": "dsh-journal-workbench",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "把序时账的 jobflow 阶段机接进 DSH：程序阶段照常跑，AI 复核由当前会话的 agent 完成，人有一个工作台页面。",
+  "description": "把序时账的 jobflow 阶段机接进 DSH，并提供第六个模式「定制模式」：AI 按目标和资料定制做法、自定验收，平台留痕、执行并程序交付，审计工作台看账。",
   "type": "module",
   "main": "index.js",
   "exports": {

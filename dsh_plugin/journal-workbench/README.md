@@ -12,7 +12,7 @@
 
 两半，同一个操作层：
 
-- **agent 侧**：14 个 `journal_*` 工具（正式工作流 11 个 + 实验区 3 个），全部按需加载（见「工具按需加载」），整条链在对话里就能跑完；
+- **agent 侧**：既有工作流由 `journal_load` 按需加载 14 个 `journal_*` 工具（正式工作流 11 个 + 实验区旧入口 3 个）；另有 DSH 第六个模式 **「定制模式」**，在普通新会话里直接工作，四个 `journal_custom_*` 工具自动绑定该会话的定制实验；
 - **人这侧**：会话视图里的「会计分录」页签，选功能、传账、确认字段映射、
   看阶段时间线、在复核表里改几条、跑完在页面上直接看产物表、下载产物。
 
@@ -37,7 +37,8 @@
 plugin_manager install_bundle  target = <本目录绝对路径>
 ```
 
-装完是新 bundle，`cordis.patch.yml` 插入一行 Host 插件，工具表里先只多一个 `journal_load`；
+装完是新 bundle，`cordis.patch.yml` 插入 Host 插件并声明第六个 agent preset「定制模式」；
+标准等既有会话仍只有按需加载器 `journal_load`，定制模式会话自动得到该模式的专属工具（见「定制模式与定制实验」）；
 `package.json` 的 `dsh.client` 让页面那半边加载进 Web UI（**左侧边栏多一个
 「审计工作台」图标，对话里也多一个页签**——两处是同一个工作台）。
 
@@ -60,7 +61,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 | `intake` | `journal_intake_brief`、`journal_intake_rescan`、`journal_intake_submit` | AI 上传资料：拿字段组 → 必要时按核实结果修正表头重扫 → 交字段方案 |
 | `review` | `journal_next`、`journal_todos`、`journal_submit`、`journal_report`、`journal_lessons`、`journal_features` | 复核会话看进度/待办、交结论、记经验、汇报 |
 | `workflow` | `journal_features`、`journal_inspect`、`journal_start`、`journal_next`、`journal_todos`、`journal_submit`、`journal_report`、`journal_lessons` | 从读表、起功能一路干到复核汇报（除 intake 外的 8 个） |
-| `lab` | `journal_lab_brief`、`journal_lab_acceptance`、`journal_lab_submit` | 实验区：拿原件/工作目录 → 由 AI 自己制定并冻结验收 → 交机器答案、拿回执 |
+| `lab` | `journal_lab_brief`、`journal_lab_acceptance`、`journal_lab_submit` | 旧实验入口：显式传 `lab` id 的工具面；保留给兼容脚本，定制模式不加载它 |
 | `all`（默认） | 全部 14 个 | 不确定会用到哪组，或自己要在对话里走完整条链 |
 
 同一会话重复调用或交叉加载不同分组不会重复注册；工具只在当前进程的本会话有效，
@@ -68,15 +69,39 @@ agent 销毁或插件卸载时回收。**重启、新建会话或后续调用报
 `journal_load` 即可。** AI 上传和复核的叫醒消息、页面上的可复制指令都已自带
 「先调用 `journal_load(group=…)`」的引导；自己写提示词时记得先让 AI 加载对应分组。
 
-## 实验区（Lab）
+定制模式不吃这一套：会话创建时 Host 把 `journal_custom_brief`、`journal_custom_acceptance`、
+`journal_custom_submit`、`journal_custom_include` 直接注册进该 agent 的 scope，并在同一
+scope 遮掉旧的 `journal_load`，不需要模型“先加载”。
 
-页面顶部的「实验区」是独立于正式工作区的通用 AI 任务线：**目标由人说清，方法由 AI 自己决定，平台只做原件、验收、留痕和渲染**。它不读 `task.json`、不要求选资料类型或字段映射、不进 `journal_features`，不会改变任何正式功能的资料门槛与口径。
+## 定制模式与定制实验（Custom）
 
-一次实验的持久事实都在 `_storage_jobs/.labs/<lab_id>/`（可用 `jobsDir` 配置根目录）：
+**定制模式**是审计工作台插件声明的第六个 agent preset（id `custom`，紧接 DSH 自带五个模式）：**用户说清目标和材料，AI 针对这一次任务现场定制处理办法，自己定验收，平台留痕、执行并渲染交付**。它不规定固定算法、字段或业务口径。
+
+入口是 DSH 的普通新会话：模式选「定制模式」，直接给资料、说目标。用户不用先来工作台填表或上传，也不用复制提示词给另一个会话。审计工作台页面是这次工作的**账本、人工复核台和交付页**，不是启动器。定制实验独立于正式工作区：不读 `task.json`、不要求资料类型/映射、不进 `journal_features`，不改变既有功能的门槛与口径。
+
+模式自带什么、由谁负责：
+
+| 层 | 内容 |
+|---|---|
+| preset 自带 | 面向本次目标定制的角色提示词；常规文件读写、搜索、shell（Windows 为 PowerShell）、提问、待办与上下文压缩；不含固定审计流程或正式复核工具 |
+| Host 按会话注入 | agent 以 `custom` 预设创建时，把四个 `journal_custom_*` 工具挂进该 agent；标准模式等其他会话看不到。工具不接受模型传 `lab` id，Host 只按当前会话绑定找实验，避免写错账 |
+| AI 执行 | 看原件、决定读表/清洗/算法、在专属 `work/` 写脚本与机器答案；正式提交前自定验收标准；被驳回按回执修正实质答案 |
+| 平台执行 | 首条任务消息进来即建实验并绑定；原生附件按原始字节收档；冻结验收；运行检查脚本；原件哈希复核；给回执；从答案程序渲染 xlsx；保存全部版本与人工复核信息 |
+| 只能由人做 | 判断 `review` 项；确认哪些真实通过过的验收准则值得沉淀为跨实验经验；决定是否把一次成功做法提升为正式功能 |
+
+交互与落盘规则：
+
+1. `agent/created` 发现 preset 为 `custom`，注册四个工具，并在该 agent 的 `agent/pre-step` 上接管输入。首个真实用户回合进入模型前，平台从用户正文取目标原文与自动短名，建一条 `origin=custom`、`status=in_progress` 的实验并写入 `session_id`。即使 AI 之后忘了调用工具，这次工作也已经在账上。
+2. DSH 的原生文件附件与图片附件由 Host 从附件服务读原始字节存入 `sources/`，记录 DSH `attachment_id`、消息 id 与原件哈希；同一附件重放幂等，同名不同文件自动加序号不覆盖。后续回合补传的资料仍归同一实验。用户只给了本机路径时，AI 用 `journal_custom_include` 交由 Host 逐个复制留档，逐条返回入档或失败原因；重复的同路径同字节幂等。
+3. 附件读取失败、空文件、超限等在实验账本留 `input_errors`，不吞掉实验也不让 AI 以为资料已留存；`brief` 和页面都显示。没有可自动留存的附件时，实验仍存在，页面注明“没有可自动留存的附件”，由 AI 根据路径用 `journal_custom_include` 补收或告诉用户缺什么。
+4. 验收定义登记前可补资料；登记后 `acceptance_version` 与原件快照锁定，再传附件不会改输入，只在 `input_errors` 留拒收原因。一次会话只有一份实验，一份实验只有一个绑定会话；不同会话的工具互不可见，拿别会话的 Agent 调绑定工具会被拒绝。
+5. AI 正式交答案必须走 `journal_custom_submit`；最终交付件由平台程序渲染，不靠 AI 自报“完成”。AI 的普通对话是执行界面，工作台自动轮询显示账本状态；页面不再有目标/名称表单、文件上传或复制提示词按钮。页面保留人工复核、删除实验、确认沉淀经验与下载交付件。
+
+数据持久事实都在 `_storage_jobs/.labs/<lab_id>/`（可用 `jobsDir` 配置根目录）：
 
 ```text
-lab.json                          # 名称、目标、状态、提交索引
-sources/files/src_0001__原件名    # 任意格式，原始字节只增不改；验收前锁快照
+lab.json                          # 名称、目标原文、状态、origin、session_id、提交索引、input_errors
+sources/files/src_0001__原件名    # 原生附件/本机路径文件，原始字节只增不改；验收登记后锁快照
 work/                             # AI 的自由工作目录：脚本、草稿、机器答案
 acceptance/a0001/contract.json    # AI 自拟的验收定义：准则、方法、严重级别
 acceptance/a0001/checker.py       # 自动验收脚本的冻结快照（有 check 准则时）
@@ -86,18 +111,17 @@ submissions/s0001/receipt.json    # 逐条验收回执、定位样本
 renders/s0001.xlsx                # 平台程序从答案生成的可丢弃工作簿
 ```
 
-流程：
+一次定制任务的工作流：
 
-1. 页面建实验，填名称与目标，直接上传任意文件（不选 kind、不扫表头、不配字段）；验收定义登记后原件快照锁定。
-2. 复制页面提示词给 DSH 会话里的 AI。它先 `journal_load(group="lab")`，再 `journal_lab_brief` 拿原件路径、工作目录、答案格式和自己的实验状态。
-3. **AI 制定验收**：`journal_lab_acceptance` 提交可阅读的准则。能自动验证的 `method=check`，由 AI 写 `work/` 下 Python 检查脚本；不能机器验证的 `method=review` 明确留给人，不冒充通过。平台只负责冻结、执行、留痕，不预置任何业务校验规则。验收定义一旦登记不可修改或放宽，要换口径只能新建实验。
-4. **AI 交机器答案**：答案 JSON 至少含 `title`、`summary`，可带 `findings` / `assumptions` / `limitations` 与 `tables`（每表 `columns:[{key,label,type}]`、`rows:[对象]`，每行显式含所有列 key）。`journal_lab_submit` 写 `work/` 下答案路径；平台快照答案与当时的 `work/` 小脚本、复核原件哈希、运行冻结检查脚本。
-5. 检查脚本只用标准库/已装包读 `LAB_ANSWER_PATH`（本次答案快照），向 `LAB_CHECK_RESULT` 写 `{"results":{"准则id":{"ok":true,"detail":"…","samples":[]}}}`；环境另有 `LAB_LAB_DIR`、`LAB_WORK_DIR`、`LAB_ACCEPTANCE_DIR`、`LAB_SOURCE_DIR`、`LAB_SNAPSHOT_DIR`。脚本不可改答案或原件，超时/异常/漏交准则都成为阻断项。
-6. 回执 `status`：`accepted`（全部通过）；`accepted_with_warnings`（阻断项通过，仅 warning 级准则未过）；`needs_review`（无阻断，但 review 准则不自动通过）；`rejected`（结构错误、阻断项失败、验收脚本异常、原件被改）；`render_failed`（平台渲染器自身失败）。被驳回也保留版本与定位回执；可修正答案重交为新版本。
-7. 非 `rejected` 时，平台用 `src/lab_render.py`（openpyxl）从答案自动生成「概览 + 各数据表」工作簿；字体、列宽、冻结窗格、数字格式都由程序负责。AI 不再生成或回看最终 Excel，想调整实质结论交新答案版本即可，旧快照不被覆盖。
-8. 人工看完回执可在页面把通过的某条验收准则「沉淀为验收经验」：写入 `.labs/library.json` 与检查模板副本；之后别的实验的 `journal_lab_brief` 会带上这些人工确认过的原则供 AI 参考。没通过过的准则不能沉淀，AI 自拟本身也不算人工确认。
+1. 用户在 DSH 新会话选「定制模式」，传资料、说目标；平台自动建账并绑定，AI 先 `journal_custom_brief` 拿原件绝对路径、专属 `work/` 目录、当前状态、人工确认过的经验和可能的 `input_errors`。需要补收本机路径时用 `journal_custom_include`。
+2. **AI 制定验收**：`journal_custom_acceptance` 提交可阅读的准则。能自动验证的 `method=check`，由 AI 写 `work/` 下 Python 检查脚本；不能机器验证的 `method=review` 明确留给人，不冒充通过。平台只负责冻结、执行、留痕，不预置任何业务校验规则。验收定义登记后不可修改或放宽，要换口径只能新建实验。
+3. **AI 交机器答案**：答案 JSON 至少含 `title`、`summary`，可带 `findings` / `assumptions` / `limitations` 与 `tables`（每表 `columns:[{key,label,type}]`、`rows:[对象]`，每行显式含所有列 key）。`journal_custom_submit` 写 `work/` 下答案路径；平台快照答案与当时的 `work/` 小脚本、复核原件哈希、运行冻结检查脚本。
+4. 检查脚本只用标准库/已装包读 `LAB_ANSWER_PATH`（本次答案快照），向 `LAB_CHECK_RESULT` 写 `{"results":{"准则id":{"ok":true,"detail":"…","samples":[]}}}`；环境另有 `LAB_LAB_DIR`、`LAB_WORK_DIR`、`LAB_ACCEPTANCE_DIR`、`LAB_SOURCE_DIR`、`LAB_SNAPSHOT_DIR`。脚本不可改答案或原件，超时/异常/漏交准则都成为阻断项。
+5. 回执 `status`：`accepted`（全部通过）；`accepted_with_warnings`（阻断项通过，仅 warning 级准则未过）；`needs_review`（无阻断，但 review 准则不自动通过）；`rejected`（结构错误、阻断项失败、验收脚本异常、原件被改）；`render_failed`（平台渲染器自身失败）。被驳回也保留版本与定位回执，回执直接返回原定制会话；AI 可修正答案重交为新版本。
+6. 非 `rejected` 时，平台用 `src/lab_render.py`（openpyxl）从答案自动生成「概览 + 各数据表」工作簿；字体、列宽、冻结窗格、数字格式都由程序负责。答案与交付件分开，旧快照不被新答案覆盖。
+7. 人工看完回执可在页面把某条**曾在真实回执中 outcome=pass** 的验收准则「沉淀为验收经验」：写入 `.labs/library.json` 与检查模板副本；之后其他实验的 `journal_custom_brief` 会带上这些人工确认过的原则供 AI 参考。没通过过的准则不能沉淀，AI 自拟本身也不算人工确认。
 
-页面入口与提示词只规定结果、留痕及验收协议，不规定 AI 用什么工具、怎样清洗或算法。插件不接模型 API，唤醒仍是在 DSH 会话里由当前 agent 执行。
+模式的系统提示词只规定目标导向的角色、边界与验收协议，不规定 AI 用什么工具、怎样清洗或算法。插件不接模型 API；推理由使用当前 DSH 会话所选模型的正常 agent 完成。验收脚本与普通 agent 的 shell 一样以本机用户权限运行，这是实验区能力，不是对抗恶意代码的生产隔离保证；`accepted` 也只表示满足 AI 自拟且当时实际执行的验收，不代表审计结论经人工确认。
 
 
 ## 配置（都可省）
@@ -117,7 +141,7 @@ renders/s0001.xlsx                # 平台程序从答案生成的可丢弃工�
     reviewLimit: 20        # 每次内联多少条待办
     autoWake: true         # 跑到复核位自动叫醒发起它的 agent（默认关，页面上的按钮手动叫）
     reviewPreset: standard # 复核会话用哪个 agent preset（决定它有没有读写文件/跑脚本的工具）
-    labCheckTimeoutMs: 180000 # 实验区验收脚本的单次超时（毫秒，默认 180000）
+    labCheckTimeoutMs: 180000 # 定制实验验收脚本的单次超时（毫秒，默认 180000）
 ```
 
 `autoWake: false` 关掉自动叫醒后，页面上的「叫 AI 复核」仍然可用（它是手动的）。
@@ -266,7 +290,7 @@ renders/s0001.xlsx                # 平台程序从答案生成的可丢弃工�
 | POST | `/plugin/journal/decide` | 交结论 / 弃权 |
 | POST | `/plugin/journal/resume` | 失败/中止后重试 |
 | POST | `/plugin/journal/stop` | 中止：先杀进程、再写 `aborted` |
-| GET/POST | `/plugin/journal/lab/*` | 实验区：`/lab/list`、`/lab/view`、`/lab/library`、`/lab/download`；`/lab/create`、`/lab/upload`（任意文件原始字节）、`/lab/promote`、`/lab/lesson-delete`、`/lab/delete` |
+| GET/POST | `/plugin/journal/lab/*` | 定制实验：`/lab/list`、`/lab/view`、`/lab/library`、`/lab/download` 只读看账与取件；`/lab/promote`、`/lab/lesson-delete` 是人工复盘动作；`/lab/delete` 删实验。`/lab/create`、`/lab/upload` 仅为旧页面草稿和脚本保留后台兼容，不是定制模式的入口，前端不再调用 |
 
 只读接口不强制 `sid`：侧栏那条入口没有会话，插件按 `repoRoot` 或当前工作目录找项目；
 从对话页签进来时带 `sid`，既能按会话目录找项目，也让 agent 侧的"叫醒"知道该叫谁。
@@ -288,6 +312,15 @@ renders/s0001.xlsx                # 平台程序从答案生成的可丢弃工�
 | `journal_lab_brief` | 实验区只读入口：原件绝对路径、工作目录、机器答案格式、冻结验收、最近回执、人工沉淀的验收原则 |
 | `journal_lab_acceptance` | AI 自定本次验收准则并冻结；`check` 配 `work/` 下 Python 检查脚本，`review` 留人工判断；登记后不可改 |
 | `journal_lab_submit` | 交 `work/` 下的答案 JSON；平台快照、跑验收、返回逐条回执，通过后程序渲染 Excel（AI 不交 xlsx） |
+
+定制模式的四个会话绑定工具（由 Host 直接挂进 `custom` 预设的 agent scope，不在 `journal_load` 的 14 个里；参数均不传 `lab` id）：
+
+| 工具 | 什么时候用 |
+|---|---|
+| `journal_custom_brief` | 只读入口：按当前会话绑定返回实验目标、原件绝对路径与哈希、专属工作目录、答案格式、冻结验收、最近回执、人工沉淀经验和 `input_errors` |
+| `journal_custom_acceptance` | AI 为这次任务自定验收准则并冻结；`check` 需 `work/` 下 Python 检查脚本，`review` 留人工；验收定义只此一版，不覆盖不放宽 |
+| `journal_custom_submit` | 交 `work/` 下答案 JSON；平台执行冻结检查、原件哈希复核、返回逐条回执并在非驳回状态程序渲染 Excel，新版本只增不改旧快照 |
+| `journal_custom_include` | 把用户在会话里明确提供的本机文件路径复制进原件区，逐条返回入档/已存在/失败及哈希；只收用户提到的资料，不代替原生附件自动留存，不用于扫描无关文件 |
 
 **AI 上传的探查引导与纠错**：叫醒消息、页面可复制指令和工具说明都引导 AI
 **优先用 xl 工具 + 自由发挥**。探查原始表格首选当前会话可用的 `xl_load` / `xl_*`
