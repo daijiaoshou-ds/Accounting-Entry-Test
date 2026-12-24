@@ -9,12 +9,15 @@ import { dirname, join, relative } from 'node:path'
  *
  * 资产只固化目标/所需资料、流程、判断经验、呈现规格和可机械验证的约束；
  * 当次业务脚本、行号、笔数、金额和命中结果属于实验底稿，不写进资产。
- * AI 只能提交草稿；只有人在工作台确认的版本才会成为 confirmed_version，并在
- * 后续定制会话的 brief 里交给 AI 参考。已确认版本一直保留，之后的新草稿不会
- * 悄悄覆盖它；人明确确认新版本后才切换。
+ * 不再设人工审批/采用闸门：AI 在真实交付后写出的方法自动归入实验区的一个功能
+ * 框，成为当前生效版本；人工修订或用旧版另存也直接生效。版本只增不减，旧快照
+ * 永远保留，未停用的当前版本进入后续定制会话的 brief。功能框由资产上的
+ * function_id / function_title 派生，一串资产属于同一功能，删除最后一个资产时
+ * 框自然消失，不另养一套可能与资产失联的目录。
  */
 
 export const ASSET_ID_RE = /^ast_[a-z0-9]{8}$/
+export const FUNCTION_ID_RE = /^(?:fn|ast)_[a-z0-9]{8}$/
 export const ASSET_VERSION_DIR_RE = /^v\d{4}$/
 const CHECK_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/
 const COLUMN_TYPES = new Set(['text', 'number', 'integer', 'amount', 'boolean', 'date', 'datetime'])
@@ -236,9 +239,13 @@ function writeVersion(dir, manifest) {
 }
 
 export function assetStatus(meta) {
-  if (meta.archived) return 'archived'
-  if (meta.confirmed_version == null) return 'draft'
-  return meta.confirmed_version === meta.current_version ? 'confirmed' : 'reconfirm'
+  return meta.archived ? 'archived' : 'active'
+}
+
+function functionIdentity(meta, currentTitle) {
+  const stableId = FUNCTION_ID_RE.test(String(meta.function_id || '')) ? meta.function_id : meta.id
+  const stored = typeof meta.function_title === 'string' ? meta.function_title.trim() : ''
+  return { id: stableId, title: stored || currentTitle }
 }
 
 export function assetSummary(meta, dir = null) {
@@ -247,14 +254,13 @@ export function assetSummary(meta, dir = null) {
   const status = assetStatus(meta)
   const versions = actualDir ? versionNumbers(actualDir).length : meta.current_version
   const c = current?.content
+  const title = current?.title || meta.title || ''
+  const fn = functionIdentity(meta, title)
   return {
-    id: meta.id, title: current?.title || meta.title || '',
+    id: meta.id, title,
     purpose: clip(c?.purpose || '', 360),
     status,
     current_version: meta.current_version,
-    confirmed_version: meta.confirmed_version ?? null,
-    confirmed_at: meta.confirmed_at || '',
-    confirmed_by: meta.confirmed_by || '',
     version_count: versions,
     workflow_chars: (c?.workflow || '').length,
     lesson_chars: (c?.lessons || '').length,
@@ -264,6 +270,7 @@ export function assetSummary(meta, dir = null) {
     created_at: meta.created_at, updated_at: meta.updated_at,
     created_by: meta.created_by || 'ai', origin: meta.origin || null,
     archived: !!meta.archived,
+    function_id: fn.id, function_title: fn.title,
   }
 }
 
@@ -286,13 +293,42 @@ export function listAssets(root) {
   return assets
 }
 
+/** 实验区的功能框：按资产携带的功能身份归组，不单独维护容易失联的目录。 */
+export function listFunctions(root) {
+  const boxes = new Map()
+  for (const asset of listAssets(root)) {
+    let box = boxes.get(asset.function_id)
+    if (!box) {
+      box = {
+        id: asset.function_id, title: asset.function_title,
+        purpose: asset.status === 'active' ? asset.purpose : '',
+        asset_count: 0, active_count: 0, archived_count: 0,
+        created_at: asset.created_at, updated_at: asset.updated_at,
+      }
+      boxes.set(asset.function_id, box)
+    }
+    box.asset_count += 1
+    if (asset.status === 'active') {
+      box.active_count += 1
+      if (!box.purpose && asset.purpose) box.purpose = asset.purpose
+    } else box.archived_count += 1
+    if (asset.created_at && asset.created_at < box.created_at) box.created_at = asset.created_at
+    if (asset.updated_at && asset.updated_at > box.updated_at) {
+      box.updated_at = asset.updated_at
+      if (asset.status === 'active' && asset.purpose) box.purpose = asset.purpose
+    }
+    if (!box.purpose && asset.purpose) box.purpose = asset.purpose
+  }
+  return [...boxes.values()].sort((a, b) =>
+    String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)))
+}
+
 function versionList(dir, meta) {
   return versionNumbers(dir).map((version) => {
     const manifest = readManifest(dir, version)
     return {
       version, created_at: manifest.created_at, author: manifest.author, note: manifest.note || '',
       title: manifest.title, current: version === meta.current_version,
-      confirmed: version === meta.confirmed_version,
     }
   })
 }
@@ -304,12 +340,10 @@ export function viewAsset(root, id, { version } = {}) {
   const manifest = readManifest(dir, chosen)
   return {
     ...assetSummary(meta, dir),
-    confirmed_note: meta.confirmed_note || '',
     versions: versionList(dir, meta),
     selected: {
       version: manifest.version, created_at: manifest.created_at, author: manifest.author,
       current: manifest.version === meta.current_version,
-      confirmed: manifest.version === meta.confirmed_version,
       note: manifest.note || '', title: manifest.title, source: manifest.source || null,
       content: manifest.content,
     },
@@ -337,11 +371,72 @@ function newAssetId(root) {
   throw new Error('生成功能资产 id 失败')
 }
 
+function normalizeFunctionName(value, fallback = '') {
+  const raw = value === undefined || value === null || (typeof value === 'string' && !value.trim()) ? fallback : value
+  if (typeof raw !== 'string') throw new Error('功能框名称必须是字符串')
+  const name = raw.trim().replace(/\s+/g, ' ')
+  if (!name) throw new Error('功能框名称不能为空')
+  if (name.length > 60) throw new Error('功能框名称最多 60 字')
+  return name
+}
+
+function functionMatchKey(name) {
+  return normalizeFunctionName(name).normalize('NFKC').toLowerCase()
+}
+
+function newFunctionId(root) {
+  const used = new Set(listAssets(root).map((item) => item.function_id))
+  for (let i = 0; i < 32; i += 1) {
+    const id = `fn_${randomBytes(4).toString('hex')}`
+    if (!used.has(id)) return id
+  }
+  throw new Error('生成功能框 id 失败')
+}
+
+function resolveFunctionForSave(root, { functionId, functionName, title }) {
+  const explicit = typeof functionId === 'string' ? functionId.trim() : ''
+  if (functionId !== undefined && functionId !== null && typeof functionId !== 'string') {
+    throw new Error('功能框 id 必须是字符串')
+  }
+  if (explicit) {
+    if (!FUNCTION_ID_RE.test(explicit)) throw new Error('功能框 id 不合法')
+    const hit = listFunctions(root).find((item) => item.id === explicit)
+    if (!hit) throw new Error(`找不到功能框 ${explicit}；新建功能请省略 function_id，改用 function_name`)
+    return { id: hit.id, title: hit.title, legacy: hit.id.startsWith('ast_') }
+  }
+  const wanted = normalizeFunctionName(functionName, title)
+  const hit = listFunctions(root).find((item) => functionMatchKey(item.title) === functionMatchKey(wanted))
+  if (hit) return { id: hit.id, title: hit.title, legacy: hit.id.startsWith('ast_') }
+  return { id: newFunctionId(root), title: wanted, legacy: false }
+}
+
+/** 旧资产没有功能字段时，用第一次保存/归并时确定的框名补记锚点，之后改名不会把框拆散。 */
+function backfillLegacyAnchor(root, functionId, functionTitle) {
+  if (!String(functionId).startsWith('ast_')) return
+  const base = join(root, 'assets')
+  if (!existsSync(base)) return
+  for (const name of readdirSync(base)) {
+    if (!ASSET_ID_RE.test(name) || name !== functionId) continue
+    try {
+      const dir = join(base, name)
+      const meta = readMeta(dir)
+      if (meta.function_id) continue
+      meta.function_id = functionId
+      meta.function_title = meta.function_title || functionTitle || meta.title
+      writeJson(join(dir, 'asset.json'), meta)
+    } catch {
+      // 个别损坏目录不拖垮正在保存的新资产。
+    }
+  }
+}
+
 /**
- * 保存一个新草稿版本。AI 或人每次保存都只增版本，不改旧快照；
- * 已有 confirmed_version 不会被一次编辑或 AI 重写悄悄替换。
+ * 保存一个立即生效的新版本。AI 或人每次保存都只增版本，不改旧快照；
+ * 新资产归入指定/同名的功能框，否则建一个新框。无需任何审批。
  */
-export function saveAsset(root, { id, title, content, author = 'human', note, source = null } = {}) {
+export function saveAsset(root, {
+  id, title, content, author = 'human', note, source = null, functionId, functionName,
+} = {}) {
   if (!['ai', 'human'].includes(author)) throw new Error('资产版本作者只能是 ai 或 human')
   const cleanTitle = typeof title === 'string' ? title.trim() : ''
   if (!cleanTitle) throw new Error('功能资产名称不能为空')
@@ -354,18 +449,23 @@ export function saveAsset(root, { id, title, content, author = 'human', note, so
   if (id) {
     dir = assetDir(root, id)
     meta = readMeta(dir)
-    if (meta.archived) throw new Error('功能资产已停用，先在功能资产页恢复，再保存新版本')
+    if (meta.archived) throw new Error('这个功能资产已停用，先重新启用再保存新版本')
     if (author === 'ai' && meta.origin?.lab_id && source?.lab_id && meta.origin.lab_id !== source.lab_id) {
       throw new Error('这个功能资产来自另一个实验，当前会话不能改写它')
     }
+    if (!meta.function_id) meta.function_id = meta.id
+    if (!meta.function_title) meta.function_title = meta.title || cleanTitle
   } else {
+    const fn = resolveFunctionForSave(root, { functionId, functionName, title: cleanTitle })
+    if (fn.legacy) backfillLegacyAnchor(root, fn.id, fn.title)
     const newId = newAssetId(root)
     dir = join(root, 'assets', newId)
     mkdirSync(join(dir, 'versions'), { recursive: true })
     meta = {
       format: 1, id: newId, title: cleanTitle, created_at: stamp, updated_at: stamp,
       created_by: author, origin: source?.lab_id ? { lab_id: source.lab_id, lab_name: source.lab_name || '' } : null,
-      current_version: 0, confirmed_version: null, confirmed_at: '', confirmed_by: '', confirmed_note: '',
+      function_id: fn.id, function_title: fn.title,
+      current_version: 0,
       archived: false, archived_at: '', archived_by: '',
     }
   }
@@ -385,7 +485,7 @@ export function saveAsset(root, { id, title, content, author = 'human', note, so
 export function restoreVersion(root, id, { fromVersion, note, source = null } = {}) {
   const dir = assetDir(root, id)
   const meta = readMeta(dir)
-  if (meta.archived) throw new Error('功能资产已停用，先恢复后再回到旧版本')
+  if (meta.archived) throw new Error('这个功能资产已停用，先重新启用再另存旧版本')
   const previous = readManifest(dir, fromVersion)
   const stamp = now()
   const version = Math.max(meta.current_version || 0, ...versionNumbers(dir), 0) + 1
@@ -395,26 +495,13 @@ export function restoreVersion(root, id, { fromVersion, note, source = null } = 
     title: previous.title, ...(source ? { source } : {}), content: previous.content,
   }
   writeVersion(dir, manifest)
+  if (!meta.function_id) meta.function_id = meta.id
+  if (!meta.function_title) meta.function_title = meta.title || previous.title
   meta.title = previous.title
   meta.current_version = version
   meta.updated_at = stamp
   writeJson(join(dir, 'asset.json'), meta)
   return { ok: true, asset: assetSummary(meta, dir), version: { ...manifest } }
-}
-
-export function confirmAsset(root, id, { version, note } = {}) {
-  const dir = assetDir(root, id)
-  const meta = readMeta(dir)
-  if (meta.archived) throw new Error('功能资产已停用，不能确认；先恢复')
-  const chosen = version === undefined || version === null || version === '' ? meta.current_version : Number(version)
-  readManifest(dir, chosen)
-  meta.confirmed_version = chosen
-  meta.confirmed_at = now()
-  meta.confirmed_by = 'human'
-  meta.confirmed_note = normalizeNote(note)
-  meta.updated_at = meta.confirmed_at
-  writeJson(join(dir, 'asset.json'), meta)
-  return { ok: true, asset: assetSummary(meta, dir) }
 }
 
 export function archiveAsset(root, id, { archived = true } = {}) {
@@ -434,24 +521,28 @@ export function deleteAsset(root, id) {
   return { ok: true, removed: id }
 }
 
-/** 后续定制会话的 brief 只带人工确认过的版本；未经确认的 AI 草稿不回流为经验。 */
-export function confirmedAssetsForBrief(root, limit = 20) {
+/**
+ * 后续定制会话的 brief 携带所有未停用资产的当前生效版本。
+ * 没有审批指针：AI 写成保存即生效；人再编辑也只是让新版本成为当前版本。
+ */
+export function activeAssetsForBrief(root, limit = 20) {
   const assets = []
   for (const summary of listAssets(root)) {
-    if (summary.status === 'archived' || summary.confirmed_version == null) continue
+    if (summary.status !== 'active') continue
     try {
       const dir = assetDir(root, summary.id)
-      const manifest = readManifest(dir, summary.confirmed_version)
+      const manifest = readManifest(dir, summary.current_version)
       assets.push({
         id: summary.id, title: manifest.title, version: manifest.version,
-        confirmed_at: summary.confirmed_at,
+        function_id: summary.function_id, function_title: summary.function_title,
+        updated_at: summary.updated_at,
         purpose: manifest.content.purpose, applicability: manifest.content.applicability,
         materials: manifest.content.materials, workflow: manifest.content.workflow,
         lessons: manifest.content.lessons, presentation: manifest.content.presentation,
         checks: manifest.content.checks,
       })
     } catch {
-      // 损坏的已确认版本不喂给模型。
+      // 损坏的当前版本不喂给模型。
     }
     if (assets.length >= limit) break
   }

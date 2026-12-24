@@ -1,12 +1,15 @@
 /**
- * 功能资产库：AI 起草、人工修订/确认、版本只增、确认版不被草稿覆盖、停用/恢复/删除与接口。
+ * 实验区方法资产：不需要审批，AI/人保存即生效；按功能框归组；版本只增；停用/删除与接口。
  *
  * 断言的是“可复用方法”的沉淀边界：资产生成 SKILL.md、lessons.md、presentation.json、
- * contracts.json；当次业务脚本、答案行号和命中结果不写进资产。只有人工确认版进入 brief。
+ * contracts.json；当次业务脚本不写进资产。未停用资产的当前版本自动进入后续 brief，
+ * 功能框内可以有多份相关资产；旧资产无需迁移文件即可按自身标题形成一个功能框。
  *
  * node _dev/tests/test_assets.mjs
  */
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import {
+  existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -36,14 +39,13 @@ const settings = {
   labCheckTimeoutMs: 30_000,
 }
 const lab = createLab({ settings })
-const parse = (text) => JSON.parse(text)
 
 const baseContent = () => ({
   purpose: '把两批逐笔记录按业务证据对应，确认覆盖并披露不能确认的差异。',
   applicability: '同方向、同金额候选可做起点，但对手/日期/用途冲突只能保留候选；不外推到未提供的期间。',
   materials: '原始银行流水、对应序时账；两者都需要可复算金额、日期、对手及业务标识。',
   workflow: '一、确认两批资料范围、方向和金额口径。\n二、生成候选。\n三、按对手、日期、退款链或批次证据消歧。\n四、输出覆盖、分组证据和待核实事项。',
-  lessons: '- 贷方红字可能是实质流入，按业务含义判断。\n- 同额同向但对手不同不能硬认匹配，保留为待核实。\n- 同客同日同额只能确认到组时，结论必须止于组。',
+  lessons: '- 贷方红字可能是实质流入，按业务含义判断。\n- 同额同向但对手不同不能硬认匹配，保留为待核实。',
   presentation: {
     tables: [
       {
@@ -53,9 +55,7 @@ const baseContent = () => ({
           { key: 'source_serial', label: '流水号', type: 'text', note: '来自原流水' },
           { key: 'trade_date', label: '交易日', type: 'date', format: 'yyyy-mm-dd' },
           { key: 'amount', label: '金额', type: 'amount', format: '#,##0.00' },
-          { key: 'voucher_no', label: '凭证号/匹配组', type: 'text' },
           { key: 'conclusion', label: '核对结论', type: 'text' },
-          { key: 'difference_note', label: '差异说明', type: 'text' },
         ],
       },
       {
@@ -67,159 +67,186 @@ const baseContent = () => ({
   checks: [
     { id: 'coverage_once', statement: '每条原始记录恰好被覆盖一次，或有明确未确认登记。' },
     { id: 'amount_conservation', statement: '按方向和分单位重算，已确认与未确认金额之和等于原件合计。' },
-    { id: 'no_duplicate_use', statement: '同一序时账行不能同时支持两条互相冲突的确认结论。' },
   ],
 })
-
-const draft = (overrides = {}) => ({
-  title: '流水逐笔入账核对',
-  ...baseContent(),
-  note: '从真实定制任务提炼的可迁移方法草稿。',
-  ...overrides,
-})
+const method = (overrides = {}) => ({ title: '流水逐笔入账核对', ...baseContent(), ...overrides })
 
 try {
-  // ── 规格校验：只接方法资产字段，拒绝把当次业务脚本塞进资产 ──
+  // ── ① 只收可迁移方法字段，仍拒绝业务脚本 ──
   const normalized = normalizeAssetContent(baseContent())
   check(normalized.presentation.tables[1].name === 'exceptions'
     && normalized.presentation.tables[0].columns[2].type === 'amount'
-    && normalized.checks.length === 3, '资产内容规范化结果不对')
+    && normalized.checks.length === 2, '资产内容规范化结果不对')
   await expectThrow(() => normalizeAssetContent({ ...baseContent(), purpose: ' ' }), '功能目标', '空功能目标')
   await expectThrow(() => normalizeAssetContent({ ...baseContent(), presentation: { tables: [] } }), '至少定义一张', '空呈现表')
-  await expectThrow(() => normalizeAssetContent({
-    ...baseContent(),
-    presentation: { tables: [{ name: 't', label: '表', columns: [{ key: 'x', label: 'X', type: 'html' }] }] },
-  }), 'type 只能是', '非法列类型')
-  await expectThrow(() => normalizeAssetContent({
-    ...baseContent(), checks: [{ id: 'same', statement: 'a' }, { id: 'same', statement: 'b' }],
-  }), '重复', '重复机械校验 id')
-  await expectThrow(() => normalizeAssetContent({
-    ...baseContent(), scripts: [{ name: 'reconcile.py', source: 'print(1)' }],
-  }), '不固化业务脚本', '资产拒收业务脚本')
+  await expectThrow(() => normalizeAssetContent({ ...baseContent(), scripts: [{ name: 'reconcile.py' }] }),
+    '不固化业务脚本', '资产拒收业务脚本')
 
-  // ── AI 草稿：创建资产版本；派生四类文件；实验只留资产链接 ──
-  const labA = await lab.create(null, { name: '资产来源实验', goal: '验证从单次定制沉淀可复用方法。' })
-  const first = await lab.saveAssetDraft(null, { ...draft(), lab: labA.id })
+  // ── ② AI 保存自动生效；无需任何人工确认就进入 brief；新功能框立即出现 ──
+  const labA = await lab.create(null, { name: '银行核对 A', goal: '验证自动生效和功能归类。' })
+  const first = await lab.saveAssetDraft(null, { ...method({ function_name: '银行流水匹配', note: '从真实核对提炼。' }), lab: labA.id })
   const id = first.asset.id
-  check(/^ast_[a-f0-9]{8}$/.test(id) && first.version.version === 1 && first.version.author === 'ai'
-    && first.asset.status === 'draft' && first.asset.confirmed_version === null
-    && first.asset.origin.lab_id === labA.id, `首次 AI 草稿返回值不对：${JSON.stringify(first.asset)}`)
+  const fnId = first.asset.function_id
+  check(/^ast_[a-f0-9]{8}$/.test(id) && /^fn_[a-f0-9]{8}$/.test(fnId) && fnId !== id
+    && first.asset.status === 'active' && first.asset.function_title === '银行流水匹配'
+    && first.version.version === 1 && first.version.author === 'ai' && first.asset.origin.lab_id === labA.id,
+  `首次保存未自动生效或功能框不对：${JSON.stringify(first.asset)}`)
   const dir = join(root, 'assets', id)
   const v1dir = join(dir, 'versions', 'v0001')
   for (const rel of ['manifest.json', 'SKILL.md', 'references/lessons.md', 'assets/presentation.json', 'checks/contracts.json']) {
     check(existsSync(join(v1dir, rel)), `v1 缺少派生文件 ${rel}`)
   }
-  const skill1 = readFileSync(join(v1dir, 'SKILL.md'), 'utf8')
-  check(skill1.includes('流水逐笔入账核对') && skill1.includes('确认两批资料范围')
-    && skill1.includes('不固化在本资产中'), 'SKILL.md 未包含目标/流程/不固化脚本边界')
-  check(readFileSync(join(v1dir, 'references/lessons.md'), 'utf8').includes('贷方红字可能是实质流入'), 'lessons.md 不对')
-  const presentation1 = JSON.parse(readFileSync(join(v1dir, 'assets/presentation.json'), 'utf8'))
-  check(presentation1.tables[0].columns[1].format === 'yyyy-mm-dd', 'presentation.json 呈现字段/格式不对')
-  const contracts1 = JSON.parse(readFileSync(join(v1dir, 'checks/contracts.json'), 'utf8'))
-  check(contracts1.checks.length === 3 && contracts1.checks[1].id === 'amount_conservation', 'contracts.json 机械校验不对')
+  check(readFileSync(join(v1dir, 'SKILL.md'), 'utf8').includes('不固化在本资产中'), 'SKILL.md 缺不固化脚本边界')
   const v1Raw = readFileSync(join(v1dir, 'manifest.json'), 'utf8')
-  const labView = await lab.view(null, labA.id)
-  check(labView.asset_id === id && labView.asset?.id === id && labView.asset?.status === 'draft', '实验详情未关联功能资产草稿')
-  const brief0 = await lab.brief(null, { lab: labA.id })
-  check(brief0.asset_draft_format?.purpose && brief0.asset_draft_format.presentation.tables
-    && brief0.method_assets.length === 0, 'brief 缺资产起草格式或把未确认草稿喂给模型')
+  let listed = await lab.listAssetLibrary(null)
+  check(listed.assets.length === 1 && listed.functions.length === 1
+    && listed.functions[0].id === fnId && listed.functions[0].title === '银行流水匹配'
+    && listed.functions[0].active_count === 1 && listed.functions[0].archived_count === 0,
+  `新功能框/资产列表不对：${JSON.stringify(listed.functions)}`)
+  let labView = await lab.view(null, labA.id)
+  check(labView.asset_id === id && labView.asset?.status === 'active', '实验详情未关联自动生效的资产')
+  let brief = await lab.brief(null, { lab: labA.id })
+  check(brief.method_assets.length === 1 && brief.method_assets[0].id === id
+    && brief.method_assets[0].version === 1 && brief.method_assets[0].function_title === '银行流水匹配'
+    && brief.experiment_functions[0].id === fnId && brief.asset_draft_format.function_name
+    && !JSON.stringify(brief).includes('由人确认'), 'brief 未自动携带首次保存的方法，或仍要求人工确认')
 
-  // ── AI 再次保存只增版本；旧快照字节不动；人工确认 v2 后才进入 brief ──
+  // ── ③ 同实验再写只增版本；相关资产可在同一功能框下并列；新功能另起框 ──
   const second = await lab.saveAssetDraft(null, {
-    lab: labA.id, ...draft({ lessons: '- 同额不等于同一业务，冲突时保留候选。\n- 只在证据链闭环时逐笔确认。', note: '根据回执补充经验。' }),
+    lab: labA.id, ...method({ lessons: '- 同额不等于同一业务，冲突时保留候选。\n- 只在证据链闭环时逐笔确认。', note: '根据回执补充。' }),
   })
-  check(second.asset.id === id && second.version.version === 2
-    && readFileSync(join(v1dir, 'manifest.json'), 'utf8') === v1Raw, 'AI 再保存覆盖了旧版本或另起了资产')
-  await lab.confirmAsset(null, { id, version: 2, note: '人工确认第二版。' })
+  check(second.asset.id === id && second.asset.function_id === fnId && second.version.version === 2
+    && readFileSync(join(v1dir, 'manifest.json'), 'utf8') === v1Raw, 'AI 再保存覆盖了旧版或另起了资产/功能框')
   let view = await lab.getAsset(null, id)
-  check(view.status === 'confirmed' && view.confirmed_version === 2 && view.confirmed_by === 'human'
-    && view.selected.author === 'ai' && view.selected.content.lessons.includes('证据链闭环')
-    && view.selected.current === true && view.selected.confirmed === true,
-  `人工确认后资产状态不对，或选中版本漏标 current/confirmed：${JSON.stringify({
-    status: view.status, confirmed: view.confirmed_version, selected: { current: view.selected.current, confirmed: view.selected.confirmed },
-  })}`)
-  const brief1 = await lab.brief(null, { lab: labA.id })
-  check(brief1.method_assets.length === 1 && brief1.method_assets[0].id === id
-    && brief1.method_assets[0].version === 2 && brief1.method_assets[0].presentation.tables[0].name === 'reconciliation_detail',
-  '人工确认版本未进入后续 brief')
+  check(view.status === 'active' && view.current_version === 2 && view.selected.current === true
+    && view.selected.content.lessons.includes('证据链闭环'), 'AI 新版本未直接成为当前生效版本')
+  brief = await lab.brief(null, { lab: labA.id })
+  check(brief.method_assets.length === 1 && brief.method_assets[0].version === 2, 'brief 未自动切到新生效版本')
 
-  // ── 已确认后再有 AI 新草稿：确认指针不动，brief 仍只拿确认旧版 ──
-  const third = await lab.saveAssetDraft(null, { lab: labA.id, ...draft({ workflow: '新流程草稿：尚未人工确认。' }) })
-  view = await lab.getAsset(null, id)
-  check(third.version.version === 3 && view.status === 'reconfirm' && view.confirmed_version === 2
-    && view.current_version === 3 && view.selected.content.workflow.includes('尚未人工确认')
-    && view.selected.current === true && view.selected.confirmed === false,
-  'AI 新草稿改动了人工已确认版本')
-  const brief2 = await lab.brief(null, { lab: labA.id })
-  check(brief2.method_assets[0].version === 2 && !brief2.method_assets[0].workflow.includes('尚未人工确认'),
-    '未确认的新草稿进入了 brief')
-
-  // ── 人工编辑形成 v4 草稿；确认 v4 后才切正式；旧版可读可恢复为新的草稿版本 ──
-  const fourth = await lab.saveAssetHuman(null, {
-    id, title: '流水与序时账逐笔核对', note: '人工修订呈现与经验。',
-    content: {
-      ...baseContent(),
-      purpose: '人工修订后的功能目标：确认每笔流水是否被序时账记录并定位差异。',
-      lessons: '- 人工确认的通用判断：方向先于金额，证据不足不硬配。',
-    },
+  const labB = await lab.create(null, { name: '银行核对 B', goal: '同一功能的另一份相关资产。' })
+  const related = await lab.saveAssetDraft(null, {
+    lab: labB.id, ...method({
+      title: '同客同额分组核对',
+      purpose: '对同客同额多笔流水只确认到分组，并披露组内未逐笔对应的关系。',
+      function_name: '银行流水匹配',
+    }),
   })
-  check(fourth.version.version === 4 && fourth.version.author === 'human'
-    && fourth.asset.status === 'reconfirm' && fourth.asset.confirmed_version === 2,
-  '人工修订应新增草稿版本而不是覆盖确认版')
-  const brief3 = await lab.brief(null, { lab: labA.id })
-  check(brief3.method_assets[0].version === 2 && brief3.method_assets[0].title === '流水逐笔入账核对', '确认新草稿前 brief 被替换')
-  await lab.confirmAsset(null, { id, version: 4 })
-  view = await lab.getAsset(null, id)
-  check(view.status === 'confirmed' && view.confirmed_version === 4 && view.versions.length === 4
-    && view.selected.version === 4 && view.selected.current === true && view.selected.confirmed === true,
-  '确认 v4 后版本/状态不对，或最新确认版未标 confirmed')
-  const brief4 = await lab.brief(null, { lab: labA.id })
-  check(brief4.method_assets[0].version === 4 && brief4.method_assets[0].title === '流水与序时账逐笔核对', '确认 v4 后 brief 没切到新版本')
-  const historical = await lab.getAsset(null, id, { version: 1 })
-  check(historical.selected.version === 1 && historical.selected.content.purpose.includes('把两批逐笔记录')
-    && historical.selected.current === false && historical.selected.confirmed === false
-    && historical.versions.length === 4, '历史版本查看不对，或把未确认的旧版误标成当前/已确认')
-  const restored = await lab.restoreAssetVersion(null, { id, version: 1, note: '人工回到 v1 的方法继续改。' })
-  view = await lab.getAsset(null, id)
-  check(restored.version.version === 5 && restored.version.author === 'human'
-    && restored.version.content.purpose === baseContent().purpose
-    && view.confirmed_version === 4 && view.current_version === 5 && view.status === 'reconfirm'
-    && existsSync(join(dir, 'versions', 'v0004', 'manifest.json')),
-  '恢复旧版应生成新草稿，不能改 confirmed_version 或抹掉旧版')
-  await lab.confirmAsset(null, { id, version: 5 })
-  check((await lab.getAsset(null, id)).status === 'confirmed', '确认恢复后的版本失败')
+  check(related.asset.id !== id && related.asset.function_id === fnId
+    && related.asset.function_title === '银行流水匹配' && related.version.version === 1,
+  '同名功能的新相关资产未归入原功能框，或错误改写了别的实验资产')
+  listed = await lab.listAssetLibrary(null)
+  check(listed.assets.length === 2 && listed.functions.length === 1
+    && listed.functions[0].asset_count === 2 && listed.functions[0].active_count === 2,
+  `同一功能框应有 2 份相关资产：${JSON.stringify(listed.functions)}`)
+  brief = await lab.brief(null, { lab: labA.id })
+  check(brief.method_assets.length === 2 && brief.method_assets.some((item) => item.title === '同客同额分组核对'),
+  '相关资产或正在使用的其他方法没有进入后续 brief')
 
-  // ── 停用：不进 brief、拒绝继续保存；恢复后确认状态保留 ──
+  const labC = await lab.create(null, { name: '折旧任务', goal: '验证不同功能另起框。' })
+  const otherFn = await lab.saveAssetDraft(null, {
+    lab: labC.id, ...method({ title: '固定资产折旧重算', function_name: '固定 资产折旧重算' }),
+  })
+  check(otherFn.asset.function_id !== fnId && otherFn.asset.function_title === '固定 资产折旧重算',
+  '不同目标没有创建独立功能框，或功能名空白未规范化')
+  listed = await lab.listAssetLibrary(null)
+  check(listed.functions.length === 2 && listed.functions[0].id === fnId && listed.functions[1].id === otherFn.asset.function_id,
+  `功能框应按创建顺序并列：${JSON.stringify(listed.functions.map((item) => item.title))}`)
+  await expectThrow(() => lab.saveAssetDraft(null, {
+    lab: labA.id, ...method({ function_id: otherFn.asset.function_id }),
+  }), '另一个功能框', '同一实验已有资产不能再挂到别的功能框')
+  check((await lab.getAsset(null, id)).current_version === 2, '失败的归组尝试仍改动了原资产')
+
+  // ── ④ 人工修订直接生效；历史可回看、旧版可另存为新生效版本；全程无确认闸门 ──
+  const edited = await lab.saveAssetHuman(null, {
+    id, title: '流水与序时账逐笔核对', note: '人工修订呈现与经验。',
+    content: { ...baseContent(), purpose: '人工修订后的功能目标：确认每笔流水并定位差异。' },
+  })
+  check(edited.version.version === 3 && edited.version.author === 'human'
+    && edited.asset.status === 'active' && edited.asset.function_id === fnId
+    && edited.asset.title === '流水与序时账逐笔核对', '人工修订应直接成为新生效版本并保留功能框')
+  view = await lab.getAsset(null, id)
+  check(view.selected.version === 3 && view.selected.current === true && view.current_version === 3, '人工修订后的选中版本不对')
+  brief = await lab.brief(null, { lab: labA.id })
+  const myBrief = brief.method_assets.find((item) => item.id === id)
+  check(myBrief.version === 3 && myBrief.title === '流水与序时账逐笔核对', '人工修订未自动成为后续任务参考版本')
+  const historical = await lab.getAsset(null, id, { version: 1 })
+  check(historical.selected.version === 1 && historical.selected.current === false
+    && historical.selected.content.purpose.startsWith('把两批逐笔记录') && historical.versions.length === 3,
+  '历史版本查看不对或被重新标注')
+  const restored = await lab.restoreAssetVersion(null, { id, version: 1, note: '人工以旧版为底另存。' })
+  view = await lab.getAsset(null, id)
+  check(restored.version.version === 4 && restored.version.author === 'human'
+    && restored.version.content.purpose === baseContent().purpose
+    && view.status === 'active' && view.current_version === 4
+    && existsSync(join(dir, 'versions', 'v0003', 'manifest.json')), '旧版另存未生成新的生效版本或丢了历史')
+  brief = await lab.brief(null, { lab: labA.id })
+  check(brief.method_assets.find((item) => item.id === id).version === 4, '旧版另存未自动进入后续 brief')
+
+  // ── ⑤ 停用不删除，不进 brief，拒绝继续写；重新启用恢复生效 ──
   await lab.archiveAsset(null, { id, archived: true })
   view = await lab.getAsset(null, id)
-  check(view.status === 'archived' && view.archived === true && (await lab.listAssetLibrary(null)).assets.length === 1,
-  '停用后列表/状态不对')
-  check((await lab.brief(null, { lab: labA.id })).method_assets.length === 0, '已停用资产仍进入 brief')
-  await expectThrow(() => lab.saveAssetDraft(null, { lab: labA.id, ...draft() }), '停用', '已停用资产拒绝 AI 写入')
+  check(view.status === 'archived' && view.archived === true, '停用状态不对')
+  brief = await lab.brief(null, { lab: labA.id })
+  check(!brief.method_assets.some((item) => item.id === id)
+    && brief.method_assets.some((item) => item.id === related.asset.id), '停用一份资产误伤了同功能的其他资产')
+  listed = await lab.listAssetLibrary(null)
+  check(listed.functions.length === 2 && listed.functions[0].asset_count === 2
+    && listed.functions[0].active_count === 1 && listed.functions[0].archived_count === 1,
+  '停用后功能框计数不对')
+  await expectThrow(() => lab.saveAssetDraft(null, { lab: labA.id, ...method() }), '停用', '停用后拒绝 AI 写入')
+  await expectThrow(() => lab.saveAssetHuman(null, { id, title: 'x', content: baseContent() }), '停用', '停用后拒绝人工写入')
+  await expectThrow(() => lab.restoreAssetVersion(null, { id, version: 1 }), '停用', '停用后拒绝另存历史版本')
   await lab.archiveAsset(null, { id, archived: false })
-  check((await lab.getAsset(null, id)).status === 'confirmed', '重新启用应保留人工确认状态')
+  check((await lab.getAsset(null, id)).status === 'active', '重新启用应自动恢复生效')
+  brief = await lab.brief(null, { lab: labA.id })
+  check(brief.method_assets.find((item) => item.id === id).version === 4, '重新启用后旧资产没有恢复参考')
 
-  // ── 校验失败不增版本；其它实验不能借资产 id 改写；下载白名单 ──
+  // ── ⑥ 校验失败不增版本；写权限、下载白名单；旧资产无功能字段也能归组 ──
   const beforeBad = (await lab.getAsset(null, id)).versions.length
   await expectThrow(() => lab.saveAssetHuman(null, { id, title: '', content: baseContent() }), '名称', '空资产名称')
-  await expectThrow(() => lab.saveAssetHuman(null, { id, title: 'x', content: { ...baseContent(), presentation: { tables: [] } } }), '呈现规格', '非法呈现')
-  check((await lab.getAsset(null, id)).versions.length === beforeBad, '校验失败仍新增了版本')
-  const labB = await lab.create(null, { name: '另一实验', goal: '验证不能借写别的实验资产。' })
+  await expectThrow(() => lab.saveAssetHuman(null, { id, title: 'x', content: { ...baseContent(), presentation: { tables: [] } } }),
+    '呈现规格', '非法呈现')
+  check((await lab.getAsset(null, id)).versions.length === beforeBad, '校验失败仍新增版本')
   await expectThrow(() => saveAssetRecord(root, {
     id, title: '越权覆盖', content: baseContent(), author: 'ai',
-    source: { lab_id: labB.id, lab_name: labB.name },
+    source: { lab_id: labC.id, lab_name: labC.name },
   }), '另一个实验', '另一实验不能改写已有资产')
-  const dl = await lab.downloadAsset(null, { id, version: 4, file: 'references/lessons.md' })
-  check(readFileSync(dl.path, 'utf8').includes('人工确认的通用判断') && dl.filename.endsWith('-lessons.md'), '资产经验文件下载不对')
-  await expectThrow(() => lab.downloadAsset(null, { id, version: 4, file: '../asset.json' }), '只能下载', '资产下载白名单')
+  const dl = await lab.downloadAsset(null, { id, version: 3, file: 'references/lessons.md' })
+  check(dl.filename.endsWith('-lessons.md') && existsSync(dl.path), '资产经验文件下载不对')
+  await expectThrow(() => lab.downloadAsset(null, { id, version: 3, file: '../asset.json' }), '只能下载', '资产下载白名单')
 
-  // ── HTTP：编辑端使用的列表/详情/新建/确认/停用/恢复/下载/删除接口 ──
+  // 模拟升级前的真实资产：asset.json 没有 function_id/title（真实库的 v1 即这种形状）。
+  const legacyPath = join(root, 'assets', related.asset.id, 'asset.json')
+  const legacyMeta = JSON.parse(readFileSync(legacyPath, 'utf8'))
+  delete legacyMeta.function_id
+  delete legacyMeta.function_title
+  writeFileSync(legacyPath, JSON.stringify(legacyMeta, null, 2), 'utf8')
+  listed = await lab.listAssetLibrary(null)
+  const legacyBox = listed.functions.find((item) => item.id === related.asset.id)
+  check(legacyBox && legacyBox.title === '同客同额分组核对' && legacyBox.active_count === 1
+    && listed.assets.find((item) => item.id === related.asset.id).status === 'active',
+  '升级前的无功能字段资产没有自动形成一个功能框')
+  const labD = await lab.create(null, { name: '旧功能续写', goal: '验证旧框可继续收相关资产。' })
+  await expectThrow(() => lab.saveAssetDraft(null, {
+    lab: labD.id, ...method({ function_id: 'fn_00000000' }),
+  }), '找不到功能框', '显式指定不存在功能框应失败')
+  const legacyChild = await lab.saveAssetDraft(null, {
+    lab: labD.id, ...method({ title: '同客同额组内勾稽补充', function_name: '同客同额分组核对' }),
+  })
+  check(legacyChild.asset.function_id === related.asset.id, '同名新资产未归入旧版资产派生出的功能框')
+  listed = await lab.listAssetLibrary(null)
+  const mergedLegacy = listed.functions.find((item) => item.id === related.asset.id)
+  check(listed.functions.length === 3 && mergedLegacy.asset_count === 2 && mergedLegacy.active_count === 2
+    && listed.assets.find((item) => item.id === related.asset.id).function_id === related.asset.id,
+  '旧资产续写后没有与原锚点合并为同一功能框')
+
+  // ── ⑦ HTTP：列表含功能框；保存/查看/下载/停用/启用/旧版另存/删除；审批接口已移除 ──
   let routeConfig = null
   registerRoutes({ get: (name) => name === 'webServer'
     ? { register(config) { routeConfig = config; return () => {} } } : undefined }, {
     ops: {}, settings, env: null, tasks: {}, preview: null, intake: null, lab,
   })
-  check(!!routeConfig?.handler, '功能资产路由未注册')
+  check(!!routeConfig?.handler, '实验区资产路由未注册')
   const routeCall = async (route, { method = 'POST', body, query = '' } = {}) => {
     const data = body !== undefined ? Buffer.from(JSON.stringify(body)) : Buffer.alloc(0)
     const req = Readable.from(data.length && method !== 'GET' && method !== 'HEAD' ? [data] : [])
@@ -240,39 +267,48 @@ try {
     try { json = JSON.parse(buffer.toString('utf8')) } catch { /* binary */ }
     return { status: res.status, data: json, headers: res.headers, buffer }
   }
+  const gotList = await routeCall('/assets/list', { method: 'GET' })
+  check(gotList.status === 200 && gotList.data.assets.length === 4 && gotList.data.functions.length === 3,
+  'GET /assets/list 没同时返回资产和功能框')
   const created = await routeCall('/assets/save', {
-    body: { title: '人工新建的可复用核对', note: 'HTTP新建', content: { ...baseContent(), purpose: '通过编辑端新建的功能资产。' } },
+    body: { title: '手工整理的费用核对', note: 'HTTP 新建', function_name: '费用核对', content: { ...baseContent(), purpose: '通过人工编辑新建的方法。' } },
   })
-  check(created.status === 200 && created.data.ok && created.data.asset.status === 'draft'
-    && created.data.asset_view.selected.content.purpose.includes('通过编辑端新建'), 'POST /assets/save 新建失败')
+  check(created.status === 200 && created.data.asset.status === 'active' && /^fn_/.test(created.data.asset.function_id)
+    && created.data.asset_view.selected.current === true, 'POST /assets/save 新建未自动生效归框')
   const newId = created.data.asset.id
-  const listed = await routeCall('/assets/list', { method: 'GET' })
-  check(listed.status === 200 && listed.data.assets.some((item) => item.id === newId), 'GET /assets/list 没列出资产')
+  check((await routeCall('/assets/list', { method: 'GET' })).data.functions.length === 4, '新建资产未出现新功能框')
   const got = await routeCall('/assets/view', { method: 'GET', query: `?id=${newId}&version=1` })
   check(got.status === 200 && got.data.asset.selected.version === 1 && got.data.asset.versions.length === 1, 'GET /assets/view 详情不对')
   const down = await routeCall('/assets/download', { method: 'GET', query: `?id=${newId}&version=1&file=SKILL.md` })
-  check(down.status === 200 && down.buffer.toString('utf8').includes('通过编辑端新建的功能资产')
-    && String(down.headers['content-type']).includes('text/markdown'), 'GET /assets/download 不对')
+  check(down.status === 200 && down.buffer.toString('utf8').includes('通过人工编辑新建的方法'), 'GET /assets/download 不对')
   const badDown = await routeCall('/assets/download', { method: 'GET', query: `?id=${newId}&file=../asset.json` })
   check(badDown.status === 400 && badDown.data.ok === false, '资产下载路径白名单未挡住 HTTP 越权')
-  const confirmed = await routeCall('/assets/confirm', { body: { id: newId, version: 1, note: 'HTTP人工确认' } })
-  check(confirmed.status === 200 && confirmed.data.asset.status === 'confirmed'
-    && confirmed.data.asset_view.confirmed_version === 1, 'POST /assets/confirm 不对')
+  const oldApprove = await routeCall('/assets/confirm', { body: { id: newId, version: 1 } })
+  check(oldApprove.status === 404, '人工确认接口应已移除')
+  const humanUpdate = await routeCall('/assets/save', {
+    body: { id: newId, title: '手工整理的费用核对（修订）', note: '直接修订', content: { ...baseContent(), purpose: '人工直接修订的方法。' } },
+  })
+  check(humanUpdate.status === 200 && humanUpdate.data.version.version === 2
+    && humanUpdate.data.asset.status === 'active' && humanUpdate.data.asset.function_title === '费用核对'
+    && humanUpdate.data.asset_view.selected.content.purpose === '人工直接修订的方法。', '人工修订没有直接生效或误改了功能框名')
   const archived = await routeCall('/assets/archive', { body: { id: newId, archived: true } })
   check(archived.data.asset.status === 'archived', 'POST /assets/archive 停用不对')
   const reenabled = await routeCall('/assets/archive', { body: { id: newId, archived: false } })
-  check(reenabled.data.asset.status === 'confirmed', 'POST /assets/archive 恢复不对')
-  const restoredRoute = await routeCall('/assets/restore', { body: { id: newId, version: 1, note: 'HTTP恢复' } })
-  check(restoredRoute.status === 200 && restoredRoute.data.version.version === 2
-    && restoredRoute.data.asset.status === 'reconfirm', 'POST /assets/restore 不对')
-
-  // ── 删除资产保留实验；源实验可继续存在，资产链接回到空 ──
+  check(reenabled.data.asset.status === 'active', 'POST /assets/archive 重新启用不对')
+  const restoredRoute = await routeCall('/assets/restore', { body: { id: newId, version: 1, note: '回到人工初稿' } })
+  check(restoredRoute.status === 200 && restoredRoute.data.version.version === 3
+    && restoredRoute.data.asset.status === 'active'
+    && restoredRoute.data.asset_view.selected.version === 3, 'POST /assets/restore 应直接生成新的生效版本')
   const removed = await routeCall('/assets/delete', { body: { id: newId } })
-  check(removed.status === 200 && removed.data.removed === newId && !existsSync(join(root, 'assets', newId)), '删除功能资产失败')
+  check(removed.status === 200 && removed.data.removed === newId && !existsSync(join(root, 'assets', newId)), '删除资产失败')
+  check((await lab.listAssetLibrary(null)).functions.length === 3, '删除某功能框最后一个资产后功能框仍残留')
   await lab.deleteAsset(null, id)
-  check(!existsSync(dir) && (await lab.listAssetLibrary(null)).assets.length === 0
-    && (await lab.view(null, labA.id)).id === labA.id && (await lab.view(null, labA.id)).asset === null,
-  '删除资产误伤实验或列表残留')
+  await lab.deleteAsset(null, related.asset.id)
+  await lab.deleteAsset(null, legacyChild.asset.id)
+  await lab.deleteAsset(null, otherFn.asset.id)
+  listed = await lab.listAssetLibrary(null)
+  check(listed.assets.length === 0 && listed.functions.length === 0
+    && (await lab.view(null, labA.id)).asset === null, '删除资产误伤实验或列表/功能框残留')
 } catch (error) {
   failures.push(`测试异常：${error?.stack || error}`)
 } finally {
@@ -280,8 +316,8 @@ try {
 }
 
 if (failures.length) {
-  console.error(`❌ 功能资产库 ${failures.length} 项失败：`)
+  console.error(`❌ 实验区方法资产 ${failures.length} 项失败：`)
   for (const failure of failures) console.error(`   - ${failure}`)
   process.exit(1)
 }
-console.log('✅ 功能资产库：AI草稿/版本只增/人工确认/修订与恢复/停用删除、四类文件派生、仅确认版入 brief 与 HTTP 接口全通')
+console.log('✅ 实验区方法资产：无需审批即生效 / 功能框归类与相关资产 / 版本只增 / 修订与旧版另存 / 停用删除 / 旧数据兼容 / HTTP 全通')

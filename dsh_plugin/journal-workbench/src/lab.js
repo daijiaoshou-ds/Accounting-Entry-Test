@@ -8,12 +8,12 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { fileURLToPath } from 'node:url'
 
 import {
+  activeAssetsForBrief,
   archiveAsset as archiveAssetRecord,
   assetFilePath,
-  confirmAsset as confirmAssetRecord,
-  confirmedAssetsForBrief,
   deleteAsset as deleteAssetRecord,
   listAssets as listAssetRecords,
+  listFunctions as listFunctionRecords,
   restoreVersion,
   saveAsset as saveAssetRecord,
   viewAsset as viewAssetRecord,
@@ -899,10 +899,16 @@ export function createLab({ settings }) {
       acceptance: contract,
       latest_receipt: latest,
       acceptance_library: lessons,
-      method_assets: confirmedAssetsForBrief(ctx.root),
+      method_assets: activeAssetsForBrief(ctx.root),
+      experiment_functions: listFunctionRecords(ctx.root).map((item) => ({
+        id: item.id, title: item.title, purpose: item.purpose, asset_count: item.asset_count,
+      })),
       asset_draft_format: {
-        why: '交付后把这次可复用的办法整理成功能资产草稿；只写能迁移的目标、流程、经验、呈现和校验，'
-          + '不把本次行号、笔数、金额或命中结果写成规则，不固化当次业务脚本。平台先保存为 AI 草稿，由人确认。',
+        why: '取得非驳回回执后必须把这次真实做成的做法提交为可复用方法。只写能迁移的目标、流程、经验、呈现和校验，'
+          + '不把本次行号、笔数、金额或命中结果写成规则，不固化当次业务脚本。平台保存后立即生效，'
+          + '自动归入实验区的对应功能框，不需要人工审批。',
+        function_id: '可选：若实验区已有同一类功能框，优先从 experiment_functions 选它的 id，和它已有的相关资产放在一起。',
+        function_name: '可选：要新建功能框时给用户看的简洁功能名，例如 银行流水匹配；未给时使用 title。已有同名功能会自动归入。',
         title: '给这个可复用功能起名（最多 120 字）',
         purpose: '这个功能解决什么问题',
         applicability: '何时适用、哪些情况不适用或不能外推',
@@ -916,13 +922,16 @@ export function createLab({ settings }) {
           }],
         },
         checks: [{ id: 'coverage_once', statement: '每条原始记录恰好覆盖一次，可复算且不写死本次数量。' }],
-        note: '给这次草稿留一句说明（可选）',
+        note: '给这个保存版本留一句说明（可选）',
       },
       input_errors: lab.input_errors || [],
     }
   }
 
-  /** AI 通过会话绑定工具提交的功能资产草稿：一实验至多一份资产，每次保存只增版本。 */
+  /**
+   * AI 通过会话绑定工具提交可复用方法：一实验至多一份资产，每次保存只增版本。
+   * 首次保存决定归入哪个功能框；同实验后续保存沿用原功能。保存即生效，无审批。
+   */
   async function saveAssetDraft(agent, args = {}) {
     const ctx = await ctxFor(agent)
     const dir = labDir(ctx.root, args.lab)
@@ -938,9 +947,17 @@ export function createLab({ settings }) {
     }
     const receipt = lab.last_submission
       ? readJson(join(dir, 'submissions', lab.last_submission, 'receipt.json'), null) : null
-    const { title, note, lab: _ignore, ...content } = args
+    let existingFunction = ''
+    if (linked) {
+      existingFunction = viewAssetRecord(ctx.root, linked).function_id
+      if (args.function_id && String(args.function_id).trim() !== existingFunction) {
+        throw new Error('当前会话已有资产归在另一个功能框下；要继续写它请不要再传其它 function_id')
+      }
+    }
+    const { title, note, lab: _ignore, function_id: functionId, function_name: functionName, ...content } = args
     const saved = saveAssetRecord(ctx.root, {
       id: linked || undefined, title, content, author: 'ai', note,
+      ...(linked ? {} : { functionId, functionName }),
       source: {
         lab_id: lab.id, lab_name: lab.name, session_id: lab.session_id || '',
         submission_id: lab.last_submission || '', receipt_status: receipt?.status || '',
@@ -953,10 +970,10 @@ export function createLab({ settings }) {
     return saved
   }
 
-  /** 功能资产库的人工管理面：列表、详情、编辑新增版本、确认、停用、恢复、删除。 */
+  /** 实验区人工管理面：功能框 + 其中资产；查看、编辑即生效、停用、旧版另存、删除。 */
   async function listAssetLibrary(agent) {
     const ctx = await ctxFor(agent)
-    return { assets: listAssetRecords(ctx.root) }
+    return { assets: listAssetRecords(ctx.root), functions: listFunctionRecords(ctx.root) }
   }
 
   async function getAsset(agent, id, { version } = {}) {
@@ -964,14 +981,12 @@ export function createLab({ settings }) {
     return viewAssetRecord(ctx.root, id, { version })
   }
 
-  async function saveAssetHuman(agent, { id, title, content, note } = {}) {
+  async function saveAssetHuman(agent, { id, title, content, note, function_id: functionId, function_name: functionName } = {}) {
     const ctx = await ctxFor(agent)
-    return saveAssetRecord(ctx.root, { id: id || undefined, title, content, author: 'human', note })
-  }
-
-  async function confirmAsset(agent, { id, version, note } = {}) {
-    const ctx = await ctxFor(agent)
-    return confirmAssetRecord(ctx.root, id, { version, note })
+    return saveAssetRecord(ctx.root, {
+      id: id || undefined, title, content, author: 'human', note,
+      ...(id ? {} : { functionId, functionName }),
+    })
   }
 
   async function archiveAsset(agent, { id, archived = true } = {}) {
@@ -1044,7 +1059,7 @@ export function createLab({ settings }) {
     list, create, addSource, registerAcceptance, submit, view, remove, library,
     promote, deleteLesson, brief, download, fileRaw,
     findBySession, openForSession, recordInputIssue, includePaths,
-    saveAssetDraft, listAssetLibrary, getAsset, saveAssetHuman, confirmAsset,
+    saveAssetDraft, listAssetLibrary, getAsset, saveAssetHuman,
     archiveAsset, deleteAsset, restoreAssetVersion, downloadAsset,
     _validateAnswer: validateAnswer, _readableCheckResults: readableCheckResults,
   }

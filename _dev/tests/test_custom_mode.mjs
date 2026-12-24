@@ -6,7 +6,7 @@
  *   ② custom 会话首条用户消息进来即建实验并绑定，正文原样作目标，自动取短名；
  *   ③ 原生文件、图片附件按原始字节留存，重复事件幂等，同名附件不覆盖，补充资料归同一实验；
  *   ④ 坏附件不吞掉实验，也不让 AI 误以为资料齐全；
- *   ⑤ 五个专属工具零参数 lab 绑定；验收冻结、提交、回执、程序渲染、功能资产草稿与工作台视图全通；
+ *   ⑤ 五个专属工具零参数 lab 绑定；验收冻结、提交、回执、程序渲染、自动归框生效的方法资产与工作台视图全通；
  *   ⑥ 冻结后追加附件只留问题记录，不改原件；会话/工具按 agent 隔离，销毁可回收。
  *
  *     node _dev/tests/test_custom_mode.mjs
@@ -318,6 +318,7 @@ try {
   check(receipt.status === 'accepted' && receipt.rendered && existsSync(join(jobs, '.labs', labA.id, 'renders', 's0001.xlsx')),
     `journal_custom_submit 没完成平台验收/渲染：${receiptText.slice(0, 500)}`)
   const assetReply = JSON.parse(await a.tools.get('journal_custom_asset').execute({
+    function_name: '银行流水匹配',
     title: '任意资料逐笔核对',
     purpose: '把任意来源记录与对应依据逐笔核对，并给出可定位的结论。',
     applicability: '仅覆盖给定快照；没有原始单据时，语义冲突只能保留候选。',
@@ -331,22 +332,38 @@ try {
       }],
     },
     checks: [{ id: 'coverage_once', statement: '每条原始记录恰好被分配或明确标为未确认一次。' }],
-    note: '从通用三笔样例运行提炼的测试草稿。',
+    note: '从通用三笔样例运行提炼的测试方法。',
   }, { agent: a }))
-  check(assetReply.ok && assetReply.asset.status === 'draft' && assetReply.asset.current_version === 1
-    && /^ast_[a-f0-9]{8}$/.test(assetReply.asset.id), `journal_custom_asset 未保存草稿：${JSON.stringify(assetReply)}`)
+  check(assetReply.ok && assetReply.asset.status === 'active' && assetReply.asset.current_version === 1
+    && assetReply.asset.function_title === '银行流水匹配' && /^fn_[a-f0-9]{8}$/.test(assetReply.asset.function_id)
+    && /^ast_[a-f0-9]{8}$/.test(assetReply.asset.id)
+    && assetReply.note.includes('自动归入') && assetReply.note.includes('不需要人工审批')
+    && !assetReply.note.includes('等待'), `journal_custom_asset 未自动保存生效归框：${JSON.stringify(assetReply)}`)
   viewA = await lab.view(null, labA.id)
   check(viewA.status === 'accepted' && viewA.submission_count === 1 && viewA.submissions[0].render_exists
-    && viewA.asset_id === assetReply.asset.id && viewA.asset?.status === 'draft',
+    && viewA.asset_id === assetReply.asset.id && viewA.asset?.status === 'active',
     '定制实验结果没同步进工作台视图')
-  const briefBeforeConfirm = JSON.parse(await a.tools.get('journal_custom_brief').execute({}, { agent: a }))
-  check(briefBeforeConfirm.asset_draft_format && briefBeforeConfirm.method_assets.length === 0,
-    '未人工确认的功能资产草稿不该进入后续 brief 的已确认方法')
-  await lab.confirmAsset(null, { id: assetReply.asset.id, version: 1, note: '测试人工确认' })
-  const briefAfterConfirm = JSON.parse(await a.tools.get('journal_custom_brief').execute({}, { agent: a }))
-  check(briefAfterConfirm.method_assets.some((item) => item.id === assetReply.asset.id
-    && item.version === 1 && item.presentation.tables[0].name === 'detail_table'),
-  '人工确认后的功能资产未进入后续 brief')
+  const briefAfterSave = JSON.parse(await a.tools.get('journal_custom_brief').execute({}, { agent: a }))
+  check(briefAfterSave.asset_draft_format?.function_id && briefAfterSave.experiment_functions.some((item) =>
+    item.id === assetReply.asset.function_id && item.title === '银行流水匹配')
+    && briefAfterSave.method_assets.some((item) => item.id === assetReply.asset.id
+      && item.version === 1 && item.function_title === '银行流水匹配'
+      && item.presentation.tables[0].name === 'detail_table'),
+  'AI 保存后应立即归框生效并进入后续 brief，不等待人工审批')
+  const againReply = JSON.parse(await a.tools.get('journal_custom_asset').execute({
+    function_name: '不应另起新框',
+    title: '任意资料逐笔核对',
+    purpose: '同一实验再写时只补充原有方法。',
+    applicability: '仅覆盖给定快照。',
+    materials: '原始对象清单、对照资料。',
+    workflow: '1. 读取原始记录。\n2. 生成对应并披露未确认。',
+    lessons: '- 语义冲突时保留候选。',
+    presentation: { tables: [{ name: 'detail_table', label: '逐笔核对明细', columns: [{ key: 'source_id', label: '源编号', type: 'text' }] }] },
+    note: '补充教训。',
+  }, { agent: a }))
+  check(againReply.ok && againReply.asset.id === assetReply.asset.id && againReply.asset.function_id === assetReply.asset.function_id
+    && againReply.version === 2 && againReply.asset.current_version === 2,
+  '同一实验再次调用只应给原资产增版，不应改换功能框')
 
   // 验收冻结后用户再补附件：原件仍冻结，问题写入账本，AI 的 brief 看得到。
   await step(a, [{ role: 'user', id: 'msg-a-after', content: [fileBlock('att_late', '更晚的资料.csv', 12)] }])

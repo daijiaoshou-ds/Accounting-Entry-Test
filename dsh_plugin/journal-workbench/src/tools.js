@@ -344,7 +344,7 @@ export function createTools(ops, intake, lab) {
       name: 'journal_lab_acceptance',
       description: '由你定义这次“什么叫合格”，平台冻结后执行：提交验收标题、范围、若干准则。'
         + 'method=check 的自动检查必须有 checker_path 指向 work/ 下的 Python 脚本；'
-        + 'method=review 的是不能自动验证、必须留给人判断的准则，平台不会假装通过。'
+        + 'method=review 的是不能自动验证、只如实记为局限或待观察的准则，平台不会假装通过，也不会拿它当人工审批闸门挡住交付。'
         + 'severity=error 未通过则阻断；warning 未通过只形成提示。验收定义一旦登记不可改写，'
         + '后续提交都按它判；不要在验收脚本里硬编码答案，也不要既当考生又放宽考卷。'
         + '检查脚本环境变量：LAB_ANSWER_PATH 指向本次答案快照；LAB_LAB_DIR、LAB_WORK_DIR、'
@@ -387,8 +387,8 @@ export function createTools(ops, intake, lab) {
         + '（每表有 columns:[{key,label,type}] 与 rows:[对象]，每行显式含所有列 key）。'
         + '平台先快照答案、校验结构、对原件算哈希，再运行冻结的验收脚本；'
         + '返回 receipt：status=accepted / accepted_with_warnings / needs_review / rejected，'
-        + '逐条 outcome、detail、samples 定位问题。被驳回或待复核时可修正答案再交，形成新版本；'
-        + '验收定义和原件快照不能被答案改写。通过或仅待人工复核时，平台会自动渲染落盘 xlsx，'
+        + '逐条 outcome、detail、samples 定位问题。被驳回可修正答案再交，形成新版本；'
+        + '验收定义和原件快照不能被答案改写。非驳回（含只留 review 局限的 needs_review）平台都会自动渲染落盘 xlsx，'
         + '不需要你自己造/回读 Excel；重点放在把答案做对。',
       parameters: {
         type: 'object',
@@ -490,15 +490,18 @@ export function createCustomModeTools(lab) {
   })
   tools.push({
     name: 'journal_custom_asset',
-    description: '把这次真实做成的方法提炼成可复用的「功能资产」草稿，交给审计工作台的功能资产页由人确认。'
-      + '交付并取得非驳回回执后，若这次形成了可迁移的做法，调用它提交：功能目标、所需资料、适用边界、'
+    description: '把这次真实做成的方法提炼成可复用的「功能资产」，保存后自动生效并归入审计工作台实验区的一个功能框。'
+      + '交付并取得非驳回回执后，必须调用它提交：功能目标、所需资料、适用边界、'
       + '执行流程与继续门槛、判断经验及条件/反例、面向用户的表与字段呈现规格、可机械验证的约束。'
       + '只写可迁移的方法：不要把本次行号、笔数、金额、命中结果或本次答案写死成规则，不要把当次业务实现'
-      + '脚本当资产；具体脚本由后续执行针对当次资料现场编写。平台只保存为 AI 草稿，不能自称已确认或正式功能；'
-      + '同一实验再次提交只增版本，不改旧版；人工确认过的版本不会被一次草稿悄悄替换。',
+      + '脚本当资产；具体脚本由后续执行针对当次资料现场编写。先看 brief.experiment_functions：本次任务与已有功能框同类时传 function_id，'
+      + '与它已有的资产放在一起；要走新框时传简洁的 function_name，不传则用 title 作框名，同名会自动归并。'
+      + '平台保存即生效，当前不做人工审批，不要让用户再去确认或采用；同一实验再次提交只增版本，旧版保留，人工修订后也直接生效。',
     parameters: {
       type: 'object',
       properties: {
+        function_id: { type: 'string', description: '可选：已有功能框 id（来自 journal_custom_brief 的 experiment_functions）。同一实验已绑定资产时沿用原功能，不要再换。' },
+        function_name: { type: 'string', description: '可选：新建功能框时显示给用户的简洁功能名，如“银行流水匹配”；不传则使用 title，已有同名功能会自动归入' },
         title: { type: 'string', description: '可复用功能的名称，最多 120 字' },
         purpose: { type: 'string', description: '功能目标：它替用户解决什么、交付什么' },
         applicability: { type: 'string', description: '适用条件、不适用情形和不能外推的边界，可选' },
@@ -570,10 +573,11 @@ export function createCustomModeTools(lab) {
         return JSON.stringify({
           ok: true, asset: {
             id: saved.asset.id, title: saved.asset.title, status: saved.asset.status,
-            current_version: saved.asset.current_version, confirmed_version: saved.asset.confirmed_version,
+            function_id: saved.asset.function_id, function_title: saved.asset.function_title,
+            current_version: saved.asset.current_version,
           },
           version: saved.version.version,
-          note: '已保存为 AI 功能资产草稿，等待人在审计工作台的「功能资产」页确认；草稿不是已确认经验或正式功能。',
+          note: `已保存并立即生效，自动归入审计工作台实验区的「${saved.asset.function_title}」功能框；不需要人工审批。`,
         })
       } catch (error) {
         return `失败：${error?.message || String(error)}`

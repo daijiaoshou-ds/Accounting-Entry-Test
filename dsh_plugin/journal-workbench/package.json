@@ -1,8 +1,8 @@
 {
   "name": "dsh-journal-workbench",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "private": true,
-  "description": "把序时账的 jobflow 阶段机接进 DSH，并提供第六个模式「定制模式」：AI 按目标和资料定制做法、自定验收，平台留痕、执行并程序交付，审计工作台看账。",
+  "description": "把序时账的 jobflow 阶段机接进 DSH，并提供第六个模式「定制模式」：AI 按目标和资料定制做法、自定验收，平台留痕、执行并程序交付；实验区按功能框管理自动生效的可复用方法资产。",
   "type": "module",
   "main": "index.js",
   "exports": {

@@ -182,7 +182,7 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake, lab }, 
     if (method === 'GET' && route === '/lab/library') {
       return json({ ok: true, ...(await lab.library(agent)) })
     }
-    // ── 功能资产库：单次实验提炼出的可复用方法；AI 只写草稿，人编辑/确认/停用/删除 ──
+    // ── 实验区：按功能框归集的可复用方法；AI 与人的保存都立即生效，无人工审批 ──
     if (method === 'GET' && route === '/assets/list') {
       return json({ ok: true, ...(await lab.listAssetLibrary(agent)) })
     }
@@ -365,10 +365,6 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake, lab }, 
       if (route === '/lab/lesson-delete') return json(await lab.deleteLesson(who, payload.lesson || payload.id))
       if (route === '/assets/save') {
         const saved = await lab.saveAssetHuman(who, payload)
-        return json({ ok: true, ...saved, asset_view: await lab.getAsset(who, saved.asset.id) })
-      }
-      if (route === '/assets/confirm') {
-        const saved = await lab.confirmAsset(who, payload)
         return json({ ok: true, ...saved, asset_view: await lab.getAsset(who, saved.asset.id) })
       }
       if (route === '/assets/archive') return json(await lab.archiveAsset(who, payload))
