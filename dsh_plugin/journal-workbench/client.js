@@ -927,6 +927,11 @@ window.__ModuleLoader__.load({
             lab: labId, submission: submissionId, kind: kind || 'render', sid: getSessionId(),
           })}`
         },
+        assetDownloadUrl(assetId, version, file) {
+          return `${API}/assets/download${qs({
+            id: assetId, version, file: file || 'SKILL.md', sid: getSessionId(),
+          })}`
+        },
         downloadUrl(jobId, key) {
           return `${API}/download${qs({ id: jobId, key, sid: getSessionId() })}`
         },
@@ -2397,10 +2402,69 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
   padding:12px 14px;border-radius:12px;border:1px solid color-mix(in srgb,var(--jw-bad) 30%,var(--jw-line));
   background:color-mix(in srgb,var(--jw-bad) 5%,var(--jw-surface))}
 .jw-lab-danger-text{display:flex;flex-direction:column;gap:2px;flex:1;min-width:200px;line-height:1.6}
+/* ── 功能资产库：从一次做成到下一次可复用；编辑/确认/版本都是可见的人工动作 ── */
+.jw-assets-stats{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:15px}
+.jw-assets-layout{display:grid;grid-template-columns:minmax(260px,330px) minmax(0,1fr);gap:16px;align-items:start}
+.jw-asset-list{display:flex;flex-direction:column;gap:9px;max-height:calc(100vh - 150px);overflow:auto;padding:2px 3px 8px 1px}
+.jw-asset-card{font:inherit;color:inherit;text-align:left;width:100%;padding:14px 15px;border-radius:14px;
+  background:var(--jw-surface);border:1px solid var(--jw-line);cursor:pointer;box-shadow:var(--jw-shadow);
+  display:flex;flex-direction:column;gap:7px;transition:.15s ease}
+.jw-asset-card:hover{border-color:color-mix(in srgb,#6366f1 35%,var(--jw-line));transform:translateY(-1px)}
+.jw-asset-card.on{border-color:color-mix(in srgb,#6366f1 50%,var(--jw-line));
+  background:linear-gradient(145deg,color-mix(in srgb,#6366f1 8%,var(--jw-surface)),var(--jw-surface) 70%)}
+.jw-asset-card h3{margin:0;font-size:14.5px;line-height:1.45;font-weight:650}
+.jw-asset-card p{margin:0;color:var(--jw-dim);font-size:12px;line-height:1.65;
+  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.jw-asset-card-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11px;color:var(--jw-dim)}
+.jw-asset-status{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 8px;
+  font-size:11px;font-weight:650;white-space:nowrap;background:var(--jw-sunken);color:var(--jw-dim)}
+.jw-asset-status.draft{color:#8a5a00;background:color-mix(in srgb,#f59e0b 15%,var(--jw-surface))}
+.jw-asset-status.confirmed{color:var(--jw-good);background:var(--jw-good-soft)}
+.jw-asset-status.reconfirm{color:#8a5a00;background:color-mix(in srgb,#f59e0b 13%,var(--jw-surface))}
+.jw-asset-status.archived{color:var(--jw-dim);background:var(--jw-sunken)}
+.jw-asset-detail{min-width:0}
+.jw-asset-actions{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:12px 0 4px}
+.jw-asset-versions{display:flex;gap:5px;flex-wrap:wrap;margin-top:8px}
+.jw-asset-ver{font:inherit;font-size:11.5px;padding:4px 9px;border-radius:999px;border:1px solid var(--jw-line);
+  background:var(--jw-sunken);color:var(--jw-dim);cursor:pointer;display:inline-flex;align-items:center;gap:5px}
+.jw-asset-ver.on{background:var(--jw-surface);color:var(--jw-ink);font-weight:650;
+  border-color:color-mix(in srgb,#6366f1 42%,var(--jw-line));box-shadow:var(--jw-shadow)}
+.jw-asset-block+.jw-asset-block{margin-top:19px;padding-top:17px;border-top:1px solid var(--jw-line)}
+.jw-asset-kicker{font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--jw-dim);margin-bottom:4px}
+.jw-asset-block h4{margin:0 0 8px;font-size:14px;font-weight:650}
+.jw-asset-text{white-space:pre-wrap;word-break:break-word;font-size:13px;line-height:1.82;color:var(--jw-ink)}
+.jw-asset-muted{color:var(--jw-dim);font-size:12px;line-height:1.7}
+.jw-asset-spec{display:grid;gap:11px}
+.jw-asset-tablecard{border:1px solid var(--jw-line);border-radius:12px;overflow:hidden;background:var(--jw-sunken)}
+.jw-asset-tablecard-head{padding:10px 12px;background:var(--jw-surface);border-bottom:1px solid var(--jw-line)}
+.jw-asset-tablecard-head strong{font-size:13px}
+.jw-asset-tablecard-head .jw-asset-muted{margin-top:2px}
+.jw-asset-cols{width:100%;border-collapse:collapse;font-size:12px}
+.jw-asset-cols th,.jw-asset-cols td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--jw-line);vertical-align:top}
+.jw-asset-cols th{font-weight:600;color:var(--jw-dim);background:var(--jw-surface)}
+.jw-asset-cols tr:last-child td{border-bottom:0}
+.jw-asset-code{font:11px var(--ds-font-family-code,ui-monospace,monospace);color:var(--jw-dim)}
+.jw-asset-form{display:grid;gap:15px}
+.jw-asset-grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.jw-asset-field{display:flex;flex-direction:column;gap:5px;min-width:0}
+.jw-asset-field>span{font-size:12px;font-weight:650;color:var(--jw-ink)}
+.jw-asset-field small{font-size:11px;color:var(--jw-dim);line-height:1.55}
+.jw-asset-input{font:inherit;font-size:13px;line-height:1.65;color:var(--jw-ink);background:var(--jw-surface);
+  border:1px solid var(--jw-line-strong);border-radius:9px;padding:8px 10px;box-sizing:border-box;width:100%}
+.jw-asset-input:focus{outline:2px solid color-mix(in srgb,#6366f1 35%,transparent);outline-offset:1px;
+  border-color:color-mix(in srgb,#6366f1 55%,var(--jw-line))}
+textarea.jw-asset-input{resize:vertical;min-height:86px;font-family:inherit}
+textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospace,monospace);min-height:190px;white-space:pre;overflow:auto}
+.jw-asset-form-foot{display:flex;gap:8px;align-items:center;flex-wrap:wrap;position:sticky;bottom:0;
+  padding:11px 0 3px;background:linear-gradient(transparent,var(--jw-surface) 28%)}
+.jw-asset-provenance{font:11.5px/1.7 var(--ds-font-family-code,ui-monospace,monospace);color:var(--jw-dim);
+  padding:8px 10px;background:var(--jw-sunken);border-radius:8px;word-break:break-word}
 @media(max-width:780px){
   .jw-lab-rail-label{display:none}
   .jw-lab-rail-node::after{margin:0 4px}
   .jw-lab-deliver{align-items:flex-start}
+  .jw-assets-layout{grid-template-columns:1fr}.jw-asset-list{max-height:270px}
+  .jw-asset-grid2{grid-template-columns:1fr}
 }
 `
 
@@ -5846,6 +5910,64 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       : item?.origin?.kind === 'local_path' ? '本机路径入档'
         : item?.origin ? '会话附件' : ''
 
+    const ASSET_STATUS = {
+      draft: ['AI 草稿 · 待确认', 'draft'],
+      confirmed: ['人工已确认', 'confirmed'],
+      reconfirm: ['已确认旧版 · 新草稿待确认', 'reconfirm'],
+      archived: ['已停用', 'archived'],
+    }
+    const assetStatusLabel = (status) => (ASSET_STATUS[status] || [status || '未知', ''])[0]
+
+    function AssetStatus({ status }) {
+      const [label, tone] = ASSET_STATUS[status] || [status || '未知', '']
+      return h('span', { className: `jw-asset-status ${tone}` }, label)
+    }
+
+    function assetFormFromDetail(asset, fresh = false) {
+      if (fresh) {
+        return {
+          id: '', title: '', purpose: '', applicability: '', materials: '', workflow: '', lessons: '',
+          presentationText: JSON.stringify({ tables: [{
+            name: 'main', label: '主表', description: '给用户看的主结果表',
+            columns: [{ key: 'item', label: '项目', type: 'text', format: '', note: '' }],
+          }] }, null, 2),
+          checksText: '', note: '',
+        }
+      }
+      const c = asset.selected.content
+      return {
+        id: asset.id, title: asset.selected.title || asset.title, purpose: c.purpose || '',
+        applicability: c.applicability || '', materials: c.materials || '', workflow: c.workflow || '',
+        lessons: c.lessons || '', presentationText: JSON.stringify(c.presentation || { tables: [] }, null, 2),
+        checksText: (c.checks || []).map((item) => `${item.id}｜${item.statement}`).join('\n'), note: '',
+      }
+    }
+
+    function assetPayloadFromForm(form) {
+      let presentation
+      try {
+        presentation = JSON.parse(form.presentationText || '{}')
+      } catch (caught) {
+        throw new Error(`呈现规格必须是合法 JSON：${caught.message}`)
+      }
+      const checks = []
+      for (const [index, raw] of String(form.checksText || '').split(/\r?\n/).entries()) {
+        const line = raw.trim()
+        if (!line) continue
+        const match = /^([^｜|]+)[｜|](.+)$/.exec(line)
+        if (!match) throw new Error(`机械校验第 ${index + 1} 行请写成「id｜检查要求」`)
+        checks.push({ id: match[1].trim(), statement: match[2].trim() })
+      }
+      return {
+        ...(form.id ? { id: form.id } : {}),
+        title: form.title, note: form.note || '',
+        content: {
+          purpose: form.purpose, applicability: form.applicability, materials: form.materials,
+          workflow: form.workflow, lessons: form.lessons, presentation, checks,
+        },
+      }
+    }
+
     /** 列表按「谁该动手」分四堆：人只看自己该看的，不用在按时间排的卡片里翻。 */
     const LAB_FILTERS = [
       { id: 'all', label: '全部', match: () => true },
@@ -5942,7 +6064,7 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       rejected: 'bad', render_failed: 'bad', acceptance_set: 'brand', in_progress: 'brand',
     }
 
-    function LabSpace({ api, onJournal }) {
+    function LabSpace({ api, onJournal, onAssets }) {
       const [labs, setLabs] = useState([])
       const [lessons, setLessons] = useState([])
       const [selectedId, setSelectedId] = useState('')
@@ -6046,7 +6168,8 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
         h('span', { className: 'jw-spacer' }),
         h('div', { className: 'jw-mode-nav' },
           h('button', { className: 'jw-mode-btn', onClick: onJournal }, h(Icon, { name: 'table', size: 13 }), '正式工作区'),
-          h('button', { className: 'jw-mode-btn lab on', 'aria-current': 'page' }, h(Icon, { name: 'sparkle', size: 13 }), '定制实验')),
+          h('button', { className: 'jw-mode-btn lab on', 'aria-current': 'page' }, h(Icon, { name: 'sparkle', size: 13 }), '定制实验'),
+          h('button', { className: 'jw-mode-btn', onClick: onAssets }, h(Icon, { name: 'layers', size: 13 }), '功能资产')),
         h('button', {
           className: 'jw-btn jw-btn-ghost jw-btn-icon', title: '刷新实验', 'aria-label': '刷新实验',
           onClick: () => { loadList(); if (selectedId) loadDetail(selectedId) },
@@ -6226,6 +6349,23 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
             !isLatest && ordered.length > 1 && h('div', { className: 'jw-muted jw-small', style: { marginTop: 8 } },
               '正在看历史版本：上面的状态和「接下来该谁做」以最新一版为准。')))
 
+          // ①+ 这次工作如果已提炼出功能资产，放在结论下面一眼能看到；权威版本与确认动作在功能资产页。
+          if (active.asset) {
+            const asset = active.asset
+            body.push(h('div', { className: 'jw-lab-panel' },
+              h('header', null,
+                h('div', { style: { flex: 1 } },
+                  h('div', { className: 'jw-lab-kicker' }, 'Reusable asset · 功能资产草稿'),
+                  h('h3', null, asset.title || '未命名功能资产')),
+                h('span', { className: 'jw-lab-tag' }, assetStatusLabel(asset.status))),
+              h('p', { className: 'jw-muted jw-small', style: { margin: '0 0 9px' } }, asset.purpose || ''),
+              h('div', { className: 'jw-lab-inline' },
+                h('span', { className: 'jw-muted jw-small' },
+                  `当前 v${asset.current_version} · 流程/经验/呈现表/校验已留档；AI 只写草稿，正式沉淀要人到功能资产页确认`),
+                onAssets && h('button', { className: 'jw-btn jw-btn-tiny', onClick: onAssets }, '打开功能资产')))
+            )
+          }
+
           // ② 没入档的附件：它决定这次工作算不算数，要放在结论下面、资料上面。
           issues.length > 0 && body.push(h('div', { className: 'jw-lab-panel jw-lab-issues' },
             h('header', null, h('div', { style: { flex: 1 } },
@@ -6355,6 +6495,357 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
           key: node.key || `lab-block-${index}`,
         }))))
     }
+
+    /** 功能资产详情：只读呈现某一版的方法内容；不在这里跑任何业务脚本。 */
+    function AssetContentView({ content: c }) {
+      return h('div', null,
+        h('section', { className: 'jw-asset-block' },
+          h('div', { className: 'jw-asset-kicker' }, 'SKILL.md · 目标、边界与所需资料'),
+          h('h4', null, '功能目标'), h('div', { className: 'jw-asset-text' }, c.purpose),
+          c.applicability && h(React.Fragment, null,
+            h('h4', { style: { marginTop: 13 } }, '适用条件与边界'),
+            h('div', { className: 'jw-asset-text' }, c.applicability)),
+          h('h4', { style: { marginTop: 13 } }, '所需资料'),
+          h('div', { className: 'jw-asset-text' }, c.materials)),
+        h('section', { className: 'jw-asset-block' },
+          h('div', { className: 'jw-asset-kicker' }, 'Workflow · 执行流程与继续门槛'),
+          h('div', { className: 'jw-asset-text' }, c.workflow)),
+        h('section', { className: 'jw-asset-block' },
+          h('div', { className: 'jw-asset-kicker' }, 'references/lessons.md · 判断经验'),
+          c.lessons
+            ? h('div', { className: 'jw-asset-text' }, c.lessons)
+            : h('div', { className: 'jw-asset-muted' }, '这一版还没有可复用判断经验；可先作为草稿，后续由实测和人工补充。')),
+        h('section', { className: 'jw-asset-block' },
+          h('div', { className: 'jw-asset-kicker' }, 'assets/presentation.json · 用户看到的表与字段'),
+          h('div', { className: 'jw-asset-spec' }, (c.presentation?.tables || []).map((table) => h('div', {
+            key: table.name, className: 'jw-asset-tablecard',
+          },
+          h('div', { className: 'jw-asset-tablecard-head' },
+            h('strong', null, table.label), h('span', { className: 'jw-lab-tag' }, table.name),
+            table.description && h('div', { className: 'jw-asset-muted' }, table.description)),
+          h('table', { className: 'jw-asset-cols' },
+            h('thead', null, h('tr', null, h('th', null, '顺序'), h('th', null, '显示列名'), h('th', null, '字段 key'), h('th', null, '类型'), h('th', null, '格式 / 口径'))),
+            h('tbody', null, (table.columns || []).map((col, index) => h('tr', { key: `${col.key}-${index}` },
+              h('td', null, String(index + 1)), h('td', null, col.label),
+              h('td', null, h('span', { className: 'jw-asset-code' }, col.key)),
+              h('td', null, h('span', { className: 'jw-lab-tag', style: { marginLeft: 0 } }, col.type)),
+              h('td', null, [col.format, col.note].filter(Boolean).join(' · ') || '—'))))))))),
+        h('section', { className: 'jw-asset-block' },
+          h('div', { className: 'jw-asset-kicker' }, 'checks/contracts.json · 可跨批次复算的机械校验'),
+          (c.checks || []).length
+            ? h('div', null, c.checks.map((item) => h('div', { key: item.id, className: 'jw-lab-crit', style: { padding: '9px 0' } },
+              h('div', null, h('span', { className: 'jw-lab-crit-id' }, item.id), h('div', { className: 'jw-lab-crit-statement' }, item.statement)))))
+            : h('div', { className: 'jw-asset-muted' }, '这一版没有登记机械校验规则；不要把“没写校验”理解为已经自动验证通过。')))
+    }
+
+    function AssetEditor({ editing, setEditing, onSave, onCancel, busy }) {
+      const field = (key, label, hint, props = {}) => h('label', { className: 'jw-asset-field' },
+        h('span', null, label),
+        hint && h('small', null, hint),
+        props.multiline
+          ? h('textarea', {
+            className: `jw-asset-input${props.code ? ' jw-asset-code-input' : ''}`,
+            value: editing[key] || '', rows: props.rows || 6, spellCheck: false,
+            onChange: (event) => setEditing({ ...editing, [key]: event.target.value }),
+          })
+          : h('input', {
+            className: 'jw-asset-input', type: 'text', value: editing[key] || '',
+            onChange: (event) => setEditing({ ...editing, [key]: event.target.value }),
+          }))
+      return h('div', { className: 'jw-lab-panel' },
+        h('div', { className: 'jw-asset-kicker' }, editing.id ? `修订 ${editing.id}` : 'New reusable asset · 人工新建'),
+        h('h3', { style: { margin: '0 0 12px' } }, editing.id ? '修订内容会保存为新草稿版本' : '新建功能资产草稿'),
+        h('div', { className: 'jw-asset-form' },
+          field('title', '资产名称', '例如：银行流水入账核对。名称要说明能反复解决的那一类问题，不是本次项目名。'),
+          field('purpose', '功能目标', '它替用户解决什么、交付什么结果。', { multiline: true, rows: 3 }),
+          field('applicability', '适用条件与边界', '什么时候适用、哪些资料下不能外推；可留空但建议写清。', { multiline: true, rows: 3 }),
+          field('materials', '所需资料', '需要哪些资料、各自角色和质量/口径前提。', { multiline: true, rows: 3 }),
+          field('workflow', '执行流程', '写清每一步拿什么、产生什么、满足什么门槛才能继续；只写可迁移的方法，不写本次行号、笔数或金额。', { multiline: true, rows: 12 }),
+          field('lessons', '判断经验', '适用条件、判断规则、反例、歧义或例外处理；来自实测要说明证据范围，不把一次结果当普遍规律。', { multiline: true, rows: 12 }),
+          field('presentationText', '呈现规格 JSON', '定义用户实际看到的表和列、顺序、显示名、类型、格式；中间候选和计算细节不要放这里。', { multiline: true, code: true, rows: 14 }),
+          field('checksText', '机械校验（每行 id｜要求）', '只写可跨批次复算的约束，例如覆盖恰好一次、方向金额守恒、未分配行必须披露；不要写死本次数量或答案。', { multiline: true, rows: 6 }),
+          field('note', '本次修改说明（可选）', editing.id ? '记录为什么改；只作版本历史说明，不写进业务规则。' : '例如：基于某次实测人工整理。'),
+          h('div', { className: 'jw-asset-form-foot' },
+            h('button', { className: 'jw-btn jw-btn-primary', disabled: !!busy, onClick: onSave },
+              busy === 'asset-save' ? '保存中…' : (editing.id ? '保存为新草稿版本' : '创建功能资产草稿')),
+            h('button', { className: 'jw-btn jw-btn-ghost', disabled: !!busy, onClick: onCancel }, '取消编辑'),
+            h('span', { className: 'jw-asset-muted' },
+              editing.id ? '保存不会覆盖旧版本，也不会自动替换已经人工确认的版本。' : '保存为未确认草稿；需再点确认才会供后续定制任务参考。'))))
+    }
+
+    const ASSET_FILTERS = [
+      { id: 'all', label: '全部', match: () => true },
+      { id: 'pending', label: '待人工确认', match: (item) => ['draft', 'reconfirm'].includes(item.status) },
+      { id: 'confirmed', label: '已确认', match: (item) => item.status === 'confirmed' },
+      { id: 'archived', label: '已停用', match: (item) => item.status === 'archived' },
+    ]
+
+    /** 功能资产库编辑端：AI 草稿不自动生效，人在这里看版本、编辑、确认、停用或删除。 */
+    function AssetSpace({ api, onJournal, onLab }) {
+      const [assets, setAssets] = useState([])
+      const [detail, setDetail] = useState(null)
+      const [selectedId, setSelectedId] = useState('')
+      const [assetFilter, setAssetFilter] = useState('all')
+      const [loading, setLoading] = useState(true)
+      const [busy, setBusy] = useState('')
+      const [error, setError] = useState('')
+      const [notice, setNotice] = useState('')
+      const [editing, setEditing] = useState(null)
+      const [assetConfirmDelete, setAssetConfirmDelete] = useState(false)
+
+      const loadList = useCallback(async () => {
+        try {
+          const data = await api.get('/assets/list')
+          const list = data.assets || []
+          setAssets(list)
+          setSelectedId((current) => (current && list.some((item) => item.id === current) ? current : (list[0]?.id || '')))
+        } catch (caught) {
+          setError(caught.message)
+        } finally {
+          setLoading(false)
+        }
+      }, [api])
+      const fetchAsset = useCallback(async (id, version = '') => {
+        const data = await api.get('/assets/view', { id, ...(version ? { version } : {}) })
+        return data.asset
+      }, [api])
+
+      useEffect(() => {
+        loadList()
+        const timer = window.setInterval(() => { loadList() }, 5000)
+        return () => window.clearInterval(timer)
+      }, [loadList])
+      useEffect(() => {
+        if (!selectedId || (detail && detail.id === selectedId)) return undefined
+        let stopped = false
+        fetchAsset(selectedId).then((asset) => { if (!stopped) setDetail(asset) }).catch((caught) => { if (!stopped) setError(caught.message) })
+        return () => { stopped = true }
+      }, [selectedId, detail, fetchAsset])
+      useEffect(() => {
+        setAssetConfirmDelete(false)
+        setEditing(null)
+      }, [selectedId])
+
+      const run = async (label, fn) => {
+        setBusy(label); setError(''); setNotice('')
+        try { await fn() } catch (caught) { setError(caught.message) } finally { setBusy('') }
+      }
+      const openAsset = async (id, version = '') => {
+        if (editing) { setError('先保存或取消当前编辑，再切换、刷新或翻看其它版本。'); return }
+        await run(`open:${id}`, async () => {
+          setEditing(null)
+          const asset = await fetchAsset(id, version)
+          setSelectedId(id); setDetail(asset)
+        })
+      }
+      const refreshAll = () => {
+        setError(''); setNotice('')
+        loadList()
+        if (selectedId && !editing) fetchAsset(selectedId).then(setDetail).catch((caught) => setError(caught.message))
+      }
+      const startEdit = (fresh = false) => {
+        if (!fresh && !detail) return
+        setNotice(''); setError('')
+        setEditing(fresh ? assetFormFromDetail(null, true) : assetFormFromDetail(detail, false))
+      }
+      const save = () => run('asset-save', async () => {
+        const saved = await api.post('/assets/save', assetPayloadFromForm(editing))
+        setEditing(null); setDetail(saved.asset_view); setSelectedId(saved.asset.id)
+        await loadList()
+        setNotice(saved.asset.status === 'reconfirm'
+          ? `已保存新草稿 v${saved.version.version}。人工已确认的 v${saved.asset.confirmed_version} 保持不变；新版本确认前不会进入后续 brief。`
+          : `已保存 v${saved.version.version} 为未确认草稿；请在核对内容后点「确认此版为正式沉淀」。`)
+      })
+      const confirmSelected = () => run('asset-confirm', async () => {
+        const version = detail.selected.version
+        const saved = await api.post('/assets/confirm', {
+          id: detail.id, version, note: '由人工在功能资产页确认此版本适合作为后续同类任务的可复用方法。',
+        })
+        setDetail(saved.asset_view); await loadList()
+        setNotice(`已确认 v${version} 为正式沉淀。后续定制会话 brief 会携带这个已确认版本；AI 的新草稿不能自行替换它。`)
+      })
+      const toggleArchive = () => run('asset-archive', async () => {
+        await api.post('/assets/archive', { id: detail.id, archived: !detail.archived })
+        const asset = await fetchAsset(detail.id); setDetail(asset); await loadList()
+        setNotice(asset.archived ? '功能资产已停用，不再进入后续 brief；版本和历史仍在。' : '功能资产已重新启用；已确认版本保持不变。')
+      })
+      const restoreVersion = () => run('asset-restore', async () => {
+        const from = detail.selected.version
+        const saved = await api.post('/assets/restore', { id: detail.id, version: from, note: `由人工在功能资产页从 v${from} 恢复为新的草稿版本。` })
+        setDetail(saved.asset_view); await loadList()
+        setNotice(`已从 v${from} 恢复为新的草稿版本 v${saved.version.version}；旧版本均保留，确认状态不变。`)
+      })
+      const removeSelected = () => run('asset-delete', async () => {
+        const id = detail.id
+        await api.post('/assets/delete', { id })
+        setSelectedId(''); setDetail(null); setAssetConfirmDelete(false); await loadList()
+        setNotice(`功能资产 ${id} 及其所有版本已删除；已生成的实验不受影响。`)
+      })
+
+      const head = h('div', { className: 'jw-head jw-lab-head' },
+        h('div', { className: 'jw-head-brand' },
+          h('span', { className: 'jw-mark', 'aria-hidden': 'true' }, h(Icon, { name: 'layers', size: 15 })),
+          h('h2', { className: 'jw-title' }, '审计工作台'),
+          h('span', { className: 'jw-lab-badge' }, '功能资产 · Assets')),
+        h('span', { className: 'jw-spacer' }),
+        h('div', { className: 'jw-mode-nav' },
+          h('button', { className: 'jw-mode-btn', onClick: onJournal }, h(Icon, { name: 'table', size: 13 }), '正式工作区'),
+          h('button', { className: 'jw-mode-btn', onClick: onLab }, h(Icon, { name: 'sparkle', size: 13 }), '定制实验'),
+          h('button', { className: 'jw-mode-btn lab on', 'aria-current': 'page' }, h(Icon, { name: 'layers', size: 13 }), '功能资产')),
+        h('button', {
+          className: 'jw-btn jw-btn-ghost jw-btn-icon', title: '刷新功能资产', 'aria-label': '刷新功能资产',
+          onClick: refreshAll,
+        }, h(Icon, { name: 'refresh', size: 15 })))
+
+      const body = []
+      body.push(error && h('div', { className: 'jw-banner err' }, h(Icon, { name: 'alert', size: 15 }), h('span', null, error)))
+      body.push(notice && !error && h('div', { className: 'jw-banner ok' }, h(Icon, { name: 'check', size: 15 }), h('span', null, notice)))
+
+      if (!assets.length) {
+        body.push(h('section', { className: 'jw-lab-hero' },
+          h('div', null,
+            h('span', { className: 'jw-lab-badge' }, 'Assets · 从一次做成到下一次复用'),
+            h('h1', null, '把一次做成，', h('br'), '沉淀成下次能用的功能资产。'),
+            h('p', null, 'AI 在定制交付后可以提交功能资产草稿：目标与所需资料、流程与门槛、判断经验、给用户看的表和字段、可机械复算的校验。草稿不会自动生效；人在这里看证据、修订、确认后，后续同类任务才会读到已确认版本。')),
+          h('div', { className: 'jw-lab-route' },
+            [['1', 'AI 草稿只写可迁移的方法，不固化当次行号、答案或业务脚本'],
+              ['2', '人来编辑和确认；已确认版本保留，新草稿不会偷偷替换'],
+              ['3', '后续定制只读已确认版本，具体脚本仍按当次资料现场写']]
+              .map(([n, text]) => h('div', { key: n, className: 'jw-lab-route-item' },
+                h('span', { className: 'jw-lab-route-num' }, n), h('span', null, text)))),
+          h('div', { className: 'jw-lab-hero-note' },
+            '要让这个方法真正复用到下一次：请在定制完成后让 AI 调 journal_custom_asset 起草；也可以点下面「人工新建资产」。这里管理的是方法资产，不是正式工作区，也不自动修改现有固定功能。')))
+        body.push(h('div', { className: 'jw-row', style: { marginTop: 14 } },
+          h('button', { className: 'jw-btn jw-btn-primary', onClick: () => startEdit(true) }, h(Icon, { name: 'plus', size: 14 }), '人工新建资产'),
+          h('span', { className: 'jw-asset-muted' }, '还没有功能资产。AI 提交的草稿会出现在这里，人工新建的人工草稿也在同一个库。')))
+        if (loading) body.push(h('div', { className: 'jw-lab-empty', style: { marginTop: 12 } }, '正在读取功能资产库…'))
+        if (editing) body.push(h('div', { style: { marginTop: 18 } },
+          h(AssetEditor, { editing, setEditing, onSave: save, onCancel: () => { setEditing(null); setError('') }, busy })))
+      } else {
+        if (assets.length) {
+          body.push(h('div', { className: 'jw-lab-strip' },
+            h('span', { className: 'jw-lab-badge' }, '功能资产'),
+            h('span', { className: 'jw-lab-strip-text' },
+              'AI 草稿不会自动生效；人在这里编辑、确认、停用。后续定制 brief 只带人工确认的版本，已确认旧版不会被新草稿覆盖。'),
+            h('span', { className: 'jw-spacer' }),
+            h('button', { className: 'jw-btn jw-btn-tiny', onClick: () => startEdit(true) }, h(Icon, { name: 'plus', size: 12 }), '人工新建资产')))
+        }
+        const counted = assets.map((item) => ({ item }))
+        const activeFilter = ASSET_FILTERS.find((item) => item.id === assetFilter) || ASSET_FILTERS[0]
+        const shown = counted.filter((row) => activeFilter.match(row.item))
+        body.push(h('div', { className: 'jw-lab-section' },
+          h('h3', null, '可复用功能资产'), h('span', { className: 'jw-count' }, String(assets.length)),
+          h('span', { className: 'jw-muted jw-small' }, '草稿 → 人工确认 → 后续参考；不是正式工作区功能'),
+          h('span', { className: 'jw-spacer' }),
+          h('div', { className: 'jw-lab-filters' }, ASSET_FILTERS.map((item) => {
+            const total = counted.filter((row) => item.match(row.item)).length
+            if (!total && item.id !== 'all') return null
+            return h('button', {
+              key: item.id, className: `jw-lab-filter${item.id === assetFilter ? ' on' : ''}`,
+              onClick: () => setAssetFilter(item.id),
+            }, item.label, h('span', { className: 'jw-lab-filter-n' }, String(total)))
+          }))))
+        if (loading) body.push(h('div', { className: 'jw-lab-empty' }, '正在读取功能资产库…'))
+        else if (!shown.length) body.push(h('div', { className: 'jw-lab-empty' }, `「${activeFilter.label}」这一堆现在是空的。`))
+        else {
+          const detailNode = editing
+            ? h(AssetEditor, { editing, setEditing, onSave: save, onCancel: () => { setEditing(null); setError('') }, busy })
+            : (!detail || detail.id !== selectedId)
+                ? h('div', { className: 'jw-lab-empty' }, '正在读取资产版本…')
+                : (() => {
+                  const selected = detail.selected
+                  const oldSelected = selected.version !== detail.current_version
+                  const sourceName = selected.source?.lab_name || detail.origin?.lab_name || ''
+                  return h('div', null,
+                    h('div', { className: 'jw-lab-panel' },
+                      h('div', { className: 'jw-row', style: { alignItems: 'flex-start', flexWrap: 'wrap', gap: 8 } },
+                        h('div', { style: { flex: 1, minWidth: 220 } },
+                          h('div', { className: 'jw-lab-kicker' }, detail.id),
+                          h('h3', { className: 'jw-lab-name', style: { marginBottom: 4 } }, selected.title || detail.title),
+                          h('div', { className: 'jw-asset-muted' },
+                            `你正在看 v${selected.version}${oldSelected ? '（历史版本）' : '（当前最新）'} · 当前版本 v${detail.current_version}`
+                            + (detail.confirmed_version ? ` · 人工已确认 v${detail.confirmed_version}` : ' · 尚未人工确认')
+                            + (detail.archived ? ' · 已停用' : ''))),
+                        h(AssetStatus, { status: detail.status })),
+                      detail.status === 'reconfirm' && h('div', { className: 'jw-lab-next you', style: { marginTop: 11 } },
+                        h('span', { className: 'jw-lab-next-who' }, '待确认'),
+                        h('span', { className: 'jw-lab-next-text' },
+                          `人工确认的是 v${detail.confirmed_version}；最新 v${detail.current_version} 还是草稿。确认前，后续定制任务仍只参考旧确认版。`)),
+                      detail.archived && h('div', { className: 'jw-lab-next platform', style: { marginTop: 11 } },
+                        h('span', { className: 'jw-lab-next-who' }, '已停用'),
+                        h('span', { className: 'jw-lab-next-text' }, '已停用资产不进入后续 brief；历史版本仍可查看，重新启用后才能确认或保存。')),
+                      h('div', { className: 'jw-asset-versions' }, (detail.versions || []).slice().reverse().map((item) => h('button', {
+                        key: item.version,
+                        className: `jw-asset-ver${item.version === selected.version ? ' on' : ''}`,
+                        onClick: () => openAsset(detail.id, item.version),
+                      }, `v${item.version}`, h('span', { className: `jw-lab-ver-dot ${item.confirmed ? 'good' : item.current ? 'brand' : ''}` }),
+                      item.author === 'ai' ? 'AI' : '人工', item.current ? ' · 最新' : '', item.confirmed ? ' · 已确认' : ''))),
+                      h('div', { className: 'jw-asset-actions' },
+                        !detail.archived && !selected.confirmed && h('button', {
+                          className: 'jw-btn jw-btn-primary', disabled: !!busy, onClick: confirmSelected,
+                        }, h(Icon, { name: 'shield-check', size: 14 }), busy === 'asset-confirm' ? '确认中…' : `确认 v${selected.version} 为正式沉淀`),
+                        selected.confirmed && h('button', { className: 'jw-btn jw-btn-ghost', disabled: true },
+                          h(Icon, { name: 'shield-check', size: 14 }), '此版本已确认'),
+                        !detail.archived && !oldSelected && !editing && h('button', {
+                          className: 'jw-btn', disabled: !!busy, onClick: () => startEdit(false),
+                        }, h(Icon, { name: 'edit', size: 13 }), '编辑 / 修订为新版'),
+                        !detail.archived && oldSelected && h('button', {
+                          className: 'jw-btn', disabled: !!busy, onClick: restoreVersion,
+                        }, h(Icon, { name: 'rotate-ccw', size: 13 }), busy === 'asset-restore' ? '恢复中…' : `以 v${selected.version} 为底恢复成新草稿`),
+                        h('span', { className: 'jw-spacer' }),
+                        h('button', {
+                          className: 'jw-btn jw-btn-ghost', disabled: !!busy, onClick: toggleArchive,
+                        }, h(Icon, { name: detail.archived ? 'rotate-ccw' : 'pause', size: 13 }),
+                        detail.archived ? '重新启用' : '停用资产'),
+                        !assetConfirmDelete && h('button', {
+                          className: 'jw-btn jw-btn-quiet', disabled: !!busy, onClick: () => setAssetConfirmDelete(true),
+                        }, h(Icon, { name: 'trash', size: 13 }), '删除资产')),
+                      assetConfirmDelete && h('div', { className: 'jw-banner err', style: { marginTop: 12, marginBottom: 0, flexWrap: 'wrap' } },
+                        h(Icon, { name: 'alert', size: 15 }),
+                        h('span', { style: { flex: 1, minWidth: 220 } },
+                          `永久删除 ${detail.id} 的全部版本？已确认、已停用和草稿版本都会删掉，不能恢复；已生成的定制实验保留。`),
+                        h('button', { className: 'jw-btn jw-btn-danger-solid jw-btn-tiny', disabled: !!busy, onClick: removeSelected },
+                          busy === 'asset-delete' ? '删除中…' : '确认永久删除'),
+                        h('button', { className: 'jw-btn jw-btn-tiny', onClick: () => setAssetConfirmDelete(false) }, '取消')),
+                      h('div', { className: 'jw-asset-muted', style: { marginTop: 10 } },
+                        `v${selected.version} 由${selected.author === 'ai' ? ' AI 提交草稿' : '人工编辑'} · ${String(selected.created_at || '').slice(0, 16).replace('T', ' ')}`
+                        + (selected.note ? ` · 说明：${selected.note}` : '')
+                        + (sourceName ? ` · 来源实验「${sourceName}」` : '')),
+                      h('div', { className: 'jw-asset-actions', style: { marginTop: 11, paddingTop: 10, borderTop: '1px solid var(--jw-line)' } },
+                        h('span', { className: 'jw-asset-muted' }, `查看或导出 v${selected.version} 的文件：`),
+                        (detail.files || ['SKILL.md']).map((file) => h('a', {
+                          key: file, className: 'jw-btn jw-btn-ghost jw-btn-tiny', style: { textDecoration: 'none' },
+                          href: api.assetDownloadUrl(detail.id, selected.version, file),
+                        }, h(Icon, { name: 'download', size: 12 }), file)))),
+                    h('div', { className: 'jw-lab-panel' },
+                      h(AssetContentView, { content: selected.content }),
+                      h('div', { className: 'jw-asset-provenance', style: { marginTop: 18 } },
+                        `存储：${detail.id}/versions/v${String(selected.version).padStart(4, '0')}/ · 不变版本快照\n`
+                        + '沉淀范围：SKILL.md、references/lessons.md、assets/presentation.json、checks/contracts.json\n'
+                        + '业务实现脚本不固化在本资产中；执行时由 AI 按当次资料和本资产方法现场编写。')))
+                })()
+          body.push(h('div', { className: 'jw-assets-layout' },
+            h('div', { className: 'jw-asset-list' }, shown.map(({ item }) => h('button', {
+              key: item.id, className: `jw-asset-card${item.id === selectedId ? ' on' : ''}`,
+              onClick: () => openAsset(item.id),
+            },
+            h('div', { className: 'jw-row', style: { justifyContent: 'space-between', flexWrap: 'nowrap' } },
+              h(AssetStatus, { status: item.status }),
+              h('span', { className: 'jw-asset-muted' }, `v${item.current_version}`)),
+            h('h3', null, item.title), h('p', null, item.purpose || '（尚未写功能目标）'),
+            h('div', { className: 'jw-asset-card-meta' },
+              h('span', null, `${item.table_count} 张表 · ${item.column_count} 列`),
+              h('span', null, `${item.check_count} 条校验`),
+              h('span', { className: 'jw-spacer' }),
+              h('span', null, item.origin?.lab_id ? `来自 ${item.origin.lab_id}` : '人工新建'))))),
+            h('div', { className: 'jw-asset-detail' }, detailNode)))
+        }
+      }
+      return h('div', { className: 'jw-root jw-lab' }, h(StyleTag, null), head,
+        h('main', { className: 'jw-lab-wrap' }, body.filter(Boolean).map((node, index) => React.cloneElement(node, {
+          key: node.key || `asset-block-${index}`,
+        }))))
+    }
     /**
      * 首页 = 配置区 + 功能区。
      *
@@ -6377,7 +6868,8 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       // 旧版本删任务留下的 .trash：页面只报个数、给一次清空，不当回收站用
       const [trash, setTrash] = useState({ count: 0, bytes: 0 })
       const [taskId, setTaskId] = useState('')
-      // 两条互不打扰的入口：正式工作区沿用资料门槛/固定功能；定制实验账本不读写 task.json。
+      // 三条互不打扰的入口：正式工作区沿用资料门槛/固定功能；定制实验是运行账本；
+      // 功能资产库管理可复用方法，不读写 task.json，也不自动改动五个固定功能。
       const [space, setSpace] = useState('journal')
       const [env, setEnv] = useState(null)
       const [repo, setRepo] = useState('')
@@ -6785,7 +7277,16 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       }
 
       if (space === 'lab') {
-        return h(LabSpace, { api, onJournal: () => setSpace('journal') })
+        return h(LabSpace, {
+          api, onAssets: () => { setError(''); setNotice(''); setSpace('assets') },
+          onJournal: () => { setError(''); setNotice(''); setSpace('journal') },
+        })
+      }
+      if (space === 'assets') {
+        return h(AssetSpace, {
+          api, onLab: () => { setError(''); setNotice(''); setSpace('lab') },
+          onJournal: () => { setError(''); setNotice(''); setSpace('journal') },
+        })
       }
 
       const head = h('div', { className: 'jw-head' },
@@ -6814,7 +7315,11 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
           h('button', {
             className: 'jw-mode-btn lab', title: '定制实验：定制模式会话自动落盘，平台验收、人工复核与程序渲染',
             onClick: () => { setError(''); setNotice(''); setSpace('lab') },
-          }, h(Icon, { name: 'sparkle', size: 12 }), '定制实验')),
+          }, h(Icon, { name: 'sparkle', size: 12 }), '定制实验'),
+          h('button', {
+            className: 'jw-mode-btn', title: '功能资产：管理从定制交付沉淀出的可复用方法、呈现规格与人工确认版本',
+            onClick: () => { setError(''); setNotice(''); setSpace('assets') },
+          }, h(Icon, { name: 'layers', size: 12 }), '功能资产')),
         h('button', {
           className: 'jw-btn jw-btn-ghost jw-btn-icon',
           title: t('refresh'),
@@ -7327,7 +7832,8 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       __internals: { Icon, ICONS, Workbench, JobView, Stages, ReviewTable, ResultPanel, EnvPanel,
         SheetPreview, SheetTable, ReportFrame, windowOf, columnLayout, textWidth, WorkspaceCreate, DatasetAdd, DatasetPanel, TaskRail, EnvCard,
         FeatureTile, Detail, featureState, chipClass, pollDelay, runIsStale, hasActiveRun,
-        ConfigEdit, IntakePendingBanner, DICT, translate, LabSpace, LabStatus, labOrigin, labSourceOrigin, LAB_STATUS, LAB_OUTCOME },
+        ConfigEdit, IntakePendingBanner, DICT, translate, LabSpace, LabStatus, labOrigin, labSourceOrigin, LAB_STATUS, LAB_OUTCOME,
+        AssetSpace, AssetStatus, ASSET_STATUS, ASSET_FILTERS, assetFormFromDetail, assetPayloadFromForm, AssetEditor, AssetContentView },
     }
   },
 })

@@ -7,6 +7,17 @@ import {
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import {
+  archiveAsset as archiveAssetRecord,
+  assetFilePath,
+  confirmAsset as confirmAssetRecord,
+  confirmedAssetsForBrief,
+  deleteAsset as deleteAssetRecord,
+  listAssets as listAssetRecords,
+  restoreVersion,
+  saveAsset as saveAssetRecord,
+  viewAsset as viewAssetRecord,
+} from './assets.js'
 import { killTree, runPython, stderrTail } from './cli.js'
 
 /**
@@ -84,6 +95,7 @@ function summaryOf(lab) {
     id: lab.id, name: lab.name, goal: lab.goal, status: lab.status || 'draft',
     created_at: lab.created_at, updated_at: lab.updated_at,
     origin: lab.origin || 'workbench', session_id: lab.session_id || '',
+    asset_id: lab.asset_id || '',
     source_version: lab.source_version || 0,
     source_count: (lab.sources || []).length,
     acceptance_version: lab.acceptance_version || 0,
@@ -760,6 +772,7 @@ export function createLab({ settings }) {
       input_errors: lab.input_errors || [],
       acceptance: contract,
       submissions,
+      asset: lab.asset_id ? (listAssetRecords(ctx.root).find((item) => item.id === lab.asset_id) || null) : null,
       promoted: lab.promoted || [],
       library_count: (libraryOf(ctx.root).lessons || []).length,
     }
@@ -872,8 +885,99 @@ export function createLab({ settings }) {
       acceptance: contract,
       latest_receipt: latest,
       acceptance_library: lessons,
+      method_assets: confirmedAssetsForBrief(ctx.root),
+      asset_draft_format: {
+        why: '交付后把这次可复用的办法整理成功能资产草稿；只写能迁移的目标、流程、经验、呈现和校验，'
+          + '不把本次行号、笔数、金额或命中结果写成规则，不固化当次业务脚本。平台先保存为 AI 草稿，由人确认。',
+        title: '给这个可复用功能起名（最多 120 字）',
+        purpose: '这个功能解决什么问题',
+        applicability: '何时适用、哪些情况不适用或不能外推',
+        materials: '需要哪些资料，各自承担什么角色',
+        workflow: '可迁移的处理流程、每一步拿什么/交什么/何时可继续（Markdown 文本）',
+        lessons: '从实测得到的判断经验、适用条件、反例与保留事项（Markdown 文本）',
+        presentation: {
+          tables: [{
+            name: 'detail_table', label: '给用户看的表名', description: '这张表放给用户看的字段',
+            columns: [{ key: 'trace_no', label: '流水号', type: 'text', format: '', note: '列含义' }],
+          }],
+        },
+        checks: [{ id: 'coverage_once', statement: '每条原始记录恰好覆盖一次，可复算且不写死本次数量。' }],
+        note: '给这次草稿留一句说明（可选）',
+      },
       input_errors: lab.input_errors || [],
     }
+  }
+
+  /** AI 通过会话绑定工具提交的功能资产草稿：一实验至多一份资产，每次保存只增版本。 */
+  async function saveAssetDraft(agent, args = {}) {
+    const ctx = await ctxFor(agent)
+    const dir = labDir(ctx.root, args.lab)
+    const lab = readLab(dir)
+    let linked = ''
+    if (lab.asset_id) {
+      try {
+        viewAssetRecord(ctx.root, lab.asset_id)
+        linked = lab.asset_id
+      } catch {
+        linked = ''
+      }
+    }
+    const receipt = lab.last_submission
+      ? readJson(join(dir, 'submissions', lab.last_submission, 'receipt.json'), null) : null
+    const { title, note, lab: _ignore, ...content } = args
+    const saved = saveAssetRecord(ctx.root, {
+      id: linked || undefined, title, content, author: 'ai', note,
+      source: {
+        lab_id: lab.id, lab_name: lab.name, session_id: lab.session_id || '',
+        submission_id: lab.last_submission || '', receipt_status: receipt?.status || '',
+      },
+    })
+    if (lab.asset_id !== saved.asset.id) {
+      lab.asset_id = saved.asset.id
+      saveLab(dir, lab)
+    }
+    return saved
+  }
+
+  /** 功能资产库的人工管理面：列表、详情、编辑新增版本、确认、停用、恢复、删除。 */
+  async function listAssetLibrary(agent) {
+    const ctx = await ctxFor(agent)
+    return { assets: listAssetRecords(ctx.root) }
+  }
+
+  async function getAsset(agent, id, { version } = {}) {
+    const ctx = await ctxFor(agent)
+    return viewAssetRecord(ctx.root, id, { version })
+  }
+
+  async function saveAssetHuman(agent, { id, title, content, note } = {}) {
+    const ctx = await ctxFor(agent)
+    return saveAssetRecord(ctx.root, { id: id || undefined, title, content, author: 'human', note })
+  }
+
+  async function confirmAsset(agent, { id, version, note } = {}) {
+    const ctx = await ctxFor(agent)
+    return confirmAssetRecord(ctx.root, id, { version, note })
+  }
+
+  async function archiveAsset(agent, { id, archived = true } = {}) {
+    const ctx = await ctxFor(agent)
+    return archiveAssetRecord(ctx.root, id, { archived })
+  }
+
+  async function deleteAsset(agent, id) {
+    const ctx = await ctxFor(agent)
+    return deleteAssetRecord(ctx.root, id)
+  }
+
+  async function restoreAssetVersion(agent, { id, version, note } = {}) {
+    const ctx = await ctxFor(agent)
+    return restoreVersion(ctx.root, id, { fromVersion: version, note })
+  }
+
+  async function downloadAsset(agent, { id, version, file } = {}) {
+    const ctx = await ctxFor(agent)
+    return assetFilePath(ctx.root, id, { version, file })
   }
 
   function fileForDownload(dir, sid, kind) {
@@ -926,6 +1030,8 @@ export function createLab({ settings }) {
     list, create, addSource, registerAcceptance, submit, view, remove, library,
     promote, deleteLesson, brief, download, fileRaw,
     findBySession, openForSession, recordInputIssue, includePaths,
+    saveAssetDraft, listAssetLibrary, getAsset, saveAssetHuman, confirmAsset,
+    archiveAsset, deleteAsset, restoreAssetVersion, downloadAsset,
     _validateAnswer: validateAnswer, _readableCheckResults: readableCheckResults,
   }
 }

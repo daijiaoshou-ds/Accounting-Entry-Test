@@ -182,6 +182,32 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake, lab }, 
     if (method === 'GET' && route === '/lab/library') {
       return json({ ok: true, ...(await lab.library(agent)) })
     }
+    // ── 功能资产库：单次实验提炼出的可复用方法；AI 只写草稿，人编辑/确认/停用/删除 ──
+    if (method === 'GET' && route === '/assets/list') {
+      return json({ ok: true, ...(await lab.listAssetLibrary(agent)) })
+    }
+    if (method === 'GET' && route === '/assets/view') {
+      return json({
+        ok: true,
+        asset: await lab.getAsset(agent, param(url, 'id'), { version: url.searchParams.get('version') || '' }),
+      })
+    }
+    if (method === 'GET' && route === '/assets/download') {
+      const hit = await lab.downloadAsset(agent, {
+        id: param(url, 'id'), version: url.searchParams.get('version') || '',
+        file: url.searchParams.get('file') || 'SKILL.md',
+      })
+      const data = readFileSync(hit.path)
+      return new Response(data, {
+        headers: {
+          'content-type': hit.type || 'application/octet-stream',
+          'content-length': String(data.length),
+          'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(hit.filename)}`,
+          'cache-control': 'no-store',
+          'x-content-type-options': 'nosniff',
+        },
+      })
+    }
     if (method === 'GET' && route === '/lab/download') {
       const kind = url.searchParams.get('kind') || 'render'
       const id = param(url, 'lab')
@@ -337,6 +363,20 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake, lab }, 
       if (route === '/lab/delete') return json(await lab.remove(who, payload.lab || payload.id))
       if (route === '/lab/promote') return json(await lab.promote(who, payload))
       if (route === '/lab/lesson-delete') return json(await lab.deleteLesson(who, payload.lesson || payload.id))
+      if (route === '/assets/save') {
+        const saved = await lab.saveAssetHuman(who, payload)
+        return json({ ok: true, ...saved, asset_view: await lab.getAsset(who, saved.asset.id) })
+      }
+      if (route === '/assets/confirm') {
+        const saved = await lab.confirmAsset(who, payload)
+        return json({ ok: true, ...saved, asset_view: await lab.getAsset(who, saved.asset.id) })
+      }
+      if (route === '/assets/archive') return json(await lab.archiveAsset(who, payload))
+      if (route === '/assets/restore') {
+        const saved = await lab.restoreAssetVersion(who, payload)
+        return json({ ok: true, ...saved, asset_view: await lab.getAsset(who, saved.asset.id) })
+      }
+      if (route === '/assets/delete') return json(await lab.deleteAsset(who, payload.id))
       if (route === '/tasks/delete') {
         return json({ ok: true, removed: await tasks.remove(who, payload.id) })
       }

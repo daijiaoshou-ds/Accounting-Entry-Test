@@ -488,6 +488,98 @@ export function createCustomModeTools(lab) {
       }
     },
   })
+  tools.push({
+    name: 'journal_custom_asset',
+    description: '把这次真实做成的方法提炼成可复用的「功能资产」草稿，交给审计工作台的功能资产页由人确认。'
+      + '交付并取得非驳回回执后，若这次形成了可迁移的做法，调用它提交：功能目标、所需资料、适用边界、'
+      + '执行流程与继续门槛、判断经验及条件/反例、面向用户的表与字段呈现规格、可机械验证的约束。'
+      + '只写可迁移的方法：不要把本次行号、笔数、金额、命中结果或本次答案写死成规则，不要把当次业务实现'
+      + '脚本当资产；具体脚本由后续执行针对当次资料现场编写。平台只保存为 AI 草稿，不能自称已确认或正式功能；'
+      + '同一实验再次提交只增版本，不改旧版；人工确认过的版本不会被一次草稿悄悄替换。',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: '可复用功能的名称，最多 120 字' },
+        purpose: { type: 'string', description: '功能目标：它替用户解决什么、交付什么' },
+        applicability: { type: 'string', description: '适用条件、不适用情形和不能外推的边界，可选' },
+        materials: { type: 'string', description: '需要哪些资料及各自用途、口径或质量前提' },
+        workflow: { type: 'string', description: '可迁移的执行流程：各阶段输入/输出、判断与继续/停止门槛（Markdown 文本）' },
+        lessons: { type: 'string', description: '从实测得到的判断经验：适用条件、反例、歧义/例外处理；不要只抄本次业务结论', },
+        presentation: {
+          type: 'object',
+          description: '交付给用户看的呈现规格：只列选定工作表、字段、顺序、类型与格式，不把中间候选全铺出去',
+          properties: {
+            tables: {
+              type: 'array', minItems: 1, maxItems: 20,
+              items: {
+                type: 'object',
+                properties: {
+                  name: { type: 'string', description: '稳定表名（字母数字下划线）' },
+                  label: { type: 'string', description: '给用户看的表名' },
+                  description: { type: 'string', description: '这张表回答什么问题、给谁看，可选' },
+                  columns: {
+                    type: 'array', minItems: 1, maxItems: 80,
+                    items: {
+                      type: 'object',
+                      properties: {
+                        key: { type: 'string', description: '稳定字段 key' },
+                        label: { type: 'string', description: '显示列名' },
+                        type: { type: 'string', enum: ['text', 'number', 'integer', 'amount', 'boolean', 'date', 'datetime'] },
+                        format: { type: 'string', description: '可选显示格式，如 0.00、yyyy-mm-dd' },
+                        note: { type: 'string', description: '字段口径或限制，可选' },
+                      },
+                      required: ['key', 'label', 'type'], additionalProperties: false,
+                    },
+                  },
+                },
+                required: ['name', 'label', 'columns'], additionalProperties: false,
+              },
+            },
+          },
+          required: ['tables'], additionalProperties: false,
+        },
+        checks: {
+          type: 'array', maxItems: 40,
+          description: '可机械验证、能跨批次复算的约束；不要写死本次数量/结果金额',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: '稳定准则 id' },
+              statement: { type: 'string', description: '可迁移、可判断的检查要求' },
+            },
+            required: ['id', 'statement'], additionalProperties: false,
+          },
+        },
+        note: { type: 'string', description: '这次草稿的来源/改动说明，可选' },
+      },
+      required: ['title', 'purpose', 'materials', 'workflow', 'presentation'],
+      additionalProperties: false,
+    },
+    output: {
+      schema: { type: 'string' },
+      render: (_args, value) => [{ type: 'text', text: String(value ?? '') }],
+    },
+    execute: async (args, exec) => {
+      const bound = await boundTool(exec?.agent)
+      if (bound?.error) return bound.error
+      if (!bound) {
+        return '失败：当前会话未绑定定制实验。请如实告诉用户这次会话没有被审计工作台接住，不要向用户索要实验 id 或要求手工复制协议。'
+      }
+      try {
+        const saved = await lab.saveAssetDraft(exec.agent, { ...(args || {}), lab: bound.id })
+        return JSON.stringify({
+          ok: true, asset: {
+            id: saved.asset.id, title: saved.asset.title, status: saved.asset.status,
+            current_version: saved.asset.current_version, confirmed_version: saved.asset.confirmed_version,
+          },
+          version: saved.version.version,
+          note: '已保存为 AI 功能资产草稿，等待人在审计工作台的「功能资产」页确认；草稿不是已确认经验或正式功能。',
+        })
+      } catch (error) {
+        return `失败：${error?.message || String(error)}`
+      }
+    },
+  })
   return tools
 }
 

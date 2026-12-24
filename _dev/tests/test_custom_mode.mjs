@@ -6,7 +6,7 @@
  *   ② custom 会话首条用户消息进来即建实验并绑定，正文原样作目标，自动取短名；
  *   ③ 原生文件、图片附件按原始字节留存，重复事件幂等，同名附件不覆盖，补充资料归同一实验；
  *   ④ 坏附件不吞掉实验，也不让 AI 误以为资料齐全；
- *   ⑤ 四个专属工具零参数 lab 绑定；验收冻结、提交、回执、程序渲染与工作台视图全通；
+ *   ⑤ 五个专属工具零参数 lab 绑定；验收冻结、提交、回执、程序渲染、功能资产草稿与工作台视图全通；
  *   ⑥ 冻结后追加附件只留问题记录，不改原件；会话/工具按 agent 隔离，销毁可回收。
  *
  *     node _dev/tests/test_custom_mode.mjs
@@ -186,7 +186,7 @@ try {
   recomposed.ctx._preset = 'custom'
   recomposed.session.header.agentPreset = 'custom'
   await fire('tools/change')
-  check([...recomposed.tools.keys()].sort().join(',') === 'journal_custom_acceptance,journal_custom_brief,journal_custom_include,journal_custom_submit'
+  check([...recomposed.tools.keys()].sort().join(',') === 'journal_custom_acceptance,journal_custom_asset,journal_custom_brief,journal_custom_include,journal_custom_submit'
     && recomposed.restrictions.length === 1 && recomposed.listeners.get('agent/pre-step')?.size === 1,
   '空白会话切到定制模式后没有补挂专属工具、限制或 pre-step')
   // 未发首条消息前用户改回标准模式：这些注册必须卸下，不能污染标准会话；再选定制能恢复。
@@ -198,7 +198,7 @@ try {
   recomposed.ctx._preset = 'custom'
   recomposed.session.header.agentPreset = 'custom'
   await fire('agent-preset/selected', recomposed.id)
-  check(recomposed.tools.size === 4 && recomposed.restrictions.length === 1, '再次切到定制模式后没有重新挂载')
+  check(recomposed.tools.size === 5 && recomposed.restrictions.length === 1, '再次切到定制模式后没有重新挂载')
   await fire('agent/disposed', { agent: recomposed })
   liveAgents.splice(liveAgents.indexOf(recomposed), 1)
   check(recomposed.tools.size === 0 && recomposed.restrictions.length === 0, '重挂后的回收不正确')
@@ -207,7 +207,7 @@ try {
   const a = makeAgent('session-custom-a', 'custom')
   liveAgents.push(a)
   await fire('agent/created', { agent: a })
-  check([...a.tools.keys()].sort().join(',') === 'journal_custom_acceptance,journal_custom_brief,journal_custom_include,journal_custom_submit',
+  check([...a.tools.keys()].sort().join(',') === 'journal_custom_acceptance,journal_custom_asset,journal_custom_brief,journal_custom_include,journal_custom_submit',
     `custom 会话工具不对：${[...a.tools.keys()]}`)
   check(!a.tools.has('journal_lab_brief') && !a.tools.get('journal_custom_submit').parameters.properties.lab,
     '专属工具不应暴露 lab 参数或沿用旧名字')
@@ -317,9 +317,36 @@ try {
   const receipt = JSON.parse(receiptText)
   check(receipt.status === 'accepted' && receipt.rendered && existsSync(join(jobs, '.labs', labA.id, 'renders', 's0001.xlsx')),
     `journal_custom_submit 没完成平台验收/渲染：${receiptText.slice(0, 500)}`)
+  const assetReply = JSON.parse(await a.tools.get('journal_custom_asset').execute({
+    title: '任意资料逐笔核对',
+    purpose: '把任意来源记录与对应依据逐笔核对，并给出可定位的结论。',
+    applicability: '仅覆盖给定快照；没有原始单据时，语义冲突只能保留候选。',
+    materials: '原始对象清单、对照资料；两者都要有稳定身份或可复算金额。',
+    workflow: '1. 读取并核对两批原始记录，确认口径与方向。\n2. 建立候选；只在证据充分时认定对应。\n3. 输出覆盖缺口并区分已确认/待核实。',
+    lessons: '- 同额不等于同一业务；对手或用途冲突时保留候选。\n- 汇总差异必须能定位到原始行。',
+    presentation: {
+      tables: [{
+        name: 'detail_table', label: '逐笔核对明细',
+        columns: [{ key: 'source_id', label: '源编号', type: 'text' }, { key: 'amount', label: '金额', type: 'amount' }],
+      }],
+    },
+    checks: [{ id: 'coverage_once', statement: '每条原始记录恰好被分配或明确标为未确认一次。' }],
+    note: '从通用三笔样例运行提炼的测试草稿。',
+  }, { agent: a }))
+  check(assetReply.ok && assetReply.asset.status === 'draft' && assetReply.asset.current_version === 1
+    && /^ast_[a-f0-9]{8}$/.test(assetReply.asset.id), `journal_custom_asset 未保存草稿：${JSON.stringify(assetReply)}`)
   viewA = await lab.view(null, labA.id)
-  check(viewA.status === 'accepted' && viewA.submission_count === 1 && viewA.submissions[0].render_exists,
+  check(viewA.status === 'accepted' && viewA.submission_count === 1 && viewA.submissions[0].render_exists
+    && viewA.asset_id === assetReply.asset.id && viewA.asset?.status === 'draft',
     '定制实验结果没同步进工作台视图')
+  const briefBeforeConfirm = JSON.parse(await a.tools.get('journal_custom_brief').execute({}, { agent: a }))
+  check(briefBeforeConfirm.asset_draft_format && briefBeforeConfirm.method_assets.length === 0,
+    '未人工确认的功能资产草稿不该进入后续 brief 的已确认方法')
+  await lab.confirmAsset(null, { id: assetReply.asset.id, version: 1, note: '测试人工确认' })
+  const briefAfterConfirm = JSON.parse(await a.tools.get('journal_custom_brief').execute({}, { agent: a }))
+  check(briefAfterConfirm.method_assets.some((item) => item.id === assetReply.asset.id
+    && item.version === 1 && item.presentation.tables[0].name === 'detail_table'),
+  '人工确认后的功能资产未进入后续 brief')
 
   // 验收冻结后用户再补附件：原件仍冻结，问题写入账本，AI 的 brief 看得到。
   await step(a, [{ role: 'user', id: 'msg-a-after', content: [fileBlock('att_late', '更晚的资料.csv', 12)] }])
@@ -349,7 +376,7 @@ try {
   await fire('agent/disposed', { agent: a })
   check(a.tools.size === 0 && a.restrictions.length === 0 && !(a.listeners.get('agent/pre-step')?.size),
     'agent 销毁后定制工具/限制/监听未回收')
-  check(b.tools.size === 4, '销毁 A 误伤了 B')
+  check(b.tools.size === 5, '销毁 A 误伤了 B')
   custom.dispose()
   check(b.tools.size === 0 && !(handlers.get('agent/created')?.size) && !(handlers.get('agent/disposed')?.size || new Set()).size
     && !(handlers.get('tools/change')?.size) && !(handlers.get('agent-preset/selected')?.size),
