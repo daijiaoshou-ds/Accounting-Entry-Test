@@ -5897,7 +5897,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
 
     const LAB_OUTCOME = {
       pass: ['通过', 'good'], fail: ['未通过', 'bad'], warning: ['提示', 'warn'],
-      review: ['待人工判断', 'brand'], error: ['检查异常', 'bad'], missing: ['检查缺失', 'bad'],
+      review: ['待你复核', 'brand'], error: ['检查异常', 'bad'], missing: ['检查缺失', 'bad'],
     }
 
     function LabStatus({ status }) {
@@ -5910,14 +5910,13 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
       : item?.origin?.kind === 'local_path' ? '本机路径入档'
         : item?.origin ? '会话附件' : ''
 
+    // 资产是“以后还要不要用这套做法”，用「采用」和任务的「复核」分开；底层 confirmed_version 不变。
     const ASSET_STATUS = {
-      draft: ['AI 草稿 · 待确认', 'draft'],
-      confirmed: ['人工已确认', 'confirmed'],
-      reconfirm: ['已确认旧版 · 新草稿待确认', 'reconfirm'],
+      draft: ['方法草稿 · 未采用', 'draft'],
+      confirmed: ['已采用', 'confirmed'],
+      reconfirm: ['已采用旧版 · 新草稿未采用', 'reconfirm'],
       archived: ['已停用', 'archived'],
     }
-    const assetStatusLabel = (status) => (ASSET_STATUS[status] || [status || '未知', ''])[0]
-
     function AssetStatus({ status }) {
       const [label, tone] = ASSET_STATUS[status] || [status || '未知', '']
       return h('span', { className: `jw-asset-status ${tone}` }, label)
@@ -5968,10 +5967,10 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
       }
     }
 
-    /** 列表按「谁该动手」分四堆：人只看自己该看的，不用在按时间排的卡片里翻。 */
+    /** 任务列表按「谁该动手」分堆：待复核的只有 needs_review，已交付的不再标成该你动手。 */
     const LAB_FILTERS = [
       { id: 'all', label: '全部', match: () => true },
-      { id: 'mine', label: '待我判断', match: (s) => s === 'needs_review' },
+      { id: 'mine', label: '待我复核', match: (s) => s === 'needs_review' },
       { id: 'ai', label: 'AI 在做', match: (s) => ['in_progress', 'acceptance_set', 'rejected'].includes(s) },
       { id: 'done', label: '已交付', match: (s) => ['accepted', 'accepted_with_warnings'].includes(s) },
       { id: 'broken', label: '出问题', match: (s) => s === 'render_failed' },
@@ -6019,11 +6018,11 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         next = { actor: 'platform', text: '平台渲染交付件失败：让 AI 重交一次，或删掉这个实验重开' }
       } else if (status === 'needs_review') {
         next = { actor: 'you',
-          text: `有 ${review || 1} 条准则要你判断：看交付件和准则说明，把结论告诉会话里的 AI` }
+          text: `这版有 ${review || 1} 条要你复核：机器判断不了的主张，看交付件后把意见直接告诉会话里的 AI` }
       } else if (status === 'accepted') {
-        next = { actor: 'you', text: '已验收：下载交付件即可' }
+        next = { actor: 'none', text: '机器验收已通过，可下载交付件；这一步不用你判断' }
       } else if (status === 'accepted_with_warnings') {
-        next = { actor: 'you', text: `已通过，但有 ${warnings || 1} 条提示级准则没过：下载前先看一眼` }
+        next = { actor: 'none', text: `机器验收已通过，但有 ${warnings || 1} 条提示级检查未过：下载前看一眼` }
       } else if (!hasContract) {
         next = { actor: 'ai', text: 'AI 正在看原件、定做法，并先写验收标准；你不用做什么' }
       } else if (!subCount) {
@@ -6066,7 +6065,6 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
 
     function LabSpace({ api, onJournal, onAssets }) {
       const [labs, setLabs] = useState([])
-      const [lessons, setLessons] = useState([])
       const [selectedId, setSelectedId] = useState('')
       const [detail, setDetail] = useState(null)
       const [loading, setLoading] = useState(true)
@@ -6080,13 +6078,11 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
       const [goalOpen, setGoalOpen] = useState(false)
       const [showTech, setShowTech] = useState(false)
       const [confirmDelete, setConfirmDelete] = useState(false)
-      const [confirmLesson, setConfirmLesson] = useState('')
 
       const loadList = useCallback(async () => {
         try {
-          const [data, lib] = await Promise.all([api.get('/lab/list'), api.get('/lab/library')])
+          const data = await api.get('/lab/list')
           setLabs(data.labs || [])
-          setLessons(lib.lessons || [])
         } catch (caught) {
           setError(caught.message)
         } finally {
@@ -6138,25 +6134,6 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
           setConfirmDelete(false)
           await loadList()
           setNotice('实验已删除。')
-        })
-      }
-
-      const promote = (criterionId) => run(`promote:${criterionId}`, async () => {
-        const data = await api.post('/lab/promote', {
-          lab: selectedId, criterion_id: criterionId,
-          note: '由人工在定制实验里确认：这条验收要求值得被后续任务参考。',
-        })
-        await loadDetail(selectedId)
-        await loadList()
-        setNotice(data.existing ? '这条已经沉淀过了。' : `已沉淀为验收经验 ${data.lesson.id}；以后其他实验的 AI 可在 brief 里读到。`)
-      })
-
-      const deleteLesson = (lessonId) => {
-        run(`lesson:${lessonId}`, async () => {
-          await api.post('/lab/lesson-delete', { lesson: lessonId })
-          setConfirmLesson('')
-          await loadList()
-          setNotice('已从验收经验库移除。')
         })
       }
 
@@ -6247,29 +6224,6 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
             h('span', { className: 'jw-spacer' }),
             h('span', null, String(item.updated_at || '').slice(0, 16).replace('T', ' ')))))))
         }
-        if (lessons.length) {
-          body.push(h('div', { className: 'jw-lab-section' },
-            h('h3', null, '沉淀的验收经验'), h('span', { className: 'jw-count' }, String(lessons.length)),
-            h('span', { className: 'jw-muted jw-small' }, '只有人工确认的准则才会进入这里，并在新实验 brief 中交给 AI 参考')))
-          body.push(h('div', null, [...lessons].reverse().map((item) => h('div', { key: item.id, className: 'jw-lab-lesson' },
-            h('div', { className: 'jw-row', style: { justifyContent: 'space-between' } },
-              h('strong', null, item.statement),
-              confirmLesson === item.id
-                ? h('span', { className: 'jw-lab-inline' },
-                  h('span', { className: 'jw-muted jw-small' }, '从经验库移除？'),
-                  h('button', {
-                    className: 'jw-btn jw-btn-danger jw-btn-tiny', disabled: !!busy,
-                    onClick: () => deleteLesson(item.id),
-                  }, '移除'),
-                  h('button', {
-                    className: 'jw-btn jw-btn-tiny', onClick: () => setConfirmLesson(''),
-                  }, '取消'))
-                : h('button', {
-                  className: 'jw-btn jw-btn-ghost jw-btn-icon', title: '从经验库移除', 'aria-label': '移除验收经验',
-                  disabled: !!busy, onClick: () => setConfirmLesson(item.id),
-                }, h(Icon, { name: 'trash', size: 13 }))),
-            h('p', null, `适用：${item.applies_to || item.title} · 来源实验「${item.source?.lab_name || ''}」 · ${item.method === 'check' ? '可执行检查模板已归档' : '人工判断准则'}`)))))
-        }
       } else {
         const active = detail && detail.id === selectedId ? detail : null
         body.push(h('div', { className: 'jw-row', style: { marginBottom: 12 } },
@@ -6349,23 +6303,6 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
             !isLatest && ordered.length > 1 && h('div', { className: 'jw-muted jw-small', style: { marginTop: 8 } },
               '正在看历史版本：上面的状态和「接下来该谁做」以最新一版为准。')))
 
-          // ①+ 这次工作如果已提炼出功能资产，放在结论下面一眼能看到；权威版本与确认动作在功能资产页。
-          if (active.asset) {
-            const asset = active.asset
-            body.push(h('div', { className: 'jw-lab-panel' },
-              h('header', null,
-                h('div', { style: { flex: 1 } },
-                  h('div', { className: 'jw-lab-kicker' }, 'Reusable asset · 功能资产草稿'),
-                  h('h3', null, asset.title || '未命名功能资产')),
-                h('span', { className: 'jw-lab-tag' }, assetStatusLabel(asset.status))),
-              h('p', { className: 'jw-muted jw-small', style: { margin: '0 0 9px' } }, asset.purpose || ''),
-              h('div', { className: 'jw-lab-inline' },
-                h('span', { className: 'jw-muted jw-small' },
-                  `当前 v${asset.current_version} · 流程/经验/呈现表/校验已留档；AI 只写草稿，正式沉淀要人到功能资产页确认`),
-                onAssets && h('button', { className: 'jw-btn jw-btn-tiny', onClick: onAssets }, '打开功能资产')))
-            )
-          }
-
           // ② 没入档的附件：它决定这次工作算不算数，要放在结论下面、资料上面。
           issues.length > 0 && body.push(h('div', { className: 'jw-lab-panel jw-lab-issues' },
             h('header', null, h('div', { style: { flex: 1 } },
@@ -6405,28 +6342,21 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
               h('span', { className: 'good' }, `${counts.passed} 通过`),
               counts.blocking > 0 && h('span', { className: 'bad' }, `${counts.blocking} 阻断`),
               counts.warnings > 0 && h('span', { className: 'warn' }, `${counts.warnings} 提示`),
-              counts.review > 0 && h('span', { className: 'brand' }, `${counts.review} 待你判断`)),
+              counts.review > 0 && h('span', { className: 'brand' }, `${counts.review} 待你复核`)),
             criteriaRows.map((item) => {
               const hit = item.hit
               const [outcomeLabel, outcomeTone] = hit ? (LAB_OUTCOME[hit.outcome] || [hit.outcome, '']) : ['', '']
-              const promoted = (active.promoted || []).some((entry) => entry.criterion_id === item.id)
               const needsYou = item.method === 'review'
               return h('div', { key: item.id, className: `jw-lab-crit${needsYou ? ' review' : ''}` },
                 h('div', null,
                   h('span', { className: 'jw-lab-crit-id' }, item.id),
-                  h('span', { className: 'jw-lab-tag' }, needsYou ? '人工判断' : '自动检查'),
+                  h('span', { className: 'jw-lab-tag' }, needsYou ? '需你复核' : '自动检查'),
                   h('span', { className: 'jw-lab-tag' }, item.severity === 'warning' ? '提示级' : '阻断级'),
                   hit && h('span', { className: `jw-lab-status${outcomeTone ? ` ${outcomeTone}` : ''}` }, outcomeLabel),
                   h('div', { className: 'jw-lab-crit-statement' }, item.statement)),
-                hit?.outcome === 'pass' && h('button', {
-                  className: `jw-btn jw-btn-tiny${promoted ? ' jw-btn-ghost' : ''}`,
-                  disabled: !!busy || promoted,
-                  onClick: () => promote(item.id),
-                  title: '由人确认这是可复用的好验收，才进入经验库',
-                }, promoted ? '已沉淀' : (busy === `promote:${item.id}` ? '沉淀中…' : '沉淀为经验')),
                 hit?.detail && h('div', { className: 'jw-lab-crit-detail' }, hit.detail),
                 needsYou && h('div', { className: 'jw-lab-crit-you' },
-                  '平台不替人下结论：这条要你看交付件后自己判断。'),
+                  '平台不替人下结论：这条要你看交付件后自己判断，再把意见直接告诉会话里的 AI。'),
                 (hit?.samples || []).length > 0 && h('pre', { className: 'jw-lab-samples' },
                   (hit.samples || []).slice(0, 6).join('\n') + ((hit.samples || []).length > 6 ? `\n…共 ${hit.samples.length} 条样本` : '')))
             }),
@@ -6434,9 +6364,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
               receipt.structural_errors.map((item) => `${item.path}：${item.message}`).join('\n')),
             receipt?.checker_note && h('div', { className: 'jw-banner err' }, h(Icon, { name: 'alert', size: 15 }), h('span', null, receipt.checker_note)),
             receipt?.reviewer_error && h('div', { className: 'jw-banner err' }, h(Icon, { name: 'alert', size: 15 }), h('span', null, receipt.reviewer_error)),
-            receipt?.renderer_error && h('div', { className: 'jw-banner err' }, h(Icon, { name: 'alert', size: 15 }), h('span', null, receipt.renderer_error)),
-            contract && h('p', { className: 'jw-muted jw-small', style: { margin: '10px 0 0' } },
-              '通过过的准则可以「沉淀为经验」：以后别的实验，AI 定验收时会参考它。')))
+            receipt?.renderer_error && h('div', { className: 'jw-banner err' }, h(Icon, { name: 'alert', size: 15 }), h('span', null, receipt.renderer_error))))
 
           // ④ 原始资料：默认只给名字、大小、来源；路径和哈希收在「技术细节」里。
           body.push(h('div', { className: 'jw-lab-panel' },
@@ -6471,14 +6399,31 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
                   `验收脚本快照：${contract.checker.file} · SHA-256 ${String(contract.checker.sha256).slice(0, 16)}… · 由平台执行，作答者不能改`),
                 h('div', { className: 'jw-lab-path' }, `实验目录：${active.work_dir ? active.work_dir.replace(/[\\/]work$/, '') : ''}`)))))
 
-          // ⑤ 删除：放最后，默认只摆一个按钮；真要删再展开说清楚删掉什么。
+          // ⑤ 方法草稿放最后、用中性提示：它是“以后要不要留着用”，不是本次结果待复核，不抢结论区的动作。
+          if (active.asset) {
+            const asset = active.asset
+            const adopted = asset.confirmed_version != null && !asset.archived
+            body.push(h('div', { className: 'jw-lab-panel' },
+              h('div', { className: 'jw-lab-kicker' }, '额外留档 · 与本次复核无关'),
+              h('div', { className: 'jw-row', style: { alignItems: 'flex-start', gap: 12 } },
+                h('div', { style: { flex: 1, minWidth: 220 } },
+                  h('h3', { style: { margin: '0 0 4px', fontSize: 15 } }, asset.title || '未命名方法'),
+                  h('div', { className: 'jw-muted jw-small', style: { lineHeight: 1.7 } },
+                    adopted
+                      ? `这套做法已经采用为功能资产（v${asset.confirmed_version}），以后的同类任务可以参考。它不影响这次结果的复核。`
+                      : `AI 顺手把这次的做法整理成了方法草稿 v${asset.current_version}。这不需要你现在处理，也不影响交付件下载；以后想复用时，再去「功能资产」决定要不要采用。`)),
+                onAssets && h('button', { className: 'jw-btn jw-btn-ghost jw-btn-tiny', onClick: onAssets }, '去功能资产看看')))
+            )
+          }
+
+          // ⑥ 删除：放最后，默认只摆一个按钮；真要删再展开说清楚删掉什么。
           body.push(h('div', { className: 'jw-lab-danger' },
             confirmDelete
               ? h('div', { className: 'jw-lab-danger-box' },
                 h('div', { className: 'jw-lab-danger-text' },
                   h('strong', null, '删除这个实验？'),
                   h('span', { className: 'jw-muted jw-small' },
-                    '原件快照、AI 的工作目录、验收记录、每一版答案和交付件都会删掉，删了找不回来。已沉淀的验收经验保留。')),
+                    '原件快照、AI 的工作目录、验收记录、每一版答案和交付件都会删掉，删了找不回来。已另存的方法草稿保留。')),
                 h('button', {
                   className: 'jw-btn jw-btn-danger-solid', disabled: !!busy,
                   onClick: () => removeLab(active.id),
@@ -6553,8 +6498,8 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
             onChange: (event) => setEditing({ ...editing, [key]: event.target.value }),
           }))
       return h('div', { className: 'jw-lab-panel' },
-        h('div', { className: 'jw-asset-kicker' }, editing.id ? `修订 ${editing.id}` : 'New reusable asset · 人工新建'),
-        h('h3', { style: { margin: '0 0 12px' } }, editing.id ? '修订内容会保存为新草稿版本' : '新建功能资产草稿'),
+        h('div', { className: 'jw-asset-kicker' }, editing.id ? `修订 ${editing.id}` : '人工新建 · 可复用方法'),
+        h('h3', { style: { margin: '0 0 12px' } }, editing.id ? '修订内容会另存为新版草稿' : '新建功能资产草稿'),
         h('div', { className: 'jw-asset-form' },
           field('title', '资产名称', '例如：银行流水入账核对。名称要说明能反复解决的那一类问题，不是本次项目名。'),
           field('purpose', '功能目标', '它替用户解决什么、交付什么结果。', { multiline: true, rows: 3 }),
@@ -6570,17 +6515,17 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
               busy === 'asset-save' ? '保存中…' : (editing.id ? '保存为新草稿版本' : '创建功能资产草稿')),
             h('button', { className: 'jw-btn jw-btn-ghost', disabled: !!busy, onClick: onCancel }, '取消编辑'),
             h('span', { className: 'jw-asset-muted' },
-              editing.id ? '保存不会覆盖旧版本，也不会自动替换已经人工确认的版本。' : '保存为未确认草稿；需再点确认才会供后续定制任务参考。'))))
+              editing.id ? '保存只会新增草稿，不覆盖旧版，也不会自动替换已经采用的版本。' : '先保存成未采用的草稿；只有你之后点「采用这一版」，后续定制任务才会参考。'))))
     }
 
     const ASSET_FILTERS = [
       { id: 'all', label: '全部', match: () => true },
-      { id: 'pending', label: '待人工确认', match: (item) => ['draft', 'reconfirm'].includes(item.status) },
-      { id: 'confirmed', label: '已确认', match: (item) => item.status === 'confirmed' },
+      { id: 'pending', label: '未采用的草稿', match: (item) => ['draft', 'reconfirm'].includes(item.status) },
+      { id: 'confirmed', label: '已采用', match: (item) => item.status === 'confirmed' },
       { id: 'archived', label: '已停用', match: (item) => item.status === 'archived' },
     ]
 
-    /** 功能资产库编辑端：AI 草稿不自动生效，人在这里看版本、编辑、确认、停用或删除。 */
+    /** 功能资产库：这里只决定一套做法要不要留作以后复用（采用），不复核某次任务的结果。 */
     function AssetSpace({ api, onJournal, onLab }) {
       const [assets, setAssets] = useState([])
       const [detail, setDetail] = useState(null)
@@ -6653,40 +6598,40 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         setEditing(null); setDetail(saved.asset_view); setSelectedId(saved.asset.id)
         await loadList()
         setNotice(saved.asset.status === 'reconfirm'
-          ? `已保存新草稿 v${saved.version.version}。人工已确认的 v${saved.asset.confirmed_version} 保持不变；新版本确认前不会进入后续 brief。`
-          : `已保存 v${saved.version.version} 为未确认草稿；请在核对内容后点「确认此版为正式沉淀」。`)
+          ? `已保存新草稿 v${saved.version.version}。已采用的 v${saved.asset.confirmed_version} 保持不变；新版本在你点「采用」前，不会被后续任务参考。`
+          : `已保存 v${saved.version.version} 为未采用草稿；看过内容、确认可以复用后，点「采用这一版」。`)
       })
       const confirmSelected = () => run('asset-confirm', async () => {
         const version = detail.selected.version
         const saved = await api.post('/assets/confirm', {
-          id: detail.id, version, note: '由人工在功能资产页确认此版本适合作为后续同类任务的可复用方法。',
+          id: detail.id, version, note: '由人工在功能资产页采用此版本，供后续同类任务作为可复用方法参考。',
         })
         setDetail(saved.asset_view); await loadList()
-        setNotice(`已确认 v${version} 为正式沉淀。后续定制会话 brief 会携带这个已确认版本；AI 的新草稿不能自行替换它。`)
+        setNotice(`已采用 v${version}。之后的定制任务会参考这一版；AI 再写草稿也不能替换它。`)
       })
       const toggleArchive = () => run('asset-archive', async () => {
         await api.post('/assets/archive', { id: detail.id, archived: !detail.archived })
         const asset = await fetchAsset(detail.id); setDetail(asset); await loadList()
-        setNotice(asset.archived ? '功能资产已停用，不再进入后续 brief；版本和历史仍在。' : '功能资产已重新启用；已确认版本保持不变。')
+        setNotice(asset.archived ? '已停用：后续任务不再参考它，各版本仍保留。' : '已重新启用；之前采用的版本保持不变。')
       })
       const restoreVersion = () => run('asset-restore', async () => {
         const from = detail.selected.version
         const saved = await api.post('/assets/restore', { id: detail.id, version: from, note: `由人工在功能资产页从 v${from} 恢复为新的草稿版本。` })
         setDetail(saved.asset_view); await loadList()
-        setNotice(`已从 v${from} 恢复为新的草稿版本 v${saved.version.version}；旧版本均保留，确认状态不变。`)
+        setNotice(`已从 v${from} 另存为新草稿 v${saved.version.version}；旧版本都保留，已采用的版本不受影响。`)
       })
       const removeSelected = () => run('asset-delete', async () => {
         const id = detail.id
         await api.post('/assets/delete', { id })
         setSelectedId(''); setDetail(null); setAssetConfirmDelete(false); await loadList()
-        setNotice(`功能资产 ${id} 及其所有版本已删除；已生成的实验不受影响。`)
+        setNotice(`功能资产 ${id} 及其所有版本已永久删除；来源任务不受影响。`)
       })
 
       const head = h('div', { className: 'jw-head jw-lab-head' },
         h('div', { className: 'jw-head-brand' },
           h('span', { className: 'jw-mark', 'aria-hidden': 'true' }, h(Icon, { name: 'layers', size: 15 })),
           h('h2', { className: 'jw-title' }, '审计工作台'),
-          h('span', { className: 'jw-lab-badge' }, '功能资产 · Assets')),
+          h('span', { className: 'jw-lab-badge' }, '功能资产 · 可复用方法')),
         h('span', { className: 'jw-spacer' }),
         h('div', { className: 'jw-mode-nav' },
           h('button', { className: 'jw-mode-btn', onClick: onJournal }, h(Icon, { name: 'table', size: 13 }), '正式工作区'),
@@ -6704,20 +6649,20 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
       if (!assets.length) {
         body.push(h('section', { className: 'jw-lab-hero' },
           h('div', null,
-            h('span', { className: 'jw-lab-badge' }, 'Assets · 从一次做成到下一次复用'),
-            h('h1', null, '把一次做成，', h('br'), '沉淀成下次能用的功能资产。'),
-            h('p', null, 'AI 在定制交付后可以提交功能资产草稿：目标与所需资料、流程与门槛、判断经验、给用户看的表和字段、可机械复算的校验。草稿不会自动生效；人在这里看证据、修订、确认后，后续同类任务才会读到已确认版本。')),
+            h('span', { className: 'jw-lab-badge' }, '功能资产 · 把做成过的方法留下来'),
+            h('h1', null, '好用的做法，', h('br'), '留下来下次接着用。'),
+            h('p', null, '这里存的是可复用的做事方法，像一份操作说明，不是某一次的结果。AI 在定制交付后可能起草一份：目标与所需资料、流程、经验、给用户看的表、可复算的校验。AI 只负责起草；要不要留作以后复用，由你决定。')),
           h('div', { className: 'jw-lab-route' },
-            [['1', 'AI 草稿只写可迁移的方法，不固化当次行号、答案或业务脚本'],
-              ['2', '人来编辑和确认；已确认版本保留，新草稿不会偷偷替换'],
-              ['3', '后续定制只读已确认版本，具体脚本仍按当次资料现场写']]
+            [['1', 'AI 起草可迁移的做法，不写死当次行号、答案或业务脚本'],
+              ['2', '你可以直接改，也可以采用它；不想用就放着或停用'],
+              ['3', '只有你点「采用」的版本，后续定制任务才会参考']]
               .map(([n, text]) => h('div', { key: n, className: 'jw-lab-route-item' },
                 h('span', { className: 'jw-lab-route-num' }, n), h('span', null, text)))),
           h('div', { className: 'jw-lab-hero-note' },
-            '要让这个方法真正复用到下一次：请在定制完成后让 AI 调 journal_custom_asset 起草；也可以点下面「人工新建资产」。这里管理的是方法资产，不是正式工作区，也不自动修改现有固定功能。')))
+            '这里只管理可复用方法：不在这里复核某一次交付结果，也不会把你的方法自动改成正式工作区的固定功能。')))
         body.push(h('div', { className: 'jw-row', style: { marginTop: 14 } },
           h('button', { className: 'jw-btn jw-btn-primary', onClick: () => startEdit(true) }, h(Icon, { name: 'plus', size: 14 }), '人工新建资产'),
-          h('span', { className: 'jw-asset-muted' }, '还没有功能资产。AI 提交的草稿会出现在这里，人工新建的人工草稿也在同一个库。')))
+          h('span', { className: 'jw-asset-muted' }, '库还是空的。AI 起草的和你手工写的都会放在这里。')))
         if (loading) body.push(h('div', { className: 'jw-lab-empty', style: { marginTop: 12 } }, '正在读取功能资产库…'))
         if (editing) body.push(h('div', { style: { marginTop: 18 } },
           h(AssetEditor, { editing, setEditing, onSave: save, onCancel: () => { setEditing(null); setError('') }, busy })))
@@ -6726,7 +6671,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
           body.push(h('div', { className: 'jw-lab-strip' },
             h('span', { className: 'jw-lab-badge' }, '功能资产'),
             h('span', { className: 'jw-lab-strip-text' },
-              'AI 草稿不会自动生效；人在这里编辑、确认、停用。后续定制 brief 只带人工确认的版本，已确认旧版不会被新草稿覆盖。'),
+              '这里只决定「这套做法要不要留作以后复用」，不是复核某次交付的结果。AI 只负责起草；只有你点「采用」的版本，后续任务才会参考，新草稿不会盖掉它。'),
             h('span', { className: 'jw-spacer' }),
             h('button', { className: 'jw-btn jw-btn-tiny', onClick: () => startEdit(true) }, h(Icon, { name: 'plus', size: 12 }), '人工新建资产')))
         }
@@ -6735,7 +6680,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         const shown = counted.filter((row) => activeFilter.match(row.item))
         body.push(h('div', { className: 'jw-lab-section' },
           h('h3', null, '可复用功能资产'), h('span', { className: 'jw-count' }, String(assets.length)),
-          h('span', { className: 'jw-muted jw-small' }, '草稿 → 人工确认 → 后续参考；不是正式工作区功能'),
+          h('span', { className: 'jw-muted jw-small' }, '草稿 → 你采用 → 后续任务可参考；不是正式工作区功能'),
           h('span', { className: 'jw-spacer' }),
           h('div', { className: 'jw-lab-filters' }, ASSET_FILTERS.map((item) => {
             const total = counted.filter((row) => item.match(row.item)).length
@@ -6764,34 +6709,34 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
                           h('h3', { className: 'jw-lab-name', style: { marginBottom: 4 } }, selected.title || detail.title),
                           h('div', { className: 'jw-asset-muted' },
                             `你正在看 v${selected.version}${oldSelected ? '（历史版本）' : '（当前最新）'} · 当前版本 v${detail.current_version}`
-                            + (detail.confirmed_version ? ` · 人工已确认 v${detail.confirmed_version}` : ' · 尚未人工确认')
+                            + (detail.confirmed_version ? ` · 已采用 v${detail.confirmed_version}` : ' · 尚未采用')
                             + (detail.archived ? ' · 已停用' : ''))),
                         h(AssetStatus, { status: detail.status })),
-                      detail.status === 'reconfirm' && h('div', { className: 'jw-lab-next you', style: { marginTop: 11 } },
-                        h('span', { className: 'jw-lab-next-who' }, '待确认'),
+                      detail.status === 'reconfirm' && h('div', { className: 'jw-lab-next', style: { marginTop: 11 } },
+                        h('span', { className: 'jw-lab-next-who' }, '已采用旧版'),
                         h('span', { className: 'jw-lab-next-text' },
-                          `人工确认的是 v${detail.confirmed_version}；最新 v${detail.current_version} 还是草稿。确认前，后续定制任务仍只参考旧确认版。`)),
+                          `你已经采用 v${detail.confirmed_version}；最新 v${detail.current_version} 还只是未采用的草稿。点「采用」之前，后续任务仍只参考 v${detail.confirmed_version}。`)),
                       detail.archived && h('div', { className: 'jw-lab-next platform', style: { marginTop: 11 } },
                         h('span', { className: 'jw-lab-next-who' }, '已停用'),
-                        h('span', { className: 'jw-lab-next-text' }, '已停用资产不进入后续 brief；历史版本仍可查看，重新启用后才能确认或保存。')),
+                        h('span', { className: 'jw-lab-next-text' }, '停用后，后续定制任务不再参考它；历史版本仍可查看，重新启用后才能采用或保存。')),
                       h('div', { className: 'jw-asset-versions' }, (detail.versions || []).slice().reverse().map((item) => h('button', {
                         key: item.version,
                         className: `jw-asset-ver${item.version === selected.version ? ' on' : ''}`,
                         onClick: () => openAsset(detail.id, item.version),
                       }, `v${item.version}`, h('span', { className: `jw-lab-ver-dot ${item.confirmed ? 'good' : item.current ? 'brand' : ''}` }),
-                      item.author === 'ai' ? 'AI' : '人工', item.current ? ' · 最新' : '', item.confirmed ? ' · 已确认' : ''))),
+                      item.author === 'ai' ? 'AI' : '人工', item.current ? ' · 最新' : '', item.confirmed ? ' · 已采用' : ''))),
                       h('div', { className: 'jw-asset-actions' },
                         !detail.archived && !selected.confirmed && h('button', {
                           className: 'jw-btn jw-btn-primary', disabled: !!busy, onClick: confirmSelected,
-                        }, h(Icon, { name: 'shield-check', size: 14 }), busy === 'asset-confirm' ? '确认中…' : `确认 v${selected.version} 为正式沉淀`),
+                        }, h(Icon, { name: 'shield-check', size: 14 }), busy === 'asset-confirm' ? '采用中…' : `采用 v${selected.version} 这一版`),
                         selected.confirmed && h('button', { className: 'jw-btn jw-btn-ghost', disabled: true },
-                          h(Icon, { name: 'shield-check', size: 14 }), '此版本已确认'),
+                          h(Icon, { name: 'shield-check', size: 14 }), '此版本已采用'),
                         !detail.archived && !oldSelected && !editing && h('button', {
                           className: 'jw-btn', disabled: !!busy, onClick: () => startEdit(false),
-                        }, h(Icon, { name: 'edit', size: 13 }), '编辑 / 修订为新版'),
+                        }, h(Icon, { name: 'edit', size: 13 }), '修改并另存为新草稿'),
                         !detail.archived && oldSelected && h('button', {
                           className: 'jw-btn', disabled: !!busy, onClick: restoreVersion,
-                        }, h(Icon, { name: 'rotate-ccw', size: 13 }), busy === 'asset-restore' ? '恢复中…' : `以 v${selected.version} 为底恢复成新草稿`),
+                        }, h(Icon, { name: 'rotate-ccw', size: 13 }), busy === 'asset-restore' ? '正在另存…' : `以 v${selected.version} 为底另存为新草稿`),
                         h('span', { className: 'jw-spacer' }),
                         h('button', {
                           className: 'jw-btn jw-btn-ghost', disabled: !!busy, onClick: toggleArchive,
@@ -6803,7 +6748,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
                       assetConfirmDelete && h('div', { className: 'jw-banner err', style: { marginTop: 12, marginBottom: 0, flexWrap: 'wrap' } },
                         h(Icon, { name: 'alert', size: 15 }),
                         h('span', { style: { flex: 1, minWidth: 220 } },
-                          `永久删除 ${detail.id} 的全部版本？已确认、已停用和草稿版本都会删掉，不能恢复；已生成的定制实验保留。`),
+                          `永久删除 ${detail.id} 的全部版本？已采用、已停用和草稿版本都会删掉，不能恢复；来源任务会保留。`),
                         h('button', { className: 'jw-btn jw-btn-danger-solid jw-btn-tiny', disabled: !!busy, onClick: removeSelected },
                           busy === 'asset-delete' ? '删除中…' : '确认永久删除'),
                         h('button', { className: 'jw-btn jw-btn-tiny', onClick: () => setAssetConfirmDelete(false) }, '取消')),
@@ -6821,7 +6766,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
                       h(AssetContentView, { content: selected.content }),
                       h('div', { className: 'jw-asset-provenance', style: { marginTop: 18 } },
                         `存储：${detail.id}/versions/v${String(selected.version).padStart(4, '0')}/ · 不变版本快照\n`
-                        + '沉淀范围：SKILL.md、references/lessons.md、assets/presentation.json、checks/contracts.json\n'
+                        + '包含：SKILL.md、references/lessons.md、assets/presentation.json、checks/contracts.json\n'
                         + '业务实现脚本不固化在本资产中；执行时由 AI 按当次资料和本资产方法现场编写。')))
                 })()
           body.push(h('div', { className: 'jw-assets-layout' },
@@ -7317,7 +7262,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
             onClick: () => { setError(''); setNotice(''); setSpace('lab') },
           }, h(Icon, { name: 'sparkle', size: 12 }), '定制实验'),
           h('button', {
-            className: 'jw-mode-btn', title: '功能资产：管理从定制交付沉淀出的可复用方法、呈现规格与人工确认版本',
+            className: 'jw-mode-btn', title: '功能资产：做过的方法留档在这里；你决定要不要采用，供以后任务参考',
             onClick: () => { setError(''); setNotice(''); setSpace('assets') },
           }, h(Icon, { name: 'layers', size: 12 }), '功能资产')),
         h('button', {
@@ -7833,6 +7778,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         SheetPreview, SheetTable, ReportFrame, windowOf, columnLayout, textWidth, WorkspaceCreate, DatasetAdd, DatasetPanel, TaskRail, EnvCard,
         FeatureTile, Detail, featureState, chipClass, pollDelay, runIsStale, hasActiveRun,
         ConfigEdit, IntakePendingBanner, DICT, translate, LabSpace, LabStatus, labOrigin, labSourceOrigin, LAB_STATUS, LAB_OUTCOME,
+        LAB_FILTERS, labProgress,
         AssetSpace, AssetStatus, ASSET_STATUS, ASSET_FILTERS, assetFormFromDetail, assetPayloadFromForm, AssetEditor, AssetContentView },
     }
   },

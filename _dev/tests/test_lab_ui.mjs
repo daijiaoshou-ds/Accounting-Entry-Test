@@ -3,7 +3,7 @@
  * 复制提示词的旧路径；状态词含自动建账后的“已接单 · 待提交”。
  * node _dev/tests/test_lab_ui.mjs
  */
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -41,16 +41,21 @@ check(I.labSourceOrigin({ origin: { kind: 'local_path' } }) === '本机路径入
   && I.labSourceOrigin({ origin: { kind: 'file' } }) === '会话附件'
   && I.labSourceOrigin({ origin: { kind: 'image' } }) === '会话图片'
   && I.labSourceOrigin({}) === '', '原件来源标签没有区分本机路径入档、会话文件附件与会话图片')
-check(html.includes('功能资产') && assetHtml.includes('功能资产 · Assets')
-  && assetHtml.includes('把一次做成') && assetHtml.includes('AI 草稿只写可迁移的方法')
-  && assetHtml.includes('人工新建资产') && assetHtml.includes('可机械复算的校验'),
-  '功能资产管理页未渲染定位、草稿边界、新建入口或工作区/定制实验切换')
+check(html.includes('功能资产') && assetHtml.includes('功能资产 · 可复用方法')
+  && assetHtml.includes('好用的做法') && assetHtml.includes('AI 只负责起草')
+  && assetHtml.includes('人工新建资产') && assetHtml.includes('可复算的校验')
+  && assetHtml.includes('不在这里复核某一次交付结果'),
+  '功能资产管理页未说清“方法采用不是结果复核”、AI 只起草的边界或新建入口')
 for (const [key, [label]] of Object.entries(I.ASSET_STATUS)) {
   check(renderToStaticMarkup(h(I.AssetStatus, { status: key })).includes(label), `AssetStatus ${key} 未渲染`)
 }
-check(I.ASSET_STATUS.draft[0].includes('待确认') && I.ASSET_STATUS.confirmed[0] === '人工已确认'
-  && I.ASSET_STATUS.reconfirm[0].includes('已确认旧版') && I.ASSET_STATUS.archived[0] === '已停用',
-  '功能资产状态词未区分 AI 草稿、人工确认、已确认旧版有新草稿、停用')
+check(I.ASSET_STATUS.draft[0] === '方法草稿 · 未采用' && I.ASSET_STATUS.confirmed[0] === '已采用'
+  && I.ASSET_STATUS.reconfirm[0].includes('已采用旧版') && I.ASSET_STATUS.reconfirm[0].includes('新草稿未采用')
+  && I.ASSET_STATUS.archived[0] === '已停用',
+  '功能资产状态词未区分未采用草稿、已采用、已采用旧版且新草稿未采用、停用')
+check(I.ASSET_FILTERS.find((item) => item.id === 'pending')?.label === '未采用的草稿'
+  && I.ASSET_FILTERS.find((item) => item.id === 'confirmed')?.label === '已采用',
+  '功能资产筛选仍用“待人工确认”这类催促拍板的话，未改成可选的“采用”')
 const freshForm = I.assetFormFromDetail(null, true)
 const payload = I.assetPayloadFromForm({
   ...freshForm, title: '测试资产', purpose: '核对覆盖', applicability: '仅限已给资料', materials: '两批记录',
@@ -82,8 +87,32 @@ const editorHtml = renderToStaticMarkup(h(I.AssetEditor, {
   setEditing() {}, onSave() {}, onCancel() {}, busy: '',
 }))
 check(editorHtml.includes('保存为新草稿版本') && editorHtml.includes('呈现规格 JSON')
-  && editorHtml.includes('机械校验（每行 id｜要求）') && editorHtml.includes('不会自动替换已经人工确认的版本'),
+  && editorHtml.includes('机械校验（每行 id｜要求）') && editorHtml.includes('不会自动替换已经采用的版本'),
   '功能资产编辑表单缺少修订/呈现/校验或版本保留说明')
+const waiting = I.labProgress({
+  origin: 'custom', acceptance_version: 1, status: 'needs_review',
+  submissions: [{
+    id: 's1', status: 'needs_review', render_exists: true, answer_exists: true,
+    receipt: { status: 'needs_review', pending_review: 1, criteria: [{ id: 'R1', method: 'review', outcome: 'review' }] },
+  }],
+})
+check(waiting.next.actor === 'you' && waiting.next.text.includes('复核') && waiting.next.text.includes('告诉会话里的 AI'),
+  '有需人工判断的验收项时，没有明确且唯一地说清：复核本次结果，并把意见告诉会话里的 AI')
+const done = I.labProgress({
+  origin: 'custom', acceptance_version: 1, status: 'accepted',
+  submissions: [{
+    id: 's2', status: 'accepted', render_exists: true, answer_exists: true,
+    receipt: { status: 'accepted', passed: 2, pending_review: 0, criteria: [] },
+  }],
+})
+check(done.next.actor === 'none' && done.next.text.includes('可下载交付件') && done.next.text.includes('不用你判断'),
+  '机器验收已通过的任务仍把它摆成“该你动手”，造成额外的判断压力')
+check(I.LAB_FILTERS.find((item) => item.id === 'mine')?.label === '待我复核',
+  '任务列表的筛选没改成“待我复核”，仍与功能资产的判断混用词')
+const clientSource = readFileSync(CLIENT, 'utf8')
+check(!clientSource.includes('沉淀为经验') && !clientSource.includes('/lab/library')
+  && !clientSource.includes('promote:') && !clientSource.includes('待人工确认') && !clientSource.includes('正式沉淀'),
+  '前端仍残留旧的单条验收经验沉淀入口或“再判断一次才能采用”的文案')
 for (const [key, label] of Object.entries(I.LAB_STATUS)) {
   check(renderToStaticMarkup(h(I.LabStatus, { status: key })).includes(label[0]), `LabStatus ${key} 未渲染`)
 }

@@ -622,7 +622,6 @@ const labPage = (mod) => renderToStaticMarkup(React.createElement(mod.LabSpace, 
 }))
 const LAB_STATE_LINES = [
   "      const [labs, setLabs] = useState([])",
-  "      const [lessons, setLessons] = useState([])",
   "      const [selectedId, setSelectedId] = useState('')",
   "      const [detail, setDetail] = useState(null)",
   "      const [loading, setLoading] = useState(true)",
@@ -630,12 +629,11 @@ const LAB_STATE_LINES = [
 // 清单以外的开关（筛选、翻版、展开目标、技术细节、删除确认）按需单独打种子
 const LAB_EXTRA_DEFAULT = {
   filter: "'all'", subId: "''", goalOpen: 'false', showTech: 'false',
-  confirmDelete: 'false', confirmLesson: "''",
+  confirmDelete: 'false',
 }
-const seedLab = async (name, { labs = [], lessons = [], id = '', detail = null, ...extra }) => {
+const seedLab = async (name, { labs = [], id = '', detail = null, ...extra }) => {
   const seeded = [
     `      const [labs, setLabs] = useState(${JSON.stringify(labs)})`,
-    `      const [lessons, setLessons] = useState(${JSON.stringify(lessons)})`,
     `      const [selectedId, setSelectedId] = useState(${JSON.stringify(id)})`,
     `      const [detail, setDetail] = useState(${JSON.stringify(detail)})`,
     '      const [loading, setLoading] = useState(false)',
@@ -684,19 +682,6 @@ const labsFixture = [
     created_at: '2026-12-20T16:40:00Z', updated_at: '2026-12-21T09:05:12Z',
   }),
 ]
-const lessonsFixture = [
-  {
-    id: 'lesson_01', statement: '汇总表金额合计必须等于序时账借方合计（容差 0.01）',
-    applies_to: '金额汇总类交付', title: '11 月业务类型归并', method: 'check',
-    source: { lab_id: 'lab_3f2a9c1d', lab_name: '11 月序时账按业务类型归并并出异常清单' },
-  },
-  {
-    id: 'lesson_02', statement: '差额必须能定位到具体凭证或流水行，不能只给总数',
-    applies_to: '核对类交付', title: '招行流水与序时账差额', method: 'review',
-    source: { lab_id: 'lab_7b41e0aa', lab_name: '核对招行流水与序时账的差额' },
-  },
-]
-
 // 详情一：两版提交，第一版被驳回、第二版通过——回执、样本、下载件、沉淀入口都在这
 const detailAccepted = {
   ...labsFixture[0],
@@ -858,7 +843,7 @@ const detailProgress = {
 
 const outLab = join(TMP, `jw_preview_lab${SUFFIX}.html`)
 writeFileSync(outLab, labShell(labPage(await seedLab('lab_list', {
-  labs: labsFixture, lessons: lessonsFixture,
+  labs: labsFixture,
 }))), 'utf8')
 console.log(outLab)
 const outLabEmpty = join(TMP, `jw_preview_lab_empty${SUFFIX}.html`)
@@ -866,18 +851,18 @@ writeFileSync(outLabEmpty, labShell(labPage(await seedLab('lab_empty', {}))), 'u
 console.log(outLabEmpty)
 const outLabAccepted = join(TMP, `jw_preview_lab_accepted${SUFFIX}.html`)
 writeFileSync(outLabAccepted, labShell(labPage(await seedLab('lab_accepted', {
-  labs: labsFixture, lessons: lessonsFixture, id: detailAccepted.id, detail: detailAccepted,
+  labs: labsFixture, id: detailAccepted.id, detail: detailAccepted,
 }))), 'utf8')
 console.log(outLabAccepted)
 const outLabReview = join(TMP, `jw_preview_lab_review${SUFFIX}.html`)
 writeFileSync(outLabReview, labShell(labPage(await seedLab('lab_review', {
-  labs: labsFixture, lessons: lessonsFixture, id: detailReview.id, detail: detailReview,
+  labs: labsFixture, id: detailReview.id, detail: detailReview,
 }))), 'utf8')
 console.log(outLabReview)
 // 翻到旧版：第一版被驳回，阻断项和样本都在，这一版没有交付件
 const outLabOld = join(TMP, `jw_preview_lab_old${SUFFIX}.html`)
 writeFileSync(outLabOld, labShell(labPage(await seedLab('lab_old', {
-  labs: labsFixture, lessons: lessonsFixture, id: detailAccepted.id, detail: detailAccepted,
+  labs: labsFixture, id: detailAccepted.id, detail: detailAccepted,
   subId: 's0001',
 }))), 'utf8')
 console.log(outLabOld)
@@ -887,21 +872,21 @@ const longGoal = `${detailAccepted.goal}\n` + Array.from({ length: 6 }, (_, inde
   `补充要求 ${index + 1}：异常凭证按金额降序排列，保留原始凭证号和摘要；同一张凭证拆成多行的合并成一条。`).join('\n')
 const outLabTech = join(TMP, `jw_preview_lab_tech${SUFFIX}.html`)
 writeFileSync(outLabTech, labShell(labPage(await seedLab('lab_tech', {
-  labs: labsFixture, lessons: lessonsFixture, id: detailAccepted.id,
+  labs: labsFixture, id: detailAccepted.id,
   detail: { ...detailAccepted, goal: longGoal },
   showTech: true, confirmDelete: true,
 }))), 'utf8')
 console.log(outLabTech)
 
-// 只看「待我判断」
+// 只看「待我复核」
 const outLabMine = join(TMP, `jw_preview_lab_mine${SUFFIX}.html`)
 writeFileSync(outLabMine, labShell(labPage(await seedLab('lab_mine', {
-  labs: labsFixture, lessons: lessonsFixture, filter: 'mine',
+  labs: labsFixture, filter: 'mine',
 }))), 'utf8')
 console.log(outLabMine)
 
 const outLabProgress = join(TMP, `jw_preview_lab_progress${SUFFIX}.html`)
 writeFileSync(outLabProgress, labShell(labPage(await seedLab('lab_progress', {
-  labs: labsFixture, lessons: lessonsFixture, id: detailProgress.id, detail: detailProgress,
+  labs: labsFixture, id: detailProgress.id, detail: detailProgress,
 }))), 'utf8')
 console.log(outLabProgress)
