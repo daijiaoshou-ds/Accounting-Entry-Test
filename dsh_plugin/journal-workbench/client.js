@@ -2488,6 +2488,30 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
   .jw-asset-grid2{grid-template-columns:1fr}
   .jw-exp-crumbs{gap:6px}
 }
+/* ── 实验区：首页统计、功能头、资产头部与内容导航 ─────────────────── */
+.jw-exp-stats{display:inline-flex;align-items:center;gap:10px;font-size:12px;color:var(--jw-dim);
+  font-variant-numeric:tabular-nums}
+.jw-exp-stats .on{color:var(--jw-good)}
+.jw-exp-fn-purpose{margin:8px 0 0;font-size:13px;line-height:1.7;color:var(--jw-dim);max-width:780px}
+.jw-asset-head-top{display:flex;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.jw-asset-head-main{flex:1;min-width:220px}
+.jw-asset-head-meta{margin-top:2px;font-size:12px;line-height:1.7;color:var(--jw-dim)}
+/* 内容导航吸在顶栏下面：五段都可能很长，点一下跳过去 */
+.jw-asset-nav{position:sticky;top:64px;z-index:2;display:flex;gap:4px;flex-wrap:wrap;
+  margin:0 0 12px;padding:6px 0;border-bottom:1px solid var(--jw-line);background:var(--jw-surface)}
+.jw-asset-nav-item{font:inherit;font-size:12px;padding:4px 10px;border-radius:999px;border:0;
+  background:transparent;color:var(--jw-dim);cursor:pointer;white-space:nowrap;
+  transition:background .2s var(--jw-ease),color .2s var(--jw-ease)}
+.jw-asset-nav-item:hover{background:var(--jw-sunken);color:var(--jw-ink)}
+.jw-asset-files{margin-top:18px;border-top:1px solid var(--jw-line);padding-top:12px}
+.jw-asset-files>summary{cursor:pointer;font-size:12.5px;color:var(--jw-dim);list-style:none;
+  display:flex;align-items:center;gap:6px}
+.jw-asset-files>summary::-webkit-details-marker{display:none}
+.jw-asset-files>summary::before{content:'▸';font-size:11px}
+.jw-asset-files[open]>summary::before{content:'▾'}
+.jw-asset-files>summary:hover{color:var(--jw-ink)}
+.jw-asset-files-body{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.jw-asset-files-body .jw-asset-actions{margin:0}
 `
 
     // ── 图标 ──────────────────────────────────────────────────────────────
@@ -6462,10 +6486,26 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         }))))
     }
 
+    const ASSET_SECTIONS = [
+      { key: 'goal', label: '目标与资料' },
+      { key: 'workflow', label: '执行流程' },
+      { key: 'lessons', label: '判断经验' },
+      { key: 'tables', label: '交付表' },
+      { key: 'checks', label: '机械校验' },
+    ]
+
     /** 功能资产详情：只读呈现某一版的方法内容；不在这里跑任何业务脚本。 */
     function AssetContentView({ content: c }) {
-      return h('div', null,
-        h('section', { className: 'jw-asset-block' },
+      const jump = (key) => {
+        const node = document.getElementById(`jw-asset-sec-${key}`)
+        if (node) node.scrollIntoView({ behavior: 'smooth', block: 'start' })
+      }
+      return h('div', { className: 'jw-asset-content' },
+        // 五段都可能很长：给一排吸顶的段落导航，点一下跳过去
+        h('nav', { className: 'jw-asset-nav' }, ASSET_SECTIONS.map((item) => h('button', {
+          key: item.key, className: 'jw-asset-nav-item', onClick: () => jump(item.key),
+        }, item.label))),
+        h('section', { id: 'jw-asset-sec-goal', className: 'jw-asset-block' },
           h('div', { className: 'jw-asset-kicker' }, 'SKILL.md · 目标、边界与所需资料'),
           h('h4', null, '功能目标'), h('div', { className: 'jw-asset-text' }, c.purpose),
           c.applicability && h(React.Fragment, null,
@@ -6473,15 +6513,15 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
             h('div', { className: 'jw-asset-text' }, c.applicability)),
           h('h4', { style: { marginTop: 13 } }, '所需资料'),
           h('div', { className: 'jw-asset-text' }, c.materials)),
-        h('section', { className: 'jw-asset-block' },
+        h('section', { id: 'jw-asset-sec-workflow', className: 'jw-asset-block' },
           h('div', { className: 'jw-asset-kicker' }, 'Workflow · 执行流程与继续门槛'),
           h('div', { className: 'jw-asset-text' }, c.workflow)),
-        h('section', { className: 'jw-asset-block' },
+        h('section', { id: 'jw-asset-sec-lessons', className: 'jw-asset-block' },
           h('div', { className: 'jw-asset-kicker' }, 'references/lessons.md · 判断经验'),
           c.lessons
             ? h('div', { className: 'jw-asset-text' }, c.lessons)
             : h('div', { className: 'jw-asset-muted' }, '这一版还没有可复用判断经验；可先作为草稿，后续由实测和人工补充。')),
-        h('section', { className: 'jw-asset-block' },
+        h('section', { id: 'jw-asset-sec-tables', className: 'jw-asset-block' },
           h('div', { className: 'jw-asset-kicker' }, 'assets/presentation.json · 用户看到的表与字段'),
           h('div', { className: 'jw-asset-spec' }, (c.presentation?.tables || []).map((table) => h('div', {
             key: table.name, className: 'jw-asset-tablecard',
@@ -6496,7 +6536,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
               h('td', null, h('span', { className: 'jw-asset-code' }, col.key)),
               h('td', null, h('span', { className: 'jw-lab-tag', style: { marginLeft: 0 } }, col.type)),
               h('td', null, [col.format, col.note].filter(Boolean).join(' · ') || '—'))))))))),
-        h('section', { className: 'jw-asset-block' },
+        h('section', { id: 'jw-asset-sec-checks', className: 'jw-asset-block' },
           h('div', { className: 'jw-asset-kicker' }, 'checks/contracts.json · 可跨批次复算的机械校验'),
           (c.checks || []).length
             ? h('div', null, c.checks.map((item) => h('div', { key: item.id, className: 'jw-lab-crit', style: { padding: '9px 0' } },
@@ -7037,6 +7077,33 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
       body.push(notice && !error && h('div', { className: 'jw-banner ok' }, h(Icon, { name: 'check', size: 15 }), h('span', null, notice)))
 
       if (!currentFunction) {
+        const activeTotal = assets.filter((item) => item.status === 'active').length
+        // 第一次进来先讲清这是什么、东西怎么来的；有了功能就收成一条，把位置让给功能框。
+        if (!functions.length) {
+          body.push(h('section', { className: 'jw-lab-hero' },
+            h('div', null,
+              h('span', { className: 'jw-lab-badge' }, '实验区 · 按功能收方法'),
+              h('h1', null, 'AI 做成的方法，', h('br'), '按功能收在这里。'),
+              h('p', null, '在 DSH 新会话里选「定制模式」做一件事，AI 会把这次可复用的做法写下来：目标与所需资料、执行流程、判断经验、给用户看的表、能复算的校验。它按功能归好，你不用先建框。')),
+            h('div', { className: 'jw-lab-route' },
+              [['1', 'DSH 新会话 → 选「定制模式」→ 给资料、说目标'],
+                ['2', 'AI 做成后，把可复用的做法写进对应功能框'],
+                ['3', '你可以直接改，也可以停用；保存即生效，旧版本都留着']]
+                .map(([n, text]) => h('div', { key: n, className: 'jw-lab-route-item' },
+                  h('span', { className: 'jw-lab-route-num' }, n), h('span', null, text)))),
+            h('div', { className: 'jw-lab-hero-note' },
+              '点下面的「新建功能」会打开 DSH 新会话并切到定制模式。')))
+        } else {
+          body.push(h('div', { className: 'jw-lab-strip' },
+            h('span', { className: 'jw-lab-badge' }, '实验区'),
+            h('span', { className: 'jw-lab-strip-text' },
+              'AI 做成的方法按功能收在这里：点功能框看做法，可以改、可以停用，保存即生效。'),
+            h('span', { className: 'jw-spacer' }),
+            h('span', { className: 'jw-exp-stats' },
+              h('span', null, `资产 ${assets.length}`),
+              h('span', { className: 'on' }, `生效 ${activeTotal}`),
+              activeTotal < assets.length && h('span', null, `停用 ${assets.length - activeTotal}`))))
+        }
         body.push(h('section', { className: 'jw-board jw-exp-board' },
           h('div', { className: 'jw-board-head' },
             h('div', { className: 'jw-section' }, '功能'),
@@ -7062,6 +7129,9 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
             currentFunction.active_count > 0 ? `${currentFunction.active_count} 项可用资产` : '已全部停用'),
           currentFunction.archived_count > 0 && h('span', { className: 'jw-muted jw-small' },
             `停用 ${currentFunction.archived_count} 项`)))
+        if (currentFunction.purpose) {
+          body.push(h('p', { className: 'jw-exp-fn-purpose' }, currentFunction.purpose))
+        }
 
         const editor = editing
           ? h(AssetEditor, { editing, setEditing, onSave: save, onCancel: () => { setEditing(null); setError('') }, busy })
@@ -7073,16 +7143,16 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
             const oldSelected = selected.version !== detail.current_version
             const sourceName = selected.source?.lab_name || detail.origin?.lab_name || ''
             return h(React.Fragment, null,
-              h('div', { className: 'jw-lab-panel' },
-                h('div', { className: 'jw-row', style: { alignItems: 'flex-start', flexWrap: 'wrap', gap: 8 } },
-                  h('div', { style: { flex: 1, minWidth: 220 } },
+              h('div', { className: 'jw-lab-panel jw-asset-head' },
+                h('div', { className: 'jw-asset-head-top' },
+                  h('div', { className: 'jw-asset-head-main' },
                     h('div', { className: 'jw-lab-kicker' }, detail.id),
-                    h('h3', { className: 'jw-lab-name', style: { marginBottom: 4 } }, selected.title || detail.title),
-                    h('div', { className: 'jw-asset-muted' },
-                      `当前生效 v${detail.current_version}`
-                      + (oldSelected ? ` · 你正在看历史版本 v${selected.version}` : '')
-                      + (detail.archived ? ' · 已停用' : ''))),
+                    h('h3', { className: 'jw-lab-name' }, selected.title || detail.title)),
                   h(AssetStatus, { status: detail.status })),
+                h('div', { className: 'jw-asset-head-meta' },
+                  `当前生效 v${detail.current_version}`
+                  + (oldSelected ? ` · 你正在看历史版本 v${selected.version}` : '')
+                  + (detail.archived ? ' · 已停用' : '')),
                 h('div', { className: 'jw-asset-versions' }, (detail.versions || []).slice().reverse().map((item) => h('button', {
                   key: item.version,
                   className: `jw-asset-ver${item.version === selected.version ? ' on' : ''}`,
@@ -7096,8 +7166,10 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
                   }, h(Icon, { name: 'rotate-ccw', size: 13 }),
                   busy === 'asset-restore' ? '正在另存…' : `以 v${selected.version} 为底另存为新版本`),
                   !detail.archived && !oldSelected && !editing && h('button', {
-                    className: 'jw-btn jw-btn-primary', disabled: !!busy, onClick: startEdit,
+                    className: 'jw-btn', disabled: !!busy, onClick: startEdit,
                   }, h(Icon, { name: 'edit', size: 13 }), '修改内容'),
+                  detail.archived && h('span', { className: 'jw-asset-muted' },
+                    '这份资产已停用：后续任务不再参考它，历史版本仍可查看。'),
                   h('span', { className: 'jw-spacer' }),
                   h('button', {
                     className: 'jw-btn jw-btn-ghost', disabled: !!busy, onClick: toggleArchive,
@@ -7118,19 +7190,22 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
                   h('button', { className: 'jw-btn jw-btn-tiny', onClick: () => setRemoveConfirm(false) }, '取消')),
                 h('div', { className: 'jw-asset-muted', style: { marginTop: 10 } },
                   `v${selected.version} 由${selected.author === 'ai' ? ' AI 提交' : '人工修订'} · ${String(selected.created_at || '').slice(0, 16).replace('T', ' ')}`
-                  + (sourceName ? ` · 来源任务「${sourceName}」` : '')),
-                h('div', { className: 'jw-asset-actions', style: { marginTop: 11, paddingTop: 10, borderTop: '1px solid var(--jw-line)' } },
-                  h('span', { className: 'jw-asset-muted' }, `查看或导出 v${selected.version} 的文件：`),
-                  (detail.files || ['SKILL.md']).map((file) => h('a', {
-                    key: file, className: 'jw-btn jw-btn-ghost jw-btn-tiny', style: { textDecoration: 'none' },
-                    href: api.assetDownloadUrl(detail.id, selected.version, file),
-                  }, h(Icon, { name: 'download', size: 12 }), file)))),
-              h('div', { className: 'jw-lab-panel', style: { marginTop: 14 } },
+                  + (sourceName ? ` · 来源任务「${sourceName}」` : ''))),
+              h('div', { className: 'jw-lab-panel jw-asset-body' },
                 h(AssetContentView, { content: selected.content }),
-                h('div', { className: 'jw-asset-provenance', style: { marginTop: 18 } },
-                  `存储：${detail.id}/versions/v${String(selected.version).padStart(4, '0')}/ · 版本快照只增不改\n`
-                  + '包含：SKILL.md、references/lessons.md、assets/presentation.json、checks/contracts.json\n'
-                  + '具体业务脚本不固化在资产里；执行时由 AI 按当次资料和这份方法现场编写。')))
+                // 文件导出和存储说明是给要接手的人看的：默认折起来，别挡在内容前面
+                h('details', { className: 'jw-asset-files' },
+                  h('summary', null, `文件与存储 · v${selected.version}`),
+                  h('div', { className: 'jw-asset-files-body' },
+                    h('div', { className: 'jw-asset-actions' },
+                      (detail.files || ['SKILL.md']).map((file) => h('a', {
+                        key: file, className: 'jw-btn jw-btn-ghost jw-btn-tiny', style: { textDecoration: 'none' },
+                        href: api.assetDownloadUrl(detail.id, selected.version, file),
+                      }, h(Icon, { name: 'download', size: 12 }), file))),
+                    h('div', { className: 'jw-asset-provenance' },
+                      `存储：${detail.id}/versions/v${String(selected.version).padStart(4, '0')}/ · 版本快照只增不改\n`
+                      + '包含：SKILL.md、references/lessons.md、assets/presentation.json、checks/contracts.json\n'
+                      + '具体业务脚本不固化在资产里；执行时由 AI 按当次资料和这份方法现场编写。')))))
           })())
         if (groupAssets.length > 1) {
           body.push(h('div', { className: 'jw-assets-layout' },

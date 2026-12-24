@@ -605,10 +605,15 @@ writeFileSync(outEnvRunning, shell(envPage(seededRunning.__internals, {
 })), 'utf8')
 console.log(outEnvRunning)
 
-// ── 定制实验：会话自动落盘，页面只是账本 / 人工复核台 / 交付页 ──
-// 列表态、详情态都要拍：状态种子直接换 LabSpace 的 useState 初值，真组件真样式。
-const labApi = { get: async () => ({}), post: async () => ({}), labDownloadUrl: () => '#' }
-const labShell = (main) => `<!doctype html><html lang="zh"><head><meta charset="utf-8">
+// ── 实验区：功能框 → 资产 → 版本。这是现在唯一真实的实验区入口 ──
+// （LabSpace 那套任务账本已不在界面里，别再拍它：拍出来的是进不去的页面。）
+const expApi = {
+  get: async () => ({ assets: [], functions: [] }),
+  post: async () => ({}),
+  assetDownloadUrl: (id, version, file) => `#${id}-v${version}-${file}`,
+}
+// 实验区自带整页外壳（jw-root + 顶栏），不套工作台那套左右分栏
+const expShell = (main) => `<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <style>
 ${TOKENS}
 body{margin:0;font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:${BODY_BG}}
@@ -617,276 +622,158 @@ ${css}
 .jw-root{height:100vh}
 .jw-root *,.jw-root *::before,.jw-root *::after{animation:none!important}
 </style></head><body>${main}</body></html>`
-const labPage = (mod) => renderToStaticMarkup(React.createElement(mod.LabSpace, {
-  api: labApi, onJournal() {},
-}))
-const LAB_STATE_LINES = [
-  "      const [labs, setLabs] = useState([])",
-  "      const [selectedId, setSelectedId] = useState('')",
-  "      const [detail, setDetail] = useState(null)",
+const EXP_STATE_LINES = [
+  "      const [assets, setAssets] = useState([])",
+  "      const [functions, setFunctions] = useState([])",
   "      const [loading, setLoading] = useState(true)",
+  "      const [functionId, setFunctionId] = useState('')",
+  "      const [assetId, setAssetId] = useState('')",
+  "      const [viewVersion, setViewVersion] = useState('')",
+  "      const [detail, setDetail] = useState(null)",
+  "      const [editing, setEditing] = useState(null)",
+  "      const [busy, setBusy] = useState('')",
+  "      const [error, setError] = useState('')",
+  "      const [notice, setNotice] = useState('')",
+  "      const [removeConfirm, setRemoveConfirm] = useState(false)",
+  "      const [opening, setOpening] = useState(false)",
 ].join('\n')
-// 清单以外的开关（筛选、翻版、展开目标、技术细节、删除确认）按需单独打种子
-const LAB_EXTRA_DEFAULT = {
-  filter: "'all'", subId: "''", goalOpen: 'false', showTech: 'false',
-  confirmDelete: 'false',
-}
-const seedLab = async (name, { labs = [], id = '', detail = null, ...extra }) => {
+const seedExp = async (name, state = {}) => {
   const seeded = [
-    `      const [labs, setLabs] = useState(${JSON.stringify(labs)})`,
-    `      const [selectedId, setSelectedId] = useState(${JSON.stringify(id)})`,
-    `      const [detail, setDetail] = useState(${JSON.stringify(detail)})`,
-    '      const [loading, setLoading] = useState(false)',
+    `      const [assets, setAssets] = useState(${JSON.stringify(state.assets || [])})`,
+    `      const [functions, setFunctions] = useState(${JSON.stringify(state.functions || [])})`,
+    `      const [loading, setLoading] = useState(${JSON.stringify(state.loading ?? false)})`,
+    `      const [functionId, setFunctionId] = useState(${JSON.stringify(state.functionId || '')})`,
+    `      const [assetId, setAssetId] = useState(${JSON.stringify(state.assetId || '')})`,
+    `      const [viewVersion, setViewVersion] = useState(${JSON.stringify(state.viewVersion || '')})`,
+    `      const [detail, setDetail] = useState(${JSON.stringify(state.detail || null)})`,
+    `      const [editing, setEditing] = useState(${JSON.stringify(state.editing || null)})`,
+    "      const [busy, setBusy] = useState('')",
+    "      const [error, setError] = useState('')",
+    "      const [notice, setNotice] = useState('')",
+    `      const [removeConfirm, setRemoveConfirm] = useState(${JSON.stringify(!!state.removeConfirm)})`,
+    '      const [opening, setOpening] = useState(false)',
   ].join('\n')
-  const patches = [[LAB_STATE_LINES, seeded]]
-  for (const [key, value] of Object.entries(extra)) {
-    const fallback = LAB_EXTRA_DEFAULT[key]
-    if (fallback === undefined) throw new Error(`未知的实验状态种子：${key}`)
-    const setter = `set${key[0].toUpperCase()}${key.slice(1)}`
-    patches.push([
-      `      const [${key}, ${setter}] = useState(${fallback})`,
-      `      const [${key}, ${setter}] = useState(${JSON.stringify(value)})`,
-    ])
-  }
-  const mod = await seedClient(name, patches)
+  const mod = await seedClient(name, [[EXP_STATE_LINES, seeded]])
   return mod.__internals
 }
+const expPage = (mod) => renderToStaticMarkup(React.createElement(mod.ExperimentSpace, {
+  api: expApi, onJournal() {}, onStartCustom() {},
+}))
 
-const LAB_ROOT = 'D:\\桌面\\公众号\\会计分录测试\\_storage_jobs\\.labs'
-const labSummary = (o) => ({
-  origin: 'custom', session_id: 'sess_9f2a41c7', acceptance_version: 1, ...o,
+const bankContent = {
+  purpose: '把银行流水和序时账逐笔对上，剩下对不上的列成差额清单，并说明每一笔差在哪。',
+  applicability: '只适用于同一家银行、同一个账户、同一个期间的流水与序时账。跨期、跨账户、含外币的不要外推；流水缺流水号时只能按金额+日期+对方户名匹配，命中率会掉。',
+  materials: '① 银行流水：交易日期、账号、对方户名、收入、支出、余额、流水号\n② 序时账：凭证号、日期、科目、摘要、借方、贷方\n③ 银行回单照片（可选）：用来解释口径不明的差额',
+  workflow: '1. 先定范围：只取同一账户、同一期间的流水和序时账，期初余额以流水为准。\n2. 口径对齐：流水按收入/支出定方向，序时账按银行存款科目的借/贷定方向；两边都先归到「日期 + 金额 + 对方户名」。\n3. 逐笔匹配：先按流水号精确匹配，再按「同日同额同对方」匹配；一笔流水对应多张凭证、或一张凭证对应多笔流水的，合并成一条并在明细里保留各自的原始行号。\n4. 剩下对不上的进差额清单：每条必须写清是流水有账没有、账有流水没有，还是金额差；差额原因说不清的标成「口径待确认」，不要替用户编原因。\n5. 自检：覆盖恰好一次、方向金额守恒、未分配行必须披露；三条都过了再交付。\n6. 交付：核对明细表 + 差额汇总表；不要把中间候选表给用户。',
+  lessons: '同额不等于同一业务：同一天同一金额的收支可能是两笔不同的事，必须结合对方户名和摘要判断。\n\n手续费常在月末集中出现，金额小、笔数多；把它们归到「费用类差额」而不是逐笔让用户确认。\n\n遇到「账有流水没有」且日期在期末的，多半是未达账项，不要直接判成错误；标成未达并说明可能原因。\n\n口径不明的差额不要猜。写清「看不出原因」比编一个像样的解释有用。',
+  presentation: {
+    tables: [
+      { name: 'detail', label: '核对明细', description: '每一笔流水的匹配结果，用户只看这一张',
+        columns: [
+          { key: 'serial_no', label: '流水号', type: 'text', format: '', note: '' },
+          { key: 'tx_date', label: '交易日期', type: 'date', format: 'YYYY-MM-DD', note: '' },
+          { key: 'counterparty', label: '对方户名', type: 'text', format: '', note: '' },
+          { key: 'amount', label: '金额', type: 'money', format: '0.00', note: '收入为正、支出为负' },
+          { key: 'voucher_id', label: '凭证号', type: 'text', format: '', note: '对不上留空' },
+          { key: 'result', label: '匹配结果', type: 'text', format: '', note: '已匹配 / 差额 / 未达' },
+          { key: 'reason', label: '说明', type: 'text', format: '', note: '差额原因；说不清写口径待确认' },
+        ] },
+      { name: 'summary', label: '差额汇总', description: '按差额类型汇总，给用户一个总数',
+        columns: [
+          { key: 'kind', label: '差额类型', type: 'text', format: '', note: '' },
+          { key: 'count', label: '笔数', type: 'integer', format: '0', note: '' },
+          { key: 'amount', label: '合计金额', type: 'money', format: '0.00', note: '' },
+        ] },
+    ],
+  },
+  checks: [
+    { id: 'coverage_once', statement: '每条流水恰好出现在核对明细里一次，不重复也不遗漏。' },
+    { id: 'amount_balance', statement: '已匹配行的金额合计 = 序时账银行存款借贷净额（容差 0.01）。' },
+    { id: 'unassigned_disclosed', statement: '所有未匹配行都出现在差额汇总里，且合计笔数与明细一致。' },
+  ],
+}
+const fnBank = {
+  id: 'fn_1234abcd', title: '银行流水匹配', purpose: '把银行流水与账载逐笔对应。',
+  asset_count: 2, active_count: 2, archived_count: 0,
+  created_at: '2026-12-20T08:00:00.000Z', updated_at: '2026-12-24T09:00:00.000Z',
+}
+const fnDep = {
+  id: 'fn_8765dcba', title: '固定资产折旧重算', purpose: '按卡片重算折旧并与账载比较。',
+  asset_count: 1, active_count: 0, archived_count: 1,
+  created_at: '2026-12-18T07:00:00.000Z', updated_at: '2026-12-23T08:00:00.000Z',
+}
+const fnLedger = {
+  id: 'fn_55aa77cc', title: '序时账业务归并', purpose: '按业务类型归并序时账并出异常清单。',
+  asset_count: 1, active_count: 1, archived_count: 0,
+  created_at: '2026-12-22T09:00:00.000Z', updated_at: '2026-12-22T10:12:00.000Z',
+}
+const assetSummary = (o) => ({
+  status: 'active', archived: false, version_count: 1, workflow_chars: 420, lesson_chars: 260,
+  table_count: 2, column_count: 10, check_count: 3, created_by: 'ai',
+  origin: { lab_id: 'lab_3858ba18', lab_name: '银行流水与账载核对' },
+  ...o,
 })
-const labsFixture = [
-  labSummary({
-    id: 'lab_3f2a9c1d', name: '11 月序时账按业务类型归并并出异常清单',
-    goal: '把 11 月序时账按业务类型归并，输出一张「业务类型 × 金额」汇总表；同一笔业务被拆成多行的异常凭证单独列出来，附凭证号和金额。',
-    status: 'accepted', source_count: 2, submission_count: 2,
-    created_at: '2026-12-22T09:30:15Z', updated_at: '2026-12-22T10:12:44Z',
-  }),
-  labSummary({
-    id: 'lab_7b41e0aa', name: '核对招行流水与序时账的差额',
-    goal: '招行 11 月流水和序时账对不上，帮我把差额一笔笔找出来，说明每笔差在哪。',
-    status: 'needs_review', source_count: 3, submission_count: 1,
-    created_at: '2026-12-23T14:22:33Z', updated_at: '2026-12-23T15:02:10Z',
-  }),
-  labSummary({
-    id: 'lab_c90d5e77', name: '从采购明细算物料成本',
-    goal: '按采购明细里的物料、数量、单价算出每个物料的加权平均成本，出一张成本表。',
-    status: 'in_progress', source_count: 1, submission_count: 0, acceptance_version: 0,
-    created_at: '2026-12-24T10:15:00Z', updated_at: '2026-12-24T10:15:00Z',
-  }),
-  labSummary({
-    id: 'lab_51aa8f30', name: '固定资产折旧重算',
-    goal: '按卡片上的购置日期和残值率重算今年折旧，和账上已提的折旧对比。',
-    status: 'rejected', source_count: 1, submission_count: 2,
-    created_at: '2026-12-20T16:40:00Z', updated_at: '2026-12-21T09:05:12Z',
-  }),
+const bankAssets = [
+  assetSummary({ id: 'ast_aaaa1111', title: '流水逐笔入账核对', function_id: fnBank.id,
+    function_title: fnBank.title, current_version: 2, version_count: 2,
+    purpose: bankContent.purpose, updated_at: '2026-12-24T09:00:00.000Z' }),
+  assetSummary({ id: 'ast_bbbb2222', title: '同客同额分组核对', function_id: fnBank.id,
+    function_title: fnBank.title, current_version: 1, table_count: 1, column_count: 3, check_count: 1,
+    purpose: '同一天同一金额的收支按对方户名分组，避免两笔不同的事被当成一笔。',
+    updated_at: '2026-12-24T08:30:00.000Z' }),
+  assetSummary({ id: 'ast_cccc3333', title: '折旧重算方法', function_id: fnDep.id,
+    function_title: fnDep.title, status: 'archived', archived: true, current_version: 1,
+    purpose: '按卡片上的购置日期和残值率重算今年折旧，与账载已提折旧对比。',
+    updated_at: '2026-12-23T08:00:00.000Z' }),
+  assetSummary({ id: 'ast_dddd4444', title: '业务类型归并', function_id: fnLedger.id,
+    function_title: fnLedger.title, current_version: 1, table_count: 2, column_count: 6, check_count: 2,
+    purpose: '按业务类型归并序时账，输出一张汇总表和异常凭证清单。',
+    updated_at: '2026-12-22T10:12:00.000Z' }),
 ]
-// 详情一：两版提交，第一版被驳回、第二版通过——回执、样本、下载件、沉淀入口都在这
-const detailAccepted = {
-  ...labsFixture[0],
-  work_dir: `${LAB_ROOT}\\lab_3f2a9c1d\\work`,
-  sources: [
-    { id: 'src_1', name: '0.序时账11月.xlsx', version: 1, bytes: 1843200,
-      sha256: '3f2a9c1d7b41e0aac90d5e7751aa8f30',
-      path: `${LAB_ROOT}\\lab_3f2a9c1d\\sources\\0.序时账11月.xlsx`,
-      origin: { kind: 'file', session_id: 'sess_9f2a41c7', message_id: 'm_01',
-        attachment_id: 'att_88f1', original_name: '0.序时账11月.xlsx' } },
-    { id: 'src_2', name: '业务类型对照表.xlsx', version: 2, bytes: 24576,
-      sha256: '9c1d7b41e0aac90d5e7751aa8f31',
-      path: `${LAB_ROOT}\\lab_3f2a9c1d\\sources\\业务类型对照表.xlsx`,
-      origin: { kind: 'local_path', local_path: 'D:\\资料\\业务类型对照表.xlsx' } },
+const bankDetail = (version = 2, archived = false) => ({
+  ...bankAssets[0],
+  status: archived ? 'archived' : 'active', archived,
+  versions: [
+    { version: 1, author: 'ai', current: version === 1, created_at: '2026-12-24T08:10:00.000Z',
+      note: 'AI 起草：按流水号精确匹配，再按同日同额同对方匹配。', title: '流水逐笔入账核对' },
+    { version: 2, author: 'human', current: version === 2, created_at: '2026-12-24T08:50:00.000Z',
+      note: '补了「未达账项不要直接判成错误」这条经验。', title: '流水逐笔入账核对' },
   ],
-  input_errors: [],
-  acceptance: {
-    title: '11 月业务类型归并', version: 1, status: 'self_authored',
-    scope: '只覆盖 11 月序时账里损益类科目的凭证；金额按借方合计口径。',
-    notes: '异常凭证只列出来，不替用户解释原因。',
-    criteria: [
-      { id: 'C1', method: 'check', severity: 'blocking',
-        statement: '汇总表金额合计等于序时账借方合计（容差 0.01）' },
-      { id: 'C2', method: 'check', severity: 'blocking',
-        statement: '每一行都能在业务类型对照表里找到对应类型' },
-      { id: 'C3', method: 'check', severity: 'warning',
-        statement: '异常凭证条数不超过 200 条' },
-    ],
-    checker: { file: 'work/check_acceptance.py', sha256: 'e0aac90d5e7751aa8f30c1d7b41' },
+  files: ['SKILL.md', 'references/lessons.md', 'assets/presentation.json', 'checks/contracts.json'],
+  selected: {
+    version, author: version === 2 ? 'human' : 'ai', current: version === 2,
+    created_at: version === 2 ? '2026-12-24T08:50:00.000Z' : '2026-12-24T08:10:00.000Z',
+    title: '流水逐笔入账核对', source: { lab_id: 'lab_3858ba18', lab_name: '银行流水与账载核对' },
+    content: bankContent,
+    note: version === 2 ? '补了「未达账项不要直接判成错误」这条经验。' : 'AI 起草。',
   },
-  submissions: [
-    { id: 's0001', created_at: '2026-12-22T09:58:10Z', status: 'rejected',
-      render_exists: false, answer_exists: true,
-      receipt: {
-        status: 'rejected', created_at: '2026-12-22T09:58:10Z', acceptance_version: 1,
-        answer_title: '11 月业务类型汇总（第一版）',
-        summary: '按一级科目归并出 14 类，合计 1,284,300.00 元；其中 3 行在对照表里找不到类型。',
-        structural_errors: [], passed: 1, blocking: 1, warnings: 1, pending_review: 0,
-        criteria: [
-          { id: 'C1', method: 'check', severity: 'blocking',
-            statement: '汇总表金额合计等于序时账借方合计（容差 0.01）',
-            outcome: 'pass', detail: '合计 1,284,300.00 = 序时账借方 1,284,300.00', samples: [] },
-          { id: 'C2', method: 'check', severity: 'blocking',
-            statement: '每一行都能在业务类型对照表里找到对应类型',
-            outcome: 'fail', detail: '有 3 行在对照表里找不到业务类型',
-            samples: ['2025年11月-记-0128号 · 其他业务 · 1,200.00',
-              '2025年11月-记-0131号 · 其他业务 · 860.00',
-              '2025年11月-记-0142号 · 其他业务 · 3,400.00'] },
-          { id: 'C3', method: 'check', severity: 'warning',
-            statement: '异常凭证条数不超过 200 条',
-            outcome: 'warning', detail: '异常凭证 212 条，超过 200 条', samples: [] },
-        ],
-      } },
-    { id: 's0002', created_at: '2026-12-22T10:12:44Z', status: 'accepted',
-      render_exists: true, answer_exists: true,
-      receipt: {
-        status: 'accepted', created_at: '2026-12-22T10:12:44Z', acceptance_version: 1,
-        answer_title: '11 月业务类型汇总（第二版）',
-        summary: '把 3 行无法归类的凭证并入「待确认」类型，合计仍为 1,284,300.00 元；异常凭证 212 条，已按金额降序排列。',
-        structural_errors: [], passed: 2, blocking: 0, warnings: 1, pending_review: 0,
-        criteria: [
-          { id: 'C1', method: 'check', severity: 'blocking',
-            statement: '汇总表金额合计等于序时账借方合计（容差 0.01）',
-            outcome: 'pass', detail: '合计 1,284,300.00 = 序时账借方 1,284,300.00', samples: [] },
-          { id: 'C2', method: 'check', severity: 'blocking',
-            statement: '每一行都能在业务类型对照表里找到对应类型',
-            outcome: 'pass', detail: '214 行全部命中（3 行归入「待确认」）', samples: [] },
-          { id: 'C3', method: 'check', severity: 'warning',
-            statement: '异常凭证条数不超过 200 条',
-            outcome: 'warning', detail: '异常凭证 212 条，超过 200 条', samples: [] },
-        ],
-      } },
-  ],
-  promoted: [{ criterion_id: 'C1' }],
-  library_count: 2,
-}
+})
 
-// 详情二：待人工复核——有 review 准则，平台不替人判断
-const detailReview = {
-  ...labsFixture[1],
-  work_dir: `${LAB_ROOT}\\lab_7b41e0aa\\work`,
-  sources: [
-    { id: 'src_1', name: '招行11月流水.xlsx', version: 1, bytes: 962048,
-      sha256: '7b41e0aac90d5e7751aa8f30c1d7b',
-      path: `${LAB_ROOT}\\lab_7b41e0aa\\sources\\招行11月流水.xlsx`,
-      origin: { kind: 'file', session_id: 'sess_9f2a41c7', message_id: 'm_04',
-        attachment_id: 'att_31c2', original_name: '招行11月流水.xlsx' } },
-    { id: 'src_2', name: '0.序时账11月.xlsx', version: 1, bytes: 1843200,
-      sha256: 'c90d5e7751aa8f30c1d7b41e0aa',
-      path: `${LAB_ROOT}\\lab_7b41e0aa\\sources\\0.序时账11月.xlsx`,
-      origin: { kind: 'file', session_id: 'sess_9f2a41c7', message_id: 'm_05',
-        attachment_id: 'att_31c3', original_name: '0.序时账11月.xlsx' } },
-    { id: 'src_3', name: '银行回单照片.png', version: 1, bytes: 412876,
-      sha256: '51aa8f30c1d7b41e0aac90d5e77',
-      path: `${LAB_ROOT}\\lab_7b41e0aa\\sources\\银行回单照片.png`,
-      origin: { kind: 'image', session_id: 'sess_9f2a41c7', message_id: 'm_06',
-        attachment_id: 'att_31c4', original_name: '银行回单照片.png' } },
-  ],
-  input_errors: [],
-  acceptance: {
-    title: '招行流水与序时账差额核对', version: 1, status: 'self_authored',
-    scope: '11 月招行基本户流水 vs 序时账银行存款科目。',
-    notes: '差额要能定位到具体一笔；口径不明的留给人工判断。',
-    criteria: [
-      { id: 'C1', method: 'check', severity: 'blocking',
-        statement: '核对覆盖流水全部 318 笔，无遗漏' },
-      { id: 'C2', method: 'check', severity: 'blocking',
-        statement: '每一笔差额都给出流水行号或凭证号' },
-      { id: 'C3', method: 'review', severity: 'blocking',
-        statement: '差额原因的说法是否站得住（人工判断）' },
-    ],
-    checker: { file: 'work/check_diff.py', sha256: 'aac90d5e7751aa8f30c1d7b41e0' },
-  },
-  submissions: [
-    { id: 's0001', created_at: '2026-12-23T15:02:10Z', status: 'needs_review',
-      render_exists: true, answer_exists: true,
-      receipt: {
-        status: 'needs_review', created_at: '2026-12-23T15:02:10Z', acceptance_version: 1,
-        answer_title: '11 月招行差额核对结果',
-        summary: '318 笔流水里 305 笔能对上，13 笔有差额，合计差额 46,320.00 元；其中 9 笔是手续费，4 笔口径不明。',
-        structural_errors: [], passed: 2, blocking: 0, warnings: 0, pending_review: 1,
-        criteria: [
-          { id: 'C1', method: 'check', severity: 'blocking',
-            statement: '核对覆盖流水全部 318 笔，无遗漏',
-            outcome: 'pass', detail: '318 / 318 笔已核对', samples: [] },
-          { id: 'C2', method: 'check', severity: 'blocking',
-            statement: '每一笔差额都给出流水行号或凭证号',
-            outcome: 'pass', detail: '13 笔差额都带定位', samples: [] },
-          { id: 'C3', method: 'review', severity: 'blocking',
-            statement: '差额原因的说法是否站得住（人工判断）',
-            outcome: 'review', detail: '等待人工复核：这条是 AI 定义的判断项，未伪装成自动检查。',
-            samples: [] },
-        ],
-      } },
-  ],
-  promoted: [],
-  library_count: 2,
-}
-
-// 详情三：刚接单——没有验收、没有提交，还有一个附件没入档
-const detailProgress = {
-  ...labsFixture[2],
-  work_dir: `${LAB_ROOT}\\lab_c90d5e77\\work`,
-  sources: [
-    { id: 'src_1', name: '采购明细11月.xlsx', version: 1, bytes: 734208,
-      sha256: 'c90d5e7751aa8f30c1d7b41e0aac',
-      path: `${LAB_ROOT}\\lab_c90d5e77\\sources\\采购明细11月.xlsx`,
-      origin: { kind: 'file', session_id: 'sess_9f2a41c7', message_id: 'm_09',
-        attachment_id: 'att_77a1', original_name: '采购明细11月.xlsx' } },
-  ],
-  input_errors: [
-    { at: '2026-12-24T10:15:02Z', message: '附件「供应商报价.pdf」未写入原件快照：单个附件超过 128MB' },
-  ],
-  acceptance: null,
-  submissions: [],
-  promoted: [],
-  library_count: 2,
-}
-
-const outLab = join(TMP, `jw_preview_lab${SUFFIX}.html`)
-writeFileSync(outLab, labShell(labPage(await seedLab('lab_list', {
-  labs: labsFixture,
+const outExp = join(TMP, `jw_preview_exp${SUFFIX}.html`)
+writeFileSync(outExp, expShell(expPage(await seedExp('exp_home', {
+  functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
 }))), 'utf8')
-console.log(outLab)
-const outLabEmpty = join(TMP, `jw_preview_lab_empty${SUFFIX}.html`)
-writeFileSync(outLabEmpty, labShell(labPage(await seedLab('lab_empty', {}))), 'utf8')
-console.log(outLabEmpty)
-const outLabAccepted = join(TMP, `jw_preview_lab_accepted${SUFFIX}.html`)
-writeFileSync(outLabAccepted, labShell(labPage(await seedLab('lab_accepted', {
-  labs: labsFixture, id: detailAccepted.id, detail: detailAccepted,
+console.log(outExp)
+const outExpEmpty = join(TMP, `jw_preview_exp_empty${SUFFIX}.html`)
+writeFileSync(outExpEmpty, expShell(expPage(await seedExp('exp_empty', {}))), 'utf8')
+console.log(outExpEmpty)
+const outExpFn = join(TMP, `jw_preview_exp_fn${SUFFIX}.html`)
+writeFileSync(outExpFn, expShell(expPage(await seedExp('exp_fn', {
+  functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
+  functionId: fnBank.id, assetId: 'ast_aaaa1111', detail: bankDetail(2),
 }))), 'utf8')
-console.log(outLabAccepted)
-const outLabReview = join(TMP, `jw_preview_lab_review${SUFFIX}.html`)
-writeFileSync(outLabReview, labShell(labPage(await seedLab('lab_review', {
-  labs: labsFixture, id: detailReview.id, detail: detailReview,
+console.log(outExpFn)
+const outExpHistory = join(TMP, `jw_preview_exp_history${SUFFIX}.html`)
+writeFileSync(outExpHistory, expShell(expPage(await seedExp('exp_history', {
+  functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
+  functionId: fnBank.id, assetId: 'ast_aaaa1111', viewVersion: '1', detail: bankDetail(1),
 }))), 'utf8')
-console.log(outLabReview)
-// 翻到旧版：第一版被驳回，阻断项和样本都在，这一版没有交付件
-const outLabOld = join(TMP, `jw_preview_lab_old${SUFFIX}.html`)
-writeFileSync(outLabOld, labShell(labPage(await seedLab('lab_old', {
-  labs: labsFixture, id: detailAccepted.id, detail: detailAccepted,
-  subId: 's0001',
+console.log(outExpHistory)
+const outExpArchived = join(TMP, `jw_preview_exp_archived${SUFFIX}.html`)
+writeFileSync(outExpArchived, expShell(expPage(await seedExp('exp_archived', {
+  functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
+  functionId: fnDep.id, assetId: 'ast_cccc3333',
+  detail: { ...bankDetail(1, true), id: 'ast_cccc3333', title: '折旧重算方法',
+    function_id: fnDep.id, function_title: fnDep.title },
 }))), 'utf8')
-console.log(outLabOld)
-
-// 长目标默认只给三行；技术细节和删除确认都展开着
-const longGoal = `${detailAccepted.goal}\n` + Array.from({ length: 6 }, (_, index) =>
-  `补充要求 ${index + 1}：异常凭证按金额降序排列，保留原始凭证号和摘要；同一张凭证拆成多行的合并成一条。`).join('\n')
-const outLabTech = join(TMP, `jw_preview_lab_tech${SUFFIX}.html`)
-writeFileSync(outLabTech, labShell(labPage(await seedLab('lab_tech', {
-  labs: labsFixture, id: detailAccepted.id,
-  detail: { ...detailAccepted, goal: longGoal },
-  showTech: true, confirmDelete: true,
-}))), 'utf8')
-console.log(outLabTech)
-
-// 只看「待我复核」
-const outLabMine = join(TMP, `jw_preview_lab_mine${SUFFIX}.html`)
-writeFileSync(outLabMine, labShell(labPage(await seedLab('lab_mine', {
-  labs: labsFixture, filter: 'mine',
-}))), 'utf8')
-console.log(outLabMine)
-
-const outLabProgress = join(TMP, `jw_preview_lab_progress${SUFFIX}.html`)
-writeFileSync(outLabProgress, labShell(labPage(await seedLab('lab_progress', {
-  labs: labsFixture, id: detailProgress.id, detail: detailProgress,
-}))), 'utf8')
-console.log(outLabProgress)
+console.log(outExpArchived)
