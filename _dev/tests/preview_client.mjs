@@ -653,7 +653,13 @@ const seedExp = async (name, state = {}) => {
     `      const [removeConfirm, setRemoveConfirm] = useState(${JSON.stringify(!!state.removeConfirm)})`,
     '      const [opening, setOpening] = useState(false)',
   ].join('\n')
-  const mod = await seedClient(name, [[EXP_STATE_LINES, seeded]])
+  const patches = [[EXP_STATE_LINES, seeded]]
+  // 正文页签是 AssetContentView 自己的状态：想拍别的页签就单独打一颗种子
+  if (state.tab) {
+    patches.push(["      const [tab, setTab] = useState('goal')",
+      `      const [tab, setTab] = useState(${JSON.stringify(state.tab)})`])
+  }
+  const mod = await seedClient(name, patches)
   return mod.__internals
 }
 const expPage = (mod) => renderToStaticMarkup(React.createElement(mod.ExperimentSpace, {
@@ -769,6 +775,14 @@ writeFileSync(outExpHistory, expShell(expPage(await seedExp('exp_history', {
   functionId: fnBank.id, assetId: 'ast_aaaa1111', viewVersion: '1', detail: bankDetail(1),
 }))), 'utf8')
 console.log(outExpHistory)
+// 正文页签：交付表这一页最容易臃肿，单独拍一张
+const outExpTables = join(TMP, `jw_preview_exp_tables${SUFFIX}.html`)
+writeFileSync(outExpTables, expShell(expPage(await seedExp('exp_tables', {
+  functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
+  functionId: fnBank.id, assetId: 'ast_aaaa1111', detail: bankDetail(2), tab: 'tables',
+}))), 'utf8')
+console.log(outExpTables)
+
 const outExpArchived = join(TMP, `jw_preview_exp_archived${SUFFIX}.html`)
 writeFileSync(outExpArchived, expShell(expPage(await seedExp('exp_archived', {
   functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
