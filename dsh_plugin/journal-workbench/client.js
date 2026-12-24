@@ -2519,6 +2519,104 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
 .jw-asset-files>summary:hover{color:var(--jw-ink)}
 .jw-asset-files-body{display:flex;flex-direction:column;gap:10px;margin-top:10px}
 .jw-asset-files-body .jw-asset-actions{margin:0}
+/* ── 实验区视觉层：冷光实验台 ───────────────────────────────────────
+   渐变只走一个方向（自上而下 / 自左向右），读起来是光，不是角落抹一滩。 */
+.jw-lab{background:
+  linear-gradient(180deg,color-mix(in srgb,#6366f1 9%,transparent) 0%,
+    color-mix(in srgb,#6366f1 3%,transparent) 30%,transparent 56%),
+  var(--dsw-alias-bg-base)}
+/* 顶栏：一条从左淡出的品牌带 + 渐变发丝线 */
+.jw-lab-head{background:
+  linear-gradient(90deg,color-mix(in srgb,#6366f1 13%,transparent),transparent 46%),
+  color-mix(in srgb,var(--dsw-alias-bg-base) 88%,transparent);
+  border-bottom:1px solid color-mix(in srgb,#6366f1 18%,var(--jw-line))}
+.jw-lab-head::after{content:'';position:absolute;left:0;right:0;bottom:-1px;height:1px;
+  background:linear-gradient(90deg,#6366f1,color-mix(in srgb,#8b5cf6 70%,transparent) 34%,transparent 72%);
+  opacity:.55;pointer-events:none}
+.jw-lab-head .jw-mark{background:linear-gradient(135deg,#6366f1,#8b5cf6);
+  box-shadow:0 2px 12px -3px color-mix(in srgb,#6366f1 80%,transparent)}
+.jw-lab-badge{color:color-mix(in srgb,#4338ca 82%,var(--jw-ink));
+  background:linear-gradient(120deg,color-mix(in srgb,#6366f1 16%,transparent),
+    color-mix(in srgb,#8b5cf6 10%,transparent));
+  border-color:color-mix(in srgb,#6366f1 30%,var(--jw-line))}
+.jw-lab-badge::before{content:'';width:5px;height:5px;border-radius:50%;flex:none;
+  background:linear-gradient(135deg,#6366f1,#8b5cf6);
+  box-shadow:0 0 0 3px color-mix(in srgb,#6366f1 18%,transparent)}
+/* 引导条、说明条、英雄区：同一套淡彩 */
+.jw-lab-strip{background:linear-gradient(100deg,color-mix(in srgb,#6366f1 9%,var(--jw-surface)),
+  var(--jw-surface) 58%);border-color:color-mix(in srgb,#6366f1 22%,var(--jw-line))}
+.jw-lab-hero{background:linear-gradient(125deg,color-mix(in srgb,#6366f1 13%,var(--jw-surface)),
+  color-mix(in srgb,#8b5cf6 6%,var(--jw-surface)) 46%,var(--jw-surface) 72%)}
+.jw-lab-hero h1{background:linear-gradient(100deg,var(--jw-ink) 28%,#6366f1 98%);
+  -webkit-background-clip:text;background-clip:text;color:transparent}
+/* 功能框：进场淡入上浮；加号框的图标轻轻呼吸 */
+.jw-exp-board .jw-tile{animation:jw-rise 420ms var(--jw-ease) backwards}
+.jw-exp-board .jw-tile:nth-child(2){animation-delay:40ms}
+.jw-exp-board .jw-tile:nth-child(3){animation-delay:80ms}
+.jw-exp-board .jw-tile:nth-child(4){animation-delay:120ms}
+.jw-exp-board .jw-tile:nth-child(n+5){animation-delay:160ms}
+.jw-tile.jw-tile-add .jw-tile-icon{animation:jw-breathe 2.4s var(--jw-ease) infinite}
+@keyframes jw-breathe{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,#6366f1 24%,transparent)}
+  50%{box-shadow:0 0 0 7px color-mix(in srgb,#6366f1 0%,transparent)}}
+/* 功能页：面包屑里的功能图标带光，名字放大一号 */
+.jw-exp-fn-icon{color:#fff;border-color:transparent;
+  background:linear-gradient(135deg,#6366f1,#8b5cf6);
+  box-shadow:0 6px 14px -8px color-mix(in srgb,#6366f1 90%,transparent)}
+.jw-exp-fn-name{font-size:18px;letter-spacing:-.01em}
+/* 资产头：左缘一条渐变轨 + 自左向右的淡彩，这张卡就是「当前这一份」 */
+.jw-asset-head{position:relative;overflow:hidden;
+  background:linear-gradient(100deg,color-mix(in srgb,#6366f1 8%,var(--jw-surface)),
+    var(--jw-surface) 52%);border-color:color-mix(in srgb,#6366f1 22%,var(--jw-line))}
+.jw-asset-head::before{content:'';position:absolute;left:0;top:14px;bottom:14px;width:3px;
+  border-radius:0 3px 3px 0;background:linear-gradient(180deg,#6366f1,#8b5cf6)}
+.jw-asset-head .jw-lab-name{font-size:19px;letter-spacing:-.012em}
+/* 版本条：一条时间线串起来，当前这版用渐变实底 */
+.jw-asset-versions{position:relative;gap:6px}
+.jw-asset-versions::before{content:'';position:absolute;left:10px;right:10px;top:50%;height:1px;
+  background:linear-gradient(90deg,color-mix(in srgb,#6366f1 42%,transparent),
+    color-mix(in srgb,#8b5cf6 22%,transparent));opacity:.6}
+.jw-asset-ver{position:relative;background:var(--jw-surface);
+  transition:border-color .2s var(--jw-ease),box-shadow .2s var(--jw-ease),transform .2s var(--jw-ease)}
+.jw-asset-ver:hover{border-color:color-mix(in srgb,#6366f1 40%,var(--jw-line));transform:translateY(-1px)}
+.jw-asset-ver.on{color:#fff;border-color:transparent;
+  background:linear-gradient(135deg,#6366f1,#8b5cf6);
+  box-shadow:0 6px 16px -8px color-mix(in srgb,#6366f1 90%,transparent)}
+.jw-asset-ver.on .jw-lab-ver-dot{background:#fff}
+/* 页签：当前这段用渐变实底，一眼看出在读哪一段 */
+.jw-asset-tabs{padding:4px;border-radius:12px}
+.jw-asset-tab{padding:6px 13px;border-radius:9px}
+.jw-asset-tab.on{color:#fff;border-color:transparent;
+  background:linear-gradient(135deg,#6366f1,#8b5cf6);
+  box-shadow:0 8px 18px -10px color-mix(in srgb,#6366f1 95%,transparent)}
+/* 正文小标题前挂一截渐变竖条 */
+.jw-asset-pane h4{display:flex;align-items:center;gap:8px}
+.jw-asset-pane h4::before{content:'';width:3px;height:13px;border-radius:2px;flex:none;
+  background:linear-gradient(180deg,#6366f1,#8b5cf6)}
+.jw-asset-text{font-size:13.5px;line-height:1.9}
+/* 交付表：表头淡彩，行 hover 提亮 */
+.jw-asset-tablecard{border-color:color-mix(in srgb,#6366f1 16%,var(--jw-line))}
+.jw-asset-tablecard-head{background:linear-gradient(100deg,
+  color-mix(in srgb,#6366f1 9%,var(--jw-surface)),var(--jw-surface) 60%)}
+.jw-asset-cols th{background:color-mix(in srgb,#6366f1 5%,var(--jw-surface));
+  font-size:11.5px;letter-spacing:.04em}
+.jw-asset-cols tbody tr:hover td{background:color-mix(in srgb,#6366f1 4%,transparent)}
+.jw-asset-cols td:first-child{white-space:nowrap}
+/* 左侧资产列表：选中的那张带轨带光 */
+.jw-asset-card{position:relative;
+  transition:transform .2s var(--jw-ease),box-shadow .2s var(--jw-ease),border-color .2s var(--jw-ease)}
+.jw-asset-card:hover{box-shadow:var(--jw-lift)}
+.jw-asset-card.on{border-color:color-mix(in srgb,#6366f1 45%,var(--jw-line));
+  background:linear-gradient(100deg,color-mix(in srgb,#6366f1 9%,var(--jw-surface)),
+    var(--jw-surface) 58%);
+  box-shadow:0 0 0 3px color-mix(in srgb,#6366f1 12%,transparent),var(--jw-shadow)}
+.jw-asset-card.on::before{content:'';position:absolute;left:0;top:14px;bottom:14px;width:3px;
+  border-radius:0 3px 3px 0;background:linear-gradient(180deg,#6366f1,#8b5cf6)}
+/* 文件与存储：折叠条做成一颗淡彩胶囊 */
+.jw-asset-files>summary{width:fit-content;padding:5px 12px;border-radius:999px;
+  background:var(--jw-sunken);border:1px solid var(--jw-line)}
+.jw-asset-files>summary:hover{border-color:color-mix(in srgb,#6366f1 34%,var(--jw-line))}
+/* 面板进场 */
+.jw-lab-panel{animation:jw-rise 380ms var(--jw-ease) backwards}
 `
 
     // ── 图标 ──────────────────────────────────────────────────────────────
