@@ -308,6 +308,8 @@ export function viewAsset(root, id, { version } = {}) {
     versions: versionList(dir, meta),
     selected: {
       version: manifest.version, created_at: manifest.created_at, author: manifest.author,
+      current: manifest.version === meta.current_version,
+      confirmed: manifest.version === meta.confirmed_version,
       note: manifest.note || '', title: manifest.title, source: manifest.source || null,
       content: manifest.content,
     },

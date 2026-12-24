@@ -133,8 +133,11 @@ try {
   await lab.confirmAsset(null, { id, version: 2, note: '人工确认第二版。' })
   let view = await lab.getAsset(null, id)
   check(view.status === 'confirmed' && view.confirmed_version === 2 && view.confirmed_by === 'human'
-    && view.selected.author === 'ai' && view.selected.content.lessons.includes('证据链闭环'),
-  `人工确认后资产状态不对：${JSON.stringify({ status: view.status, confirmed: view.confirmed_version })}`)
+    && view.selected.author === 'ai' && view.selected.content.lessons.includes('证据链闭环')
+    && view.selected.current === true && view.selected.confirmed === true,
+  `人工确认后资产状态不对，或选中版本漏标 current/confirmed：${JSON.stringify({
+    status: view.status, confirmed: view.confirmed_version, selected: { current: view.selected.current, confirmed: view.selected.confirmed },
+  })}`)
   const brief1 = await lab.brief(null, { lab: labA.id })
   check(brief1.method_assets.length === 1 && brief1.method_assets[0].id === id
     && brief1.method_assets[0].version === 2 && brief1.method_assets[0].presentation.tables[0].name === 'reconciliation_detail',
@@ -144,7 +147,8 @@ try {
   const third = await lab.saveAssetDraft(null, { lab: labA.id, ...draft({ workflow: '新流程草稿：尚未人工确认。' }) })
   view = await lab.getAsset(null, id)
   check(third.version.version === 3 && view.status === 'reconfirm' && view.confirmed_version === 2
-    && view.current_version === 3 && view.selected.content.workflow.includes('尚未人工确认'),
+    && view.current_version === 3 && view.selected.content.workflow.includes('尚未人工确认')
+    && view.selected.current === true && view.selected.confirmed === false,
   'AI 新草稿改动了人工已确认版本')
   const brief2 = await lab.brief(null, { lab: labA.id })
   check(brief2.method_assets[0].version === 2 && !brief2.method_assets[0].workflow.includes('尚未人工确认'),
@@ -166,12 +170,15 @@ try {
   check(brief3.method_assets[0].version === 2 && brief3.method_assets[0].title === '流水逐笔入账核对', '确认新草稿前 brief 被替换')
   await lab.confirmAsset(null, { id, version: 4 })
   view = await lab.getAsset(null, id)
-  check(view.status === 'confirmed' && view.confirmed_version === 4 && view.versions.length === 4, '确认 v4 后版本/状态不对')
+  check(view.status === 'confirmed' && view.confirmed_version === 4 && view.versions.length === 4
+    && view.selected.version === 4 && view.selected.current === true && view.selected.confirmed === true,
+  '确认 v4 后版本/状态不对，或最新确认版未标 confirmed')
   const brief4 = await lab.brief(null, { lab: labA.id })
   check(brief4.method_assets[0].version === 4 && brief4.method_assets[0].title === '流水与序时账逐笔核对', '确认 v4 后 brief 没切到新版本')
   const historical = await lab.getAsset(null, id, { version: 1 })
   check(historical.selected.version === 1 && historical.selected.content.purpose.includes('把两批逐笔记录')
-    && historical.versions.length === 4, '历史版本查看不对')
+    && historical.selected.current === false && historical.selected.confirmed === false
+    && historical.versions.length === 4, '历史版本查看不对，或把未确认的旧版误标成当前/已确认')
   const restored = await lab.restoreAssetVersion(null, { id, version: 1, note: '人工回到 v1 的方法继续改。' })
   view = await lab.getAsset(null, id)
   check(restored.version.version === 5 && restored.version.author === 'human'
