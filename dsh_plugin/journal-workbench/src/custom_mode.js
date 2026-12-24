@@ -90,6 +90,8 @@ async function readAttachment(attachments, item) {
 export function createCustomMode({ ctx, lab }) {
   if (!lab) throw new Error('createCustomMode 需要实验账本')
   const mounted = new Map()
+  const attaching = new Set()
+  let disposed = false
 
   function isCustomAgent(agent) {
     if (!agent) return false
@@ -101,6 +103,15 @@ export function createCustomMode({ ctx, lab }) {
       if (registry?.presetForSession?.(agent.session) === CUSTOM_PRESET_ID) return true
     } catch { /* 无 session 的测试替身 */ }
     return agent.session?.header?.agentPreset === CUSTOM_PRESET_ID
+  }
+
+  function liveAgents() {
+    try {
+      const list = ctx.get?.('agents')?.list?.()
+      return Array.isArray(list) ? list : []
+    } catch {
+      return []
+    }
   }
 
   async function ingest(agent, messages) {
@@ -147,10 +158,12 @@ export function createCustomMode({ ctx, lab }) {
   }
 
   function attach(agent) {
+    if (disposed || attaching.has(agent)) return false
     if (!isCustomAgent(agent) || mounted.has(agent)) return false
     if (!agent?.ctx?.tools || typeof agent.ctx.tools.register !== 'function') {
       throw new Error('定制模式收到的 Agent 没有可注册工具的上下文')
     }
+    attaching.add(agent)
     const disposers = []
     try {
       // 旧实验区的 journal_load 是面向标准会话的加载器，不适用于已经自动绑定
@@ -174,6 +187,8 @@ export function createCustomMode({ ctx, lab }) {
         try { dispose() } catch { /* 挂载失败时尽力回滚 */ }
       }
       throw new Error(`定制模式工具挂载失败：${error?.message || String(error)}`)
+    } finally {
+      attaching.delete(agent)
     }
     mounted.set(agent, { disposers })
     return true
@@ -181,22 +196,51 @@ export function createCustomMode({ ctx, lab }) {
 
   function unmount(agent) {
     const hit = mounted.get(agent)
-    if (!hit) return
-    mounted.delete(agent)
-    for (const dispose of hit.disposers.reverse()) {
-      try { dispose() } catch { /* agent scope 可能已经先回收 */ }
+    if (!hit || attaching.has(agent)) return
+    attaching.add(agent)
+    try {
+      // 先摘牌再释放：Disposer 会触发 tools/change，不能再被当成“仍在定制模式”。
+      mounted.delete(agent)
+      for (const dispose of hit.disposers.reverse()) {
+        try { dispose() } catch { /* agent scope 可能已经先回收 */ }
+      }
+    } finally {
+      attaching.delete(agent)
     }
   }
 
-  const offCreated = ctx.on('agent/created', ({ agent }) => { attach(agent) })
+  /**
+   * 新会话先用默认预设创建空白 Agent，用户在输入框切到「定制模式」时 DSH 调
+   * `agentPresets.recompose()`，不会再次发出 agent/created。因此除了创建时，
+   * 还要在工具表变化、预设选择事件和插件重载时对账；从定制切回标准则卸下。
+   */
+  function syncAgent(agent) {
+    if (!agent || disposed) return
+    if (isCustomAgent(agent)) attach(agent)
+    else unmount(agent)
+  }
+
+  function syncLiveAgents() {
+    for (const agent of liveAgents()) syncAgent(agent)
+  }
+
+  const offCreated = ctx.on('agent/created', ({ agent }) => { syncAgent(agent) })
+  const offToolsChange = ctx.on('tools/change', () => { syncLiveAgents() })
+  const offPresetSelected = ctx.on('agent-preset/selected', (sessionId) => {
+    syncAgent(liveAgents().find((agent) => String(agent.id) === String(sessionId)))
+  })
   const offDisposed = ctx.on('agent/disposed', ({ agent }) => { unmount(agent) })
+  syncLiveAgents()
 
   return {
-    attach, unmount, preStep, isCustomAgent,
+    attach, unmount, preStep, isCustomAgent, syncAgent, syncLiveAgents,
     toolsFor() { return createCustomModeTools(lab) },
     dispose() {
+      disposed = true
       for (const agent of [...mounted.keys()]) unmount(agent)
       if (typeof offCreated === 'function') offCreated()
+      if (typeof offToolsChange === 'function') offToolsChange()
+      if (typeof offPresetSelected === 'function') offPresetSelected()
       if (typeof offDisposed === 'function') offDisposed()
     },
   }

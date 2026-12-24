@@ -6,7 +6,7 @@
  *   ② custom 会话首条用户消息进来即建实验并绑定，正文原样作目标，自动取短名；
  *   ③ 原生文件、图片附件按原始字节留存，重复事件幂等，同名附件不覆盖，补充资料归同一实验；
  *   ④ 坏附件不吞掉实验，也不让 AI 误以为资料齐全；
- *   ⑤ 三个专属工具零参数 lab 绑定；验收冻结、提交、回执、程序渲染与工作台视图全通；
+ *   ⑤ 四个专属工具零参数 lab 绑定；验收冻结、提交、回执、程序渲染与工作台视图全通；
  *   ⑥ 冻结后追加附件只留问题记录，不改原件；会话/工具按 agent 隔离，销毁可回收。
  *
  *     node _dev/tests/test_custom_mode.mjs
@@ -73,10 +73,16 @@ const services = {
     composedPreset: (ctx) => ctx?._preset || null,
     presetForSession: (session) => session?.header?.agentPreset || null,
   },
+  agents: { list: () => liveAgents },
   attachments: attachmentService,
 }
+const liveAgents = []
 const rootCtx = { on, get: (name) => services[name] }
 const custom = createCustomMode({ ctx: rootCtx, lab })
+
+function emitToolsChange() {
+  for (const fn of [...(handlers.get('tools/change') || [])]) fn()
+}
 
 function makeAgent(id, preset) {
   const tools = new Map()
@@ -88,11 +94,13 @@ function makeAgent(id, preset) {
       register(definition) {
         if (tools.has(definition.name)) throw new Error(`重复工具 ${definition.name}`)
         tools.set(definition.name, definition)
-        return () => { tools.delete(definition.name) }
+        emitToolsChange()
+        return () => { tools.delete(definition.name); emitToolsChange() }
       },
       restrict(filter) {
         restrictions.push(filter)
-        return () => { restrictions.splice(restrictions.indexOf(filter), 1) }
+        emitToolsChange()
+        return () => { restrictions.splice(restrictions.indexOf(filter), 1); emitToolsChange() }
       },
     },
     on(event, fn) {
@@ -164,12 +172,40 @@ try {
 
   // ── ① 模式隔离：标准模式不进定制接线 ──
   const standard = makeAgent('session-standard', 'standard')
+  liveAgents.push(standard)
   await fire('agent/created', { agent: standard })
   check(standard.tools.size === 0 && !(standard.listeners.get('agent/pre-step')?.size), '标准模式被误挂了定制工具或监听')
   check(await lab.list(null).then((x) => x.labs.length === 0), '标准模式不该自动建实验')
 
+  // ── 真实 DSH 的新会话流程：空白 Agent 先按默认标准模式创建，用户在输入框选「定制模式」后 recompose ──
+  // DSH 不会为此再发 agent/created；只监听 created 会导致工具全缺、实验不建账。
+  const recomposed = makeAgent('session-recomposed', 'standard')
+  liveAgents.push(recomposed)
+  await fire('agent/created', { agent: recomposed })
+  check(recomposed.tools.size === 0, '默认标准模式的空白 Agent 创建时被误挂工具')
+  recomposed.ctx._preset = 'custom'
+  recomposed.session.header.agentPreset = 'custom'
+  await fire('tools/change')
+  check([...recomposed.tools.keys()].sort().join(',') === 'journal_custom_acceptance,journal_custom_brief,journal_custom_include,journal_custom_submit'
+    && recomposed.restrictions.length === 1 && recomposed.listeners.get('agent/pre-step')?.size === 1,
+  '空白会话切到定制模式后没有补挂专属工具、限制或 pre-step')
+  // 未发首条消息前用户改回标准模式：这些注册必须卸下，不能污染标准会话；再选定制能恢复。
+  recomposed.ctx._preset = 'standard'
+  recomposed.session.header.agentPreset = 'standard'
+  await fire('agent-preset/selected', recomposed.id)
+  check(recomposed.tools.size === 0 && recomposed.restrictions.length === 0 && !(recomposed.listeners.get('agent/pre-step')?.size),
+    '从定制模式切回标准模式后仍残留定制工具/限制/监听')
+  recomposed.ctx._preset = 'custom'
+  recomposed.session.header.agentPreset = 'custom'
+  await fire('agent-preset/selected', recomposed.id)
+  check(recomposed.tools.size === 4 && recomposed.restrictions.length === 1, '再次切到定制模式后没有重新挂载')
+  await fire('agent/disposed', { agent: recomposed })
+  liveAgents.splice(liveAgents.indexOf(recomposed), 1)
+  check(recomposed.tools.size === 0 && recomposed.restrictions.length === 0, '重挂后的回收不正确')
+
   // ── ② ③ 首条用户消息自动建账；文件/图片原字节留存；重复步幂等 ──
   const a = makeAgent('session-custom-a', 'custom')
+  liveAgents.push(a)
   await fire('agent/created', { agent: a })
   check([...a.tools.keys()].sort().join(',') === 'journal_custom_acceptance,journal_custom_brief,journal_custom_include,journal_custom_submit',
     `custom 会话工具不对：${[...a.tools.keys()]}`)
@@ -296,6 +332,7 @@ try {
 
   // ── ⑥ 会话隔离：另一条定制会话有自己的实验，一个实验的工具不能替另一会话作答 ──
   const b = makeAgent('session-custom-b', 'custom')
+  liveAgents.push(b)
   await fire('agent/created', { agent: b })
   const noBind = await a.tools.get('journal_custom_brief').execute({}, { agent: b })
   check(noBind.startsWith('失败：') && noBind.includes('未绑定'), '没有绑定的会话不该借用别的实验')
@@ -314,7 +351,8 @@ try {
     'agent 销毁后定制工具/限制/监听未回收')
   check(b.tools.size === 4, '销毁 A 误伤了 B')
   custom.dispose()
-  check(b.tools.size === 0 && !(handlers.get('agent/created')?.size) && !(handlers.get('agent/disposed')?.size || new Set()).size,
+  check(b.tools.size === 0 && !(handlers.get('agent/created')?.size) && !(handlers.get('agent/disposed')?.size || new Set()).size
+    && !(handlers.get('tools/change')?.size) && !(handlers.get('agent-preset/selected')?.size),
     'dispose 未回收所有定制注册')
 } finally {
   rmSync(work, { recursive: true, force: true })

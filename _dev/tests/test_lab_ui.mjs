@@ -36,6 +36,10 @@ check(!html.includes('复制提示词') && !html.includes('新建实验') && !ht
 check(!html.includes('jw-journal-only'), '实验区混入了正式工作区标记')
 check(I.buildLabPrompt === undefined, '复制给 AI 的大段提示词构造器应已删除')
 check(I.labOrigin({ origin: 'custom' }) === '定制模式会话' && I.labOrigin({}) === '旧版工作台实验', '来源标识不对')
+check(I.labSourceOrigin({ origin: { kind: 'local_path' } }) === '本机路径入档'
+  && I.labSourceOrigin({ origin: { kind: 'file' } }) === '会话附件'
+  && I.labSourceOrigin({ origin: { kind: 'image' } }) === '会话图片'
+  && I.labSourceOrigin({}) === '', '原件来源标签没有区分本机路径入档、会话文件附件与会话图片')
 for (const [key, label] of Object.entries(I.LAB_STATUS)) {
   check(renderToStaticMarkup(h(I.LabStatus, { status: key })).includes(label[0]), `LabStatus ${key} 未渲染`)
 }

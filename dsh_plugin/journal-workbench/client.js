@@ -5738,6 +5738,9 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
     }
 
     const labOrigin = (lab) => lab.origin === 'custom' ? '定制模式会话' : '旧版工作台实验'
+    const labSourceOrigin = (item) => item?.origin?.kind === 'image' ? '会话图片'
+      : item?.origin?.kind === 'local_path' ? '本机路径入档'
+        : item?.origin ? '会话附件' : ''
 
     function LabSpace({ api, onJournal }) {
       const [labs, setLabs] = useState([])
@@ -5942,11 +5945,11 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
                   h('div', { className: 'jw-lab-source-name' }, item.name),
                   h('div', { className: 'jw-lab-source-meta' },
                     `${fmtBytes(item.bytes)} · 快照 v${item.version} · SHA-256 ${String(item.sha256).slice(0, 16)}…`
-                      + (item.origin?.kind === 'image' ? ' · 会话图片' : item.origin ? ' · 会话附件' : '')),
+                      + (labSourceOrigin(item) ? ` · ${labSourceOrigin(item)}` : '')),
                   h('div', { className: 'jw-lab-path', title: item.path }, item.path)))))
               : h('div', { className: 'jw-lab-empty' },
                 active.origin === 'custom'
-                  ? '这次会话没有可自动留存的附件；如果用户给的是本机路径，由 AI 用自己的文件工具读取并按验收留存依据。'
+                  ? '这次会话没有可自动留存的附件；如果用户给的是本机路径，由 AI 调用 journal_custom_include 交由平台按原始字节入档。'
                   : '旧版实验没有绑定定制模式会话；原件按当时上传的快照保留，不再提供页面补传。'),
             h('div', { className: 'jw-lab-path', style: { marginTop: 10 } }, `AI 的专属工作目录：${active.work_dir || ''}`)))
 
@@ -7002,7 +7005,7 @@ button.jw-lab-card:hover{transform:translateY(-1px);border-color:color-mix(in sr
       __internals: { Icon, ICONS, Workbench, JobView, Stages, ReviewTable, ResultPanel, EnvPanel,
         SheetPreview, SheetTable, ReportFrame, windowOf, columnLayout, textWidth, WorkspaceCreate, DatasetAdd, DatasetPanel, TaskRail, EnvCard,
         FeatureTile, Detail, featureState, chipClass, pollDelay, runIsStale, hasActiveRun,
-        ConfigEdit, IntakePendingBanner, DICT, translate, LabSpace, LabStatus, labOrigin, LAB_STATUS, LAB_OUTCOME },
+        ConfigEdit, IntakePendingBanner, DICT, translate, LabSpace, LabStatus, labOrigin, labSourceOrigin, LAB_STATUS, LAB_OUTCOME },
     }
   },
 })

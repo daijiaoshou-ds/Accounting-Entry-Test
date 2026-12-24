@@ -91,7 +91,7 @@ scope 遮掉旧的 `journal_load`，不需要模型“先加载”。
 
 交互与落盘规则：
 
-1. `agent/created` 发现 preset 为 `custom`，注册四个工具，并在该 agent 的 `agent/pre-step` 上接管输入。首个真实用户回合进入模型前，平台从用户正文取目标原文与自动短名，建一条 `origin=custom`、`status=in_progress` 的实验并写入 `session_id`。即使 AI 之后忘了调用工具，这次工作也已经在账上。
+1. Host 监听 `agent/created`、`tools/change` 与 `agent-preset/selected`：DSH 新会话先用默认预设创建空白 Agent，用户在输入框选「定制模式」时只重组 composition、不重发 `agent/created`，所以要按实时 composition 补挂；切回标准模式、Agent 销毁或插件卸载时对应卸下。preset 为 `custom` 的 Agent 得到四个专属工具，并在自己的 `agent/pre-step` 上接管输入。首个真实用户回合进入模型前，平台从用户正文取目标原文与自动短名，建一条 `origin=custom`、`status=in_progress` 的实验并写入 `session_id`。即使 AI 之后忘了调用工具，这次工作也已经在账上。
 2. DSH 的原生文件附件与图片附件由 Host 从附件服务读原始字节存入 `sources/`，记录 DSH `attachment_id`、消息 id 与原件哈希；同一附件重放幂等，同名不同文件自动加序号不覆盖。后续回合补传的资料仍归同一实验。用户只给了本机路径时，AI 用 `journal_custom_include` 交由 Host 逐个复制留档，逐条返回入档或失败原因；重复的同路径同字节幂等。
 3. 附件读取失败、空文件、超限等在实验账本留 `input_errors`，不吞掉实验也不让 AI 以为资料已留存；`brief` 和页面都显示。没有可自动留存的附件时，实验仍存在，页面注明“没有可自动留存的附件”，由 AI 根据路径用 `journal_custom_include` 补收或告诉用户缺什么。
 4. 验收定义登记前可补资料；登记后 `acceptance_version` 与原件快照锁定，再传附件不会改输入，只在 `input_errors` 留拒收原因。一次会话只有一份实验，一份实验只有一个绑定会话；不同会话的工具互不可见，拿别会话的 Agent 调绑定工具会被拒绝。

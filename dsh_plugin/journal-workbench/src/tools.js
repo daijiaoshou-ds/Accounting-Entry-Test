@@ -409,8 +409,8 @@ export function createTools(ops, intake, lab) {
 /**
  * 定制模式的四个会话绑定工具：brief、验收、提交复用实验账本；include 补收本机路径资料。
  *
- * 和 journal_load 那 14 个分开：目标模式由 Host 在 agent/created 时直接挂进
- * 当前 agent 的 scope，首次模型请求就可见。模型不传 lab id——Host 根据当前
+ * 和 journal_load 那 14 个分开：定制模式由 Host 按会话预设直接挂进当前
+ * agent 的 scope（包括空白会话创建后再切模式的情况），首次模型请求就可见。模型不传 lab id——Host 根据当前
  * 会话找到平台替它建的实验，避免同一会话指到别的实验。底层仍复用同一套
  * 验收、提交与渲染实现，不另造一套规则。
  */
