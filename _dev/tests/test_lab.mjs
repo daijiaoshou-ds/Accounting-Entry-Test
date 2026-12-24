@@ -216,6 +216,10 @@ print(json.dumps(out, ensure_ascii=False))
   check(rb.status === 'needs_review' && rb.ok === true && rb.rendered === true
     && rb.criteria[0].outcome === 'review' && rb.pending_review === 1,
   `review 验收状态不对：${JSON.stringify(rb)}`)
+  const listedReview = (await lab.list(null)).labs.find((item) => item.id === b.id)
+  check(listedReview?.last_receipt?.status === 'needs_review'
+    && listedReview.last_receipt.pending_review === 1 && listedReview.last_receipt.warnings === 0,
+  `实验列表未带最近回执的待复核/提示计数，会凭空猜待办条数：${JSON.stringify(listedReview?.last_receipt)}`)
   await expectThrow(() => lab.promote(null, { lab: b.id, criterion_id: 'review_conclusion' }), '通过', '未通过的验收项不能沉淀')
 
   // ── ⑦ 好经验：人工确认后才跨实验复用；重复确认幂等 ──

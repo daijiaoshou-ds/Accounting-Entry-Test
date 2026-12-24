@@ -5986,7 +5986,8 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
     function labProgress(lab) {
       const subs = lab.submissions || []
       const last = subs.length ? subs[subs.length - 1] : null
-      const receipt = last?.receipt || null
+      // 详情用最新提交的完整回执；列表只有后端摘要，就带同样的计数来，避免多条待复核被显示成 1 条。
+      const receipt = last?.receipt || lab.last_receipt || null
       const status = receipt?.status || last?.status || lab.status || 'draft'
       const hasContract = !!(lab.acceptance || lab.acceptance_version)
       const subCount = subs.length || Number(lab.submission_count || 0)

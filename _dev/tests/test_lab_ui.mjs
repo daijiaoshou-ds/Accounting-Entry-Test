@@ -98,6 +98,13 @@ const waiting = I.labProgress({
 })
 check(waiting.next.actor === 'you' && waiting.next.text.includes('复核') && waiting.next.text.includes('告诉会话里的 AI'),
   '有需人工判断的验收项时，没有明确且唯一地说清：复核本次结果，并把意见告诉会话里的 AI')
+const listedWaiting = I.labProgress({
+  origin: 'custom', acceptance_version: 1, status: 'needs_review', source_count: 2, submission_count: 1,
+  last_submission: 's0001',
+  last_receipt: { status: 'needs_review', pending_review: 2, warnings: 0 },
+})
+check(listedWaiting.next.actor === 'you' && listedWaiting.next.text.includes('这版有 2 条要你复核'),
+  '列表摘要未使用回执的准确待复核条数，把多条待复核误写成 1 条')
 const done = I.labProgress({
   origin: 'custom', acceptance_version: 1, status: 'accepted',
   submissions: [{

@@ -89,7 +89,16 @@ function safeOriginalName(rawName) {
   return safe
 }
 
-function summaryOf(lab) {
+function receiptSummary(receipt) {
+  if (!receipt || typeof receipt !== 'object') return null
+  return {
+    status: receipt.status || '',
+    pending_review: Number(receipt.pending_review || 0),
+    warnings: Number(receipt.warnings || 0),
+  }
+}
+
+function summaryOf(lab, lastReceipt = null) {
   const last = lab.last_submission || ''
   return {
     id: lab.id, name: lab.name, goal: lab.goal, status: lab.status || 'draft',
@@ -101,6 +110,8 @@ function summaryOf(lab) {
     acceptance_version: lab.acceptance_version || 0,
     submission_count: (lab.submissions || []).length,
     last_submission: last,
+    // 列表卡也据此显示“实际有几条待复核/提示”，不要拿 1 条兜底去猜多准则回执。
+    last_receipt: receiptSummary(lastReceipt),
   }
 }
 
@@ -155,7 +166,10 @@ export function createLab({ settings }) {
     for (const name of readdirSync(ctx.root)) {
       if (!ID_RE.test(name)) continue
       const lab = readLab(join(ctx.root, name))
-      if (lab) labs.push(summaryOf(lab))
+      if (!lab) continue
+      const receipt = lab.last_submission
+        ? readJson(join(ctx.root, name, 'submissions', lab.last_submission, 'receipt.json'), null) : null
+      labs.push(summaryOf(lab, receipt))
     }
     labs.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
     return { labs }
