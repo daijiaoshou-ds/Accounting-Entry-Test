@@ -1,42 +1,39 @@
 import { spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
-  chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync,
-  rmSync, statSync, writeFileSync,
+  chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync,
+  writeFileSync,
 } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import {
   activeAssetsForBrief,
-  archiveAsset as archiveAssetRecord,
+  archiveAsset as archiveFeature,
   assetFilePath,
-  deleteAsset as deleteAssetRecord,
-  listAssets as listAssetRecords,
-  listFunctions as listFunctionRecords,
+  collectScripts,
+  deleteAsset as deleteFeature,
+  listAssets as listFeatureRecords,
   renderSkillCatalog,
-  restoreVersion,
-  saveAsset as saveAssetRecord,
-  viewAsset as viewAssetRecord,
+  saveAsset as saveFeatureRecord,
+  viewAsset as viewFeatureRecord,
 } from './assets.js'
 import { killTree, runPython, stderrTail } from './cli.js'
 
 /**
- * 实验区：AI 决定怎么做、交什么答案；平台负责原件、留痕、验收和 Excel 渲染。
+ * 定制模式的运行时与平台验收。
  *
- * 这里刻意不 import features/*，也不读写 task.json。普通工作区的字段契约、映射和
- * 固定管线保持原样；实验区只有四类持久事实：
- *   sources/     原件副本（只增不减，验收前锁定）
- *   work/        AI 的自由工作目录（草稿、脚本）
- *   acceptance/  冻结的验收定义与执行脚本快照
- *   submissions/ 每次答案、检查回执；通过／待复核的由程序渲染到 renders/
+ * 长期只保留 `.labs/<功能 slug>/` 功能目录；一次会话的原件副本、work/、
+ * 冻结验收、当前答案快照和检查输出都放在系统临时运行区（默认 os.tmpdir），
+ * 不再把 lab.json / sources / acceptance / submissions / renders 堆进 `.labs`。
+ * 提交成功后程序渲染的交付工作簿写到 `_storage_jobs/deliverables/<run_id>.xlsx`。
  *
- * AI 交的是 JSON“答案对象”，不是 xlsx。程序用 lab_render.py 生成工作簿，工作簿
- * 永远可丢弃、可重建，不是验收的事实源。
+ * 一次运行仍以 lab_xxxxxxxx 标识，仅用于会话绑定、检查脚本环境变量和
+ * 脚本归集目录 `scripts/<run_id>/`；它不是长期功能记录，也不绑定功能归属。
  */
 
 const ID_RE = /^lab_[a-z0-9]{8,24}$/
-const SUB_RE = /^s\d{4,}$/
 const CRIT_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/
 const MAX_ANSWER_BYTES = 24 * 1024 * 1024
 const DEFAULT_CHECK_TIMEOUT_MS = 180_000
@@ -64,9 +61,7 @@ function readJson(path, fallback) {
 }
 
 function writeJson(path, value) {
-  const tmp = `${path}.tmp-${process.pid}-${Date.now()}`
-  writeFileSync(tmp, JSON.stringify(value, null, 2), 'utf8')
-  renameSync(tmp, path)
+  writeFileSync(path, JSON.stringify(value, null, 2), 'utf8')
 }
 
 function clip(value, max = 2000) {
@@ -90,29 +85,17 @@ function safeOriginalName(rawName) {
   return safe
 }
 
-function receiptSummary(receipt) {
-  if (!receipt || typeof receipt !== 'object') return null
+function summaryOf(lab) {
   return {
-    status: receipt.status || '',
-    pending_review: Number(receipt.pending_review || 0),
-    warnings: Number(receipt.warnings || 0),
-  }
-}
-
-function summaryOf(lab, lastReceipt = null) {
-  const last = lab.last_submission || ''
-  return {
-    id: lab.id, name: lab.name, goal: lab.goal, status: lab.status || 'draft',
+    id: lab.id, name: lab.name, goal: lab.goal, status: lab.status || 'in_progress',
     created_at: lab.created_at, updated_at: lab.updated_at,
-    origin: lab.origin || 'workbench', session_id: lab.session_id || '',
-    asset_id: lab.asset_id || '',
+    origin: 'custom', session_id: lab.session_id || '',
     source_version: lab.source_version || 0,
     source_count: (lab.sources || []).length,
-    acceptance_version: lab.acceptance_version || 0,
-    submission_count: (lab.submissions || []).length,
-    last_submission: last,
-    // 列表卡也据此显示“实际有几条待复核/提示”，不要拿 1 条兜底去猜多准则回执。
-    last_receipt: receiptSummary(lastReceipt),
+    acceptance_frozen: !!lab.acceptance_frozen,
+    feature_slug: lab.feature_slug || '',
+    input_errors: (lab.input_errors || []).length,
+    last_receipt_status: lab.last_receipt?.status || '',
   }
 }
 
@@ -120,16 +103,23 @@ export function createLab({ settings }) {
   async function ctxFor(agent) {
     const repo = await settings.repoFor(agent)
     const jobs = settings.jobsFor(repo)
+    const runtimeRoot = typeof settings.labRuntimeRootFor === 'function'
+      ? settings.labRuntimeRootFor(repo, jobs)
+      : join(tmpdir(), 'dsh-journal-workbench', sha256(join(jobs, '.labs')).slice(0, 12))
+    const deliverables = typeof settings.labDeliverablesFor === 'function'
+      ? settings.labDeliverablesFor(repo, jobs)
+      : join(jobs, 'deliverables')
     return {
-      repo, jobs, root: join(jobs, '.labs'), python: settings.pythonFor(repo),
+      repo, jobs, root: join(jobs, '.labs'), runtimeRoot, deliverables,
+      python: settings.pythonFor(repo),
     }
   }
 
-  function labDir(root, id) {
+  function runtimeDir(ctx, id) {
     const value = String(id || '').trim()
-    if (!ID_RE.test(value)) throw new Error('实验 id 不合法')
-    const dir = join(root, value)
-    if (!existsSync(join(dir, 'lab.json'))) throw new Error(`实验 ${value} 不存在`)
+    if (!ID_RE.test(value)) throw new Error('运行 id 不合法')
+    const dir = join(ctx.runtimeRoot, value)
+    if (!existsSync(join(dir, 'lab.json'))) throw new Error(`运行 ${value} 不存在或临时工作区已清理`)
     return dir
   }
 
@@ -143,12 +133,8 @@ export function createLab({ settings }) {
   }
 
   function contractOf(dir, lab) {
-    if (!lab.acceptance_version) return null
-    return readJson(join(dir, 'acceptance', `a${String(lab.acceptance_version).padStart(4, '0')}`, 'contract.json'), null)
-  }
-
-  function libraryOf(root) {
-    return readJson(join(root, 'library.json'), { version: 1, lessons: [] })
+    if (!lab.acceptance_frozen) return null
+    return readJson(join(dir, 'acceptance', 'contract.json'), null)
   }
 
   function sourceManifest(dir, lab, version = lab.source_version || 0) {
@@ -160,100 +146,65 @@ export function createLab({ settings }) {
     }))
   }
 
-  async function list(agent) {
-    const ctx = await ctxFor(agent)
-    if (!existsSync(ctx.root)) return { labs: [] }
-    const labs = []
-    for (const name of readdirSync(ctx.root)) {
-      if (!ID_RE.test(name)) continue
-      const lab = readLab(join(ctx.root, name))
-      if (!lab) continue
-      const receipt = lab.last_submission
-        ? readJson(join(ctx.root, name, 'submissions', lab.last_submission, 'receipt.json'), null) : null
-      labs.push(summaryOf(lab, receipt))
-    }
-    labs.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)))
-    return { labs }
-  }
-
-  async function createRecord(agent, { name, goal, origin, status, sessionId, preset } = {}) {
-    const cleanName = String(name || '').trim()
-    const cleanGoal = String(goal || '').trim()
-    if (!cleanName) throw new Error('请给实验起个名字')
-    if (cleanName.length > 100) throw new Error('实验名称最多 100 字')
-    if (!cleanGoal) throw new Error('请写清这次要达到什么目标')
-    if (cleanGoal.length > 12000) throw new Error('目标最多 12000 字')
-    const ctx = await ctxFor(agent)
-    mkdirSync(ctx.root, { recursive: true })
-    mkdirSync(join(ctx.root, 'lessons'), { recursive: true })
-    let id = ''
-    for (let i = 0; i < 32; i += 1) {
-      const candidate = `lab_${randomBytes(4).toString('hex')}`
-      if (!existsSync(join(ctx.root, candidate))) { id = candidate; break }
-    }
-    if (!id) throw new Error('生成实验 id 失败')
-    const dir = join(ctx.root, id)
-    for (const sub of ['sources/files', 'work', 'acceptance', 'submissions', 'renders']) {
-      mkdirSync(join(dir, sub), { recursive: true })
-    }
-    const stamp = now()
-    const lab = {
-      version: 1, id, name: cleanName, goal: cleanGoal, status: status || 'draft',
-      created_at: stamp, updated_at: stamp, source_version: 0, sources: [],
-      acceptance_version: 0, submissions: [], last_submission: '', promoted: [],
-      origin: origin || 'workbench',
-      ...(sessionId ? { session_id: String(sessionId), session_preset: String(preset || 'custom') } : {}),
-    }
-    writeJson(join(dir, 'lab.json'), lab)
-    return summaryOf(lab)
-  }
-
-  async function create(agent, { name, goal } = {}) {
-    return createRecord(agent, { name, goal })
-  }
-
   function findBound(root, sessionId) {
     if (!sessionId || !existsSync(root)) return null
+    let best = null
     for (const name of readdirSync(root)) {
       if (!ID_RE.test(name)) continue
       const dir = join(root, name)
       const lab = readLab(dir)
-      if (lab?.session_id === sessionId) return { dir, lab }
+      if (!lab || lab.session_id !== sessionId) continue
+      if (!best || String(lab.updated_at || '').localeCompare(String(best.lab.updated_at || '')) > 0) {
+        best = { dir, lab }
+      }
     }
-    return null
+    return best
   }
 
   async function findBySession(agent, sessionId = String(agent?.id || '')) {
     if (!sessionId) return null
     const ctx = await ctxFor(agent)
-    const hit = findBound(ctx.root, String(sessionId))
+    const hit = findBound(ctx.runtimeRoot, String(sessionId))
     return hit ? summaryOf(hit.lab) : null
   }
 
   /**
-   * 定制模式会话第一次真正开始干活时由平台建账。一个会话只有一份实验；
-   * 恢复同一会话仍拿回原来的实验，不因多次 pre-step 重复建账。
+   * 一次定制会话首次进入模型步前建立临时运行目录并绑定；不写 `.labs`，
+   * 也没有长期实验记录。会话后续消息沿用同一运行时，重复调用幂等。
    */
   async function openForSession(agent, { sessionId, preset = 'custom', goal, name } = {}) {
     const sid = String(sessionId || '').trim()
-    if (!sid) throw new Error('定制模式会话缺少 session id，无法落盘实验')
+    if (!sid) throw new Error('定制模式会话缺少 session id，无法建立临时运行区')
     const ctx = await ctxFor(agent)
-    const old = findBound(ctx.root, sid)
+    const old = findBound(ctx.runtimeRoot, sid)
     if (old) return { ...summaryOf(old.lab), existing: true }
-    const cleanGoal = String(goal || '').trim().slice(0, 12000) || '（用户未写出文字目标）'
-    const cleanName = String(name || '').trim().slice(0, 100) || '定制实验'
-    const created = await createRecord(agent, {
-      name: cleanName, goal: cleanGoal, origin: 'custom', status: 'in_progress',
-      sessionId: sid, preset,
-    })
-    return { ...created, existing: false }
+    mkdirSync(ctx.runtimeRoot, { recursive: true })
+    let id = ''
+    for (let i = 0; i < 32; i += 1) {
+      const candidate = `lab_${randomBytes(4).toString('hex')}`
+      if (!existsSync(join(ctx.runtimeRoot, candidate))) { id = candidate; break }
+    }
+    if (!id) throw new Error('生成运行 id 失败')
+    const dir = join(ctx.runtimeRoot, id)
+    for (const sub of ['sources/files', 'work', 'acceptance']) mkdirSync(join(dir, sub), { recursive: true })
+    const stamp = now()
+    const lab = {
+      version: 2, id, name: String(name || '').trim().slice(0, 100) || '定制实验',
+      goal: String(goal || '').trim().slice(0, 12000) || '（用户未写出文字目标）',
+      status: 'in_progress', created_at: stamp, updated_at: stamp, origin: 'custom',
+      session_id: sid, session_preset: String(preset || 'custom'),
+      sources: [], source_version: 0, input_errors: [],
+      acceptance_frozen: false, feature_slug: '', last_receipt: null,
+    }
+    writeJson(join(dir, 'lab.json'), lab)
+    return { ...summaryOf(lab), existing: false }
   }
 
   async function recordInputIssue(agent, sessionId, message) {
     const sid = String(sessionId || '').trim()
     if (!sid) return false
     const ctx = await ctxFor(agent)
-    const hit = findBound(ctx.root, sid)
+    const hit = findBound(ctx.runtimeRoot, sid)
     if (!hit) return false
     hit.lab.input_errors = [...(hit.lab.input_errors || []), {
       at: now(), message: clip(message || '附件留存失败', 1200),
@@ -264,9 +215,9 @@ export function createLab({ settings }) {
 
   async function addSource(agent, { lab: id, name, data, origin, uniqueName = false } = {}) {
     const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, id)
+    const dir = runtimeDir(ctx, id)
     const lab = readLab(dir)
-    if (lab.acceptance_version) throw new Error('验收定义已冻结，输入快照不能再改；请新建实验')
+    if (lab.acceptance_frozen) throw new Error('验收定义已冻结，本次运行的原件不能再改；请新建会话')
     const originInfo = isObject(origin) ? origin : null
     if (originInfo?.attachment_id) {
       const old = (lab.sources || []).find((item) => item.origin?.session_id === originInfo.session_id
@@ -294,7 +245,7 @@ export function createLab({ settings }) {
       safe = `${stem} (${n})${ext}`
     }
     if ((lab.sources || []).some((item) => item.name === safe)) {
-      throw new Error(`已有同名原件「${safe}」：原件快照不覆盖，改名后再传`)
+      throw new Error(`已有同名原件「${safe}」：本次运行的原件副本不覆盖，改名后再传`)
     }
     const version = (lab.source_version || 0) + 1
     const sid = `src_${String(version).padStart(4, '0')}`
@@ -318,14 +269,9 @@ export function createLab({ settings }) {
     }
   }
 
-  /**
-   * 把用户在会话里点名的本机文件收进同一份不可变原件区。原生附件由定制模式
-   * 接线直接读附件服务；这里是“资料在工作目录/磁盘上”的入口，仍以字节副本留档，
-   * 不把外部路径当成永久证据。逐个文件报结果：一个路径坏了不掩盖其余已留存项。
-   */
   async function includePaths(agent, { lab: id, paths, note } = {}) {
     const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, id)
+    const dir = runtimeDir(ctx, id)
     if (!Array.isArray(paths) || !paths.length) throw new Error('paths 至少要有一条本机文件路径')
     if (paths.length > 60) throw new Error('一次最多登记 60 条本机文件路径')
     const results = []
@@ -337,7 +283,7 @@ export function createLab({ settings }) {
         if (!existsSync(full)) throw new Error('文件不存在')
         if (!statSync(full).isFile()) throw new Error('不是普通文件（目录请指明其中具体文件）')
         const current = readLab(dir)
-        if (current.acceptance_version) throw new Error('验收定义已冻结，输入快照不能再改；请新建实验')
+        if (current.acceptance_frozen) throw new Error('验收定义已冻结，本次运行的原件不能再改；请新建会话')
         const data = readFileSync(full)
         const normalName = basename(full)
         const digest = sha256(data)
@@ -399,10 +345,10 @@ export function createLab({ settings }) {
 
   async function registerAcceptance(agent, args = {}) {
     const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, args.lab)
+    const dir = runtimeDir(ctx, args.lab)
     const lab = readLab(dir)
-    if (lab.acceptance_version) {
-      throw new Error('验收定义已冻结，不能直接改写；如需另一种口径请新建实验')
+    if (lab.acceptance_frozen) {
+      throw new Error('验收定义已冻结，不能直接改写；如需另一种口径请新建会话')
     }
     if (!(lab.sources || []).length) throw new Error('还没有原始文件：先上传资料，再制定验收')
     const errors = validateCriteriaInput(args)
@@ -411,8 +357,7 @@ export function createLab({ settings }) {
       id: String(item.id), statement: String(item.statement).trim(),
       method: item.method, severity: item.severity || (item.method === 'review' ? 'warning' : 'error'),
     }))
-    const version = 1
-    const adir = join(dir, 'acceptance', 'a0001')
+    const adir = join(dir, 'acceptance')
     mkdirSync(adir, { recursive: true })
     let checker = null
     if (args.checker_path) {
@@ -421,10 +366,9 @@ export function createLab({ settings }) {
       if (raw.includes('\u0000')) throw new Error('checker_path 不合法')
       let candidate
       if (raw === 'work' || raw.startsWith('work/') || raw.startsWith('work\\')) candidate = resolve(dir, raw)
-      else if (raw === 'checker.py') candidate = resolve(work, raw)
       else candidate = resolve(work, raw)
       if (!inside(work, candidate) || extname(candidate).toLowerCase() !== '.py') {
-        throw new Error('checker_path 必须是实验 work/ 目录内的 .py 文件（例如 work/check.py）')
+        throw new Error('checker_path 必须是本次运行 work/ 目录内的 .py 文件（例如 work/check.py）')
       }
       if (!existsSync(candidate) || !statSync(candidate).isFile()) {
         throw new Error(`找不到检查脚本：${args.checker_path}`)
@@ -438,14 +382,15 @@ export function createLab({ settings }) {
     }
     const stamp = now()
     const contract = {
-      version, lab_id: lab.id, title: String(args.title || lab.name).trim().slice(0, 200),
+      lab_id: lab.id, title: String(args.title || lab.name).trim().slice(0, 200),
       scope: String(args.scope || lab.goal).trim().slice(0, 8000),
       notes: String(args.notes || '').trim().slice(0, 8000),
-      criteria, checker, source_version: lab.source_version, source_manifest_sha256: sha256(JSON.stringify(sourceManifest(dir, lab))),
+      criteria, checker, source_version: lab.source_version,
+      source_manifest_sha256: sha256(JSON.stringify(sourceManifest(dir, lab))),
       authored_by: 'ai', status: 'self_authored', frozen_at: stamp,
     }
-    writeJson(join(adir, 'contract.json'), contract)
-    lab.acceptance_version = version
+    writeJson(join(dir, 'acceptance', 'contract.json'), contract)
+    lab.acceptance_frozen = true
     lab.status = 'acceptance_set'
     saveLab(dir, lab)
     return contract
@@ -501,43 +446,6 @@ export function createLab({ settings }) {
       }
     }
     return errors
-  }
-
-  /**
-   * 每次提交自动留一份当时 work/ 里的小脚本/说明快照。AI 可以继续改草稿、
-   * 清理临时目录，但已经交过的版本总带着当时的过程代码；大数据和临时 xlsx 不进档。
-   */
-  function snapshotWork(dir, sdir) {
-    const src = join(dir, 'work')
-    const dst = join(sdir, 'work')
-    const keep = new Set(['.py', '.sql', '.js', '.mjs', '.sh', '.ps1', '.md', '.txt'])
-    const skipDirs = new Set(['__pycache__', '.git', 'node_modules', '.venv', 'renders'])
-    const files = []
-    let total = 0
-    const walk = (from, rel = '', depth = 0) => {
-      if (depth > 4 || !existsSync(from)) return
-      for (const entry of readdirSync(from, { withFileTypes: true })) {
-        if (entry.isSymbolicLink()) continue
-        const sub = rel ? join(rel, entry.name) : entry.name
-        const full = join(from, entry.name)
-        if (entry.isDirectory()) {
-          if (!skipDirs.has(entry.name)) walk(full, sub, depth + 1)
-          continue
-        }
-        if (!entry.isFile() || !keep.has(extname(entry.name).toLowerCase())) continue
-        if (files.length >= 80 || total >= 8 * 1024 * 1024) continue
-        const size = statSync(full).size
-        if (size > 2 * 1024 * 1024 || total + size > 8 * 1024 * 1024) continue
-        const out = join(dst, sub)
-        mkdirSync(dirname(out), { recursive: true })
-        copyFileSync(full, out)
-        files.push({ path: sub.replace(/\\/g, '/'), bytes: size, sha256: sha256(readFileSync(full)) })
-        total += size
-      }
-    }
-    walk(src)
-    if (files.length) mkdirSync(dst, { recursive: true })
-    return { captured_at: now(), files: files.sort((a, b) => a.path.localeCompare(b.path)), bytes: total }
   }
 
   function runChecker({ python, cwd, checker, env, timeoutMs }) {
@@ -609,30 +517,30 @@ export function createLab({ settings }) {
     return out
   }
 
-  function failedReceipt({ lab, sid, contract, answer, status, errors, criteria = [], rendererError = '' }) {
+  function failedReceipt({ lab, contract, answer, status, errors, criteria = [], rendererError = '' }) {
     return {
-      ok: false, lab_id: lab.id, submission_id: sid, status,
-      acceptance_version: contract?.version || 0, self_authored: true,
-      created_at: now(), structural_errors: errors, criteria,
+      ok: false, lab_id: lab.id, status,
+      self_authored: true, created_at: now(), structural_errors: errors, criteria,
       passed: criteria.filter((item) => item.outcome === 'pass').length,
-      blocking: criteria.filter((item) => item.outcome === 'fail' || item.outcome === 'error' || item.outcome === 'missing').length,
+      blocking: criteria.filter((item) => ['fail', 'error', 'missing'].includes(item.outcome)).length,
       rendered: false, renderer_error: rendererError,
       answer_title: answer?.title || '', summary: answer?.summary || '',
+      contract_title: contract?.title || '',
     }
   }
 
   async function submit(agent, { lab: id, answer_path: answerPath, note } = {}) {
     const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, id)
+    const dir = runtimeDir(ctx, id)
     const lab = readLab(dir)
-    if (!lab.acceptance_version) throw new Error('还没有冻结验收定义：先登记这次什么算合格，再提交答案')
+    if (!lab.acceptance_frozen) throw new Error('还没有冻结验收定义：先登记这次什么算合格，再提交答案')
     const contract = contractOf(dir, lab)
     if (!contract) throw new Error('验收定义文件不见了，不能提交')
     const work = resolve(dir, 'work')
     const rawPath = String(answerPath || '').trim()
     if (!rawPath) throw new Error('必须给 answer_path（work/ 下的 JSON 答案文件）')
     const candidate = resolve(work, rawPath.replace(/^work[\\/]/, ''))
-    if (!inside(work, candidate)) throw new Error('answer_path 必须是实验 work/ 目录内的 JSON 文件')
+    if (!inside(work, candidate)) throw new Error('answer_path 必须是本次运行 work/ 目录内的 JSON 文件')
     if (!existsSync(candidate) || !statSync(candidate).isFile()) throw new Error(`找不到答案文件：${answerPath}`)
     if (statSync(candidate).size > MAX_ANSWER_BYTES) throw new Error('答案 JSON 最多 24MB')
     let answer
@@ -641,31 +549,20 @@ export function createLab({ settings }) {
     } catch (error) {
       throw new Error(`答案不是合法 JSON：${error.message}`)
     }
-    const seq = (lab.submissions || []).length + 1
-    const sid = `s${String(seq).padStart(4, '0')}`
-    const sdir = join(dir, 'submissions', sid)
-    mkdirSync(sdir, { recursive: true })
-    const workFiles = snapshotWork(dir, sdir)
-    const a1 = join(dir, 'acceptance', `a${String(contract.version).padStart(4, '0')}`)
     const manifest = sourceManifest(dir, lab)
     for (const source of manifest) {
       if (!existsSync(source.path) || sha256(readFileSync(source.path)) !== source.sha256) {
-        throw new Error(`原始输入「${source.name}」已被改动或缺失，拒绝验收；每次验收必须对应未变的原件快照`)
+        throw new Error(`原始输入「${source.name}」已被改动或缺失，拒绝验收；每次验收必须对应未变的原件副本`)
       }
     }
     const structural = validateAnswer(answer)
-    const answerCopy = join(sdir, 'answer.json')
+    // 当前提交的临时答案副本：只留在系统临时运行区，覆盖上一次临时副本，不建 submissions 历史。
+    const answerCopy = join(dir, 'current-answer.json')
     writeJson(answerCopy, answer)
-    writeJson(join(sdir, 'inputs.json'), {
-      lab_id: lab.id, source_version: lab.source_version, source_manifest_sha256: sha256(JSON.stringify(manifest)),
-      answer_sha256: sha256(readFileSync(answerCopy)), acceptance_version: contract.version, note: String(note || '').slice(0, 4000),
-      work_files: workFiles.files,
-    })
     if (structural.length) {
-      const receipt = failedReceipt({ lab, sid, contract, answer, status: 'rejected', errors: structural })
-      writeJson(join(sdir, 'receipt.json'), receipt)
-      lab.submissions.push({ id: sid, created_at: receipt.created_at, status: receipt.status, answer_sha256: sha256(readFileSync(answerCopy)) })
-      lab.last_submission = sid
+      const receipt = failedReceipt({ lab, contract, answer, status: 'rejected', errors: structural })
+      receipt.note = String(note || '').slice(0, 4000)
+      lab.last_receipt = receipt
       lab.status = receipt.status
       saveLab(dir, lab)
       return receipt
@@ -674,18 +571,20 @@ export function createLab({ settings }) {
     let checkerError = ''
     const checkExists = contract.criteria.some((item) => item.method === 'check')
     if (checkExists) {
-      const checker = join(a1, contract.checker?.file || 'checker.py')
+      const checker = join(dir, 'acceptance', contract.checker?.file || 'checker.py')
       if (!existsSync(checker)) checkerError = '冻结的验收脚本缺失'
       else if (sha256(readFileSync(checker)) !== contract.checker.sha256) checkerError = '冻结的验收脚本哈希不符'
       else {
-        const resultPath = join(sdir, 'check-output.json')
+        const resultPath = join(dir, 'check-output.json')
+        rmSync(resultPath, { force: true })
         const env = {
           LAB_LAB_ID: lab.id, LAB_LAB_NAME: lab.name, LAB_LAB_DIR: dir,
-          LAB_WORK_DIR: work, LAB_ACCEPTANCE_DIR: a1, LAB_SOURCE_DIR: join(dir, 'sources', 'files'),
-          LAB_ANSWER_PATH: answerCopy, LAB_SNAPSHOT_DIR: sdir, LAB_CHECK_RESULT: resultPath,
+          LAB_WORK_DIR: work, LAB_ACCEPTANCE_DIR: join(dir, 'acceptance'),
+          LAB_SOURCE_DIR: join(dir, 'sources', 'files'),
+          LAB_ANSWER_PATH: answerCopy, LAB_SNAPSHOT_DIR: dir, LAB_CHECK_RESULT: resultPath,
         }
         const timeoutMs = Number(settings.labCheckTimeoutMs) > 0 ? Number(settings.labCheckTimeoutMs) : DEFAULT_CHECK_TIMEOUT_MS
-        const run = await runChecker({ python: ctx.python, cwd: a1, checker, env, timeoutMs })
+        const run = await runChecker({ python: ctx.python, cwd: join(dir, 'acceptance'), checker, env, timeoutMs })
         if (!run.ok) {
           checkerError = run.error || `验收脚本退出码 ${run.code}：${stderrTail(run.stderr || run.stdout)}`
         } else if (!existsSync(resultPath)) {
@@ -723,9 +622,9 @@ export function createLab({ settings }) {
     const pending = criteria.some((item) => item.outcome === 'review')
     const warned = criteria.some((item) => item.outcome === 'warning')
     const status = rejected ? 'rejected' : pending ? 'needs_review' : warned ? 'accepted_with_warnings' : 'accepted'
-    let receipt = {
-      ok: !rejected, lab_id: lab.id, submission_id: sid, status,
-      acceptance_version: contract.version, self_authored: true, created_at: now(),
+    const receipt = {
+      ok: !rejected, lab_id: lab.id, status,
+      self_authored: true, created_at: now(),
       structural_errors: [], criteria,
       passed: criteria.filter((item) => item.outcome === 'pass').length,
       pending_review: criteria.filter((item) => item.outcome === 'review').length,
@@ -733,157 +632,82 @@ export function createLab({ settings }) {
       blocking: criteria.filter((item) => ['fail', 'error', 'missing'].includes(item.outcome)).length,
       rendered: false, checker_note: checkerError || '',
       answer_title: answer.title, summary: answer.summary,
+      contract_title: contract.title,
+      ...(note ? { note: String(note).slice(0, 4000) } : {}),
     }
     if (!rejected) {
-      const renderPath = join(dir, 'renders', `${sid}.xlsx`)
-      const metaPath = join(sdir, 'render-meta.json')
+      const metaPath = join(dir, 'render-meta.json')
       writeJson(metaPath, {
-        lab_id: lab.id, lab_name: lab.name, goal: lab.goal, submission_id: sid,
-        status, created_at: receipt.created_at, contract_title: contract.title, criteria,
+        lab_id: lab.id, lab_name: lab.name, goal: lab.goal,
+        created_at: receipt.created_at, contract_title: contract.title, criteria,
       })
+      mkdirSync(ctx.deliverables, { recursive: true })
+      const renderPath = join(ctx.deliverables, `${lab.id}.xlsx`)
+      const tmpPath = join(ctx.deliverables, `.${lab.id}.${process.pid}.${Date.now()}.tmp.xlsx`)
       const render = await runPython({
         python: ctx.python, cwd: ctx.repo, script: RENDERER,
-        args: ['--answer', answerCopy, '--meta', metaPath, '--out', renderPath], timeoutMs: 180_000,
+        args: ['--answer', answerCopy, '--meta', metaPath, '--out', tmpPath], timeoutMs: 180_000,
       })
       if (!render.ok || render.value?.ok === false) {
+        rmSync(tmpPath, { force: true })
         receipt.status = 'render_failed'
         receipt.ok = false
         receipt.renderer_error = clip(render.error || render.value?.error || '程序渲染工作簿失败', 4000)
-        rmSync(renderPath, { force: true })
       } else {
+        rmSync(renderPath, { force: true })
+        renameSync(tmpPath, renderPath)
         receipt.rendered = true
-        receipt.render = { file: `${sid}.xlsx`, bytes: statSync(renderPath).size, sheets: render.value?.sheets || [], sha256: sha256(readFileSync(renderPath)) }
+        receipt.render = {
+          file: `${lab.id}.xlsx`, path: renderPath, bytes: statSync(renderPath).size,
+          sheets: render.value?.sheets || [], sha256: sha256(readFileSync(renderPath)),
+        }
       }
     }
     receipt.review_required = ['needs_review', 'render_failed'].includes(receipt.status)
-    writeJson(join(sdir, 'receipt.json'), receipt)
-    lab.submissions.push({ id: sid, created_at: receipt.created_at, status: receipt.status, answer_sha256: sha256(readFileSync(answerCopy)), rendered: receipt.rendered })
-    lab.last_submission = sid
+    lab.last_receipt = receipt
     lab.status = receipt.status
     saveLab(dir, lab)
+    // 已把功能落盘的会话再次提交时，顺手把最新脚本覆盖进该功能的 scripts/<run_id>/。
+    if (receipt.ok && lab.feature_slug) {
+      try {
+        receipt.scripts = collectScripts(ctx.root, lab.feature_slug, lab.id, work)
+      } catch { /* 脚本收集失败不影响本次交付；保存功能时还会再收一次 */ }
+    }
     return receipt
   }
 
   async function view(agent, id) {
     const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, id)
+    const dir = runtimeDir(ctx, id)
     const lab = readLab(dir)
     const contract = contractOf(dir, lab)
-    const submissions = (lab.submissions || []).map((item) => {
-      const sdir = join(dir, 'submissions', item.id)
-      const receipt = readJson(join(sdir, 'receipt.json'), null)
-      const render = join(dir, 'renders', `${item.id}.xlsx`)
-      return {
-        ...item, receipt,
-        render_exists: existsSync(render),
-        answer_exists: existsSync(join(sdir, 'answer.json')),
-        has_checker: existsSync(join(sdir, 'check-output.json')),
-      }
-    })
     return {
       ...summaryOf(lab),
       work_dir: join(dir, 'work'),
       sources: sourceManifest(dir, lab),
       input_errors: lab.input_errors || [],
       acceptance: contract,
-      submissions,
-      asset: lab.asset_id ? (listAssetRecords(ctx.root).find((item) => item.id === lab.asset_id) || null) : null,
-      promoted: lab.promoted || [],
-      library_count: (libraryOf(ctx.root).lessons || []).length,
+      feature_slug: lab.feature_slug || '',
+      last_receipt: lab.last_receipt || null,
     }
   }
 
   async function remove(agent, id) {
     const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, id)
+    const dir = runtimeDir(ctx, id)
     rmSync(dir, { recursive: true, force: true })
     return { ok: true, removed: id }
   }
 
-  async function library(agent) {
-    const ctx = await ctxFor(agent)
-    return libraryOf(ctx.root)
-  }
-
-  async function promote(agent, { lab: id, criterion_id: criterionId, note } = {}) {
-    const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, id)
-    const lab = readLab(dir)
-    const contract = contractOf(dir, lab)
-    if (!contract) throw new Error('还没有验收定义可沉淀')
-    const criterion = contract.criteria.find((item) => item.id === criterionId)
-    if (!criterion) throw new Error(`找不到验收项 ${criterionId}`)
-    const lib = libraryOf(ctx.root)
-    const old = (lib.lessons || []).find((item) => item.source?.lab_id === lab.id && item.criterion_id === criterion.id)
-    if (old) return { ok: true, lesson: old, existing: true }
-    // 看重这个实验的全部提交，而不是只看最后一版：某条准则曾在真实回执中通过，
-    // 就足以把“它值得沉淀”的候选交给人；后续版本失败不抹掉这条证据。
-    let receipt = null
-    for (const submission of [...(lab.submissions || [])].reverse()) {
-      const candidate = readJson(join(dir, 'submissions', submission.id, 'receipt.json'), null)
-      if (candidate?.criteria?.some((item) => item.id === criterion.id && item.outcome === 'pass')) {
-        receipt = candidate
-        break
-      }
-    }
-    if (!receipt) throw new Error('这条验收项还没有一次通过的验收回执，不能作为好经验沉淀')
-    mkdirSync(ctx.root, { recursive: true })
-    const lessonId = `les_${randomBytes(4).toString('hex')}`
-    let checkerFile = ''
-    if (contract.checker) {
-      mkdirSync(join(ctx.root, 'lessons'), { recursive: true })
-      const src = join(dir, 'acceptance', 'a0001', 'checker.py')
-      if (existsSync(src)) {
-        checkerFile = `${lessonId}.py`
-        writeFileSync(join(ctx.root, 'lessons', checkerFile), readFileSync(src))
-      }
-    }
-    const lesson = {
-      id: lessonId, criterion_id: criterion.id, title: contract.title, statement: criterion.statement,
-      applies_to: contract.scope || contract.title, notes: String(note || contract.notes || '').slice(0, 8000),
-      method: criterion.method, severity: criterion.severity,
-      source: { lab_id: lab.id, lab_name: lab.name, answer_title: receipt.answer_title || '' },
-      checker: checkerFile ? { file: checkerFile, sha256: contract.checker.sha256 } : null,
-      confirmed_by: 'human', confirmed_at: now(),
-    }
-    lib.version = 1
-    lib.lessons = [...(lib.lessons || []), lesson]
-    writeJson(join(ctx.root, 'library.json'), lib)
-    lab.promoted = [...(lab.promoted || []).filter((item) => item.criterion_id !== criterion.id), {
-      criterion_id: criterion.id, lesson_id: lessonId, at: lesson.confirmed_at,
-    }]
-    saveLab(dir, lab)
-    return { ok: true, lesson, existing: false }
-  }
-
-  async function deleteLesson(agent, lessonId) {
-    const ctx = await ctxFor(agent)
-    if (!/^les_[a-z0-9]{8}$/.test(String(lessonId || ''))) throw new Error('经验 id 不合法')
-    const lib = libraryOf(ctx.root)
-    const hit = (lib.lessons || []).find((item) => item.id === lessonId)
-    if (!hit) throw new Error('找不到这条验收经验')
-    lib.lessons = lib.lessons.filter((item) => item.id !== lessonId)
-    writeJson(join(ctx.root, 'library.json'), lib)
-    if (hit.checker?.file) rmSync(join(ctx.root, 'lessons', hit.checker.file), { force: true })
-    return { ok: true, removed: lessonId }
-  }
-
   async function brief(agent, { lab: id } = {}) {
     const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, id)
+    const dir = runtimeDir(ctx, id)
     const lab = readLab(dir)
     const contract = contractOf(dir, lab)
-    const latest = lab.last_submission
-      ? readJson(join(dir, 'submissions', lab.last_submission, 'receipt.json'), null) : null
-    const lessons = (libraryOf(ctx.root).lessons || []).slice(-30).reverse().map((item) => ({
-      id: item.id, title: item.title, statement: item.statement, applies_to: item.applies_to,
-      notes: item.notes, method: item.method,
-      checker_file: item.checker?.file ? join(ctx.root, 'lessons', item.checker.file) : '',
-    }))
     return {
       ok: true, lab: summaryOf(lab),
-      sources: sourceManifest(dir, lab).map(({ path, ...rest }) => ({ ...rest, path })),
-      work_dir: dir && join(dir, 'work'),
+      sources: sourceManifest(dir, lab),
+      work_dir: join(dir, 'work'),
       answer_format: {
         title: '非空标题字符串', summary: '非空结论摘要字符串',
         findings: ['可选：给决策者看的主要结论'],
@@ -898,19 +722,17 @@ export function createLab({ settings }) {
         },
       },
       acceptance: contract,
-      latest_receipt: latest,
-      acceptance_library: lessons,
+      latest_receipt: lab.last_receipt || null,
+      feature_slug: lab.feature_slug || '',
       method_assets: activeAssetsForBrief(ctx.root),
-      experiment_functions: listFunctionRecords(ctx.root).map((item) => ({
-        id: item.id, title: item.title, purpose: item.purpose, asset_count: item.asset_count,
+      experiment_functions: listFeatureRecords(ctx.root).map((item) => ({
+        slug: item.slug, title: item.title, purpose: item.purpose, status: item.status,
       })),
       asset_draft_format: {
-        why: '取得成功回执（accepted / accepted_with_warnings / needs_review）后必须把这次真实做成的方法提交为可复用资产。只写能迁移的目标、流程、经验、呈现和校验，'
-          + '不把本次行号、笔数、金额或命中结果写成规则，不固化当次业务脚本。平台保存后立即生效，'
-          + '自动归入实验区的对应功能框，不需要人工审批。',
-        function_id: '可选：若实验区已有同一类功能框，优先从 experiment_functions 选它的 id，和它已有的相关资产放在一起。',
-        function_name: '可选：要新建功能框时给用户看的简洁功能名，例如 银行流水匹配；未给时使用 title。已有同名功能会自动归入。',
-        title: '给这个可复用功能起名（最多 120 字）',
+        why: '取得成功回执（accepted / accepted_with_warnings / needs_review）后必须调用 journal_custom_asset，把这次真实做成的方法保存到实验区的一个功能目录 `.labs/<function_slug>/`。只写能迁移的目标、流程、经验、呈现和校验，不把本次行号、笔数、金额或命中结果写成规则，也不把当次业务脚本写进方法。'
+          + '同一 function_slug 直接覆盖原有的 SKILL.md、经验、呈现规格和机械校验，不保留旧版；目前不做人工审批。',
+        function_slug: '必填：功能目录名，小写英文开头，只能小写字母、数字、下划线，如 bank_match。同类任务沿用已有功能的 slug 覆盖补充；新功能另起简洁英文 slug。',
+        title: '功能的中文显示名（最多 120 字）',
         purpose: '这个功能解决什么问题',
         applicability: '何时适用、哪些情况不适用或不能外推',
         materials: '需要哪些资料，各自承担什么角色',
@@ -923,151 +745,91 @@ export function createLab({ settings }) {
           }],
         },
         checks: [{ id: 'coverage_once', statement: '每条原始记录恰好覆盖一次，可复算且不写死本次数量。' }],
-        note: '给这个保存版本留一句说明（可选）',
+        note: '这次覆盖保存的说明（可选）',
       },
       input_errors: lab.input_errors || [],
     }
   }
 
   /**
-   * AI 通过会话绑定工具提交可复用方法：一实验至多一份资产，每次保存只增版本。
-   * 首次保存决定归入哪个功能框；同实验后续保存沿用原功能。保存即生效，无审批。
+   * AI 保存可复用方法：直接覆盖 `.labs/<function_slug>/` 的方法文件，不保留版本，
+   * 同时把本次运行 work/ 下写过的业务脚本收集到 `<slug>/scripts/<run_id>/`。
    */
   async function saveAssetDraft(agent, args = {}) {
     const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, args.lab)
+    const dir = runtimeDir(ctx, args.lab)
     const lab = readLab(dir)
-    let linked = ''
-    if (lab.asset_id) {
-      try {
-        viewAssetRecord(ctx.root, lab.asset_id)
-        linked = lab.asset_id
-      } catch {
-        linked = ''
+    const provided = String(args.function_slug || '').trim()
+    let slug = provided
+    if (lab.feature_slug) {
+      if (provided && provided !== lab.feature_slug) {
+        throw new Error(`当前会话已保存到功能目录 ${lab.feature_slug}；再次保存请沿用同一个 function_slug，不要另起目录`)
       }
+      slug = lab.feature_slug
     }
-    const receipt = lab.last_submission
-      ? readJson(join(dir, 'submissions', lab.last_submission, 'receipt.json'), null) : null
-    let existingFunction = ''
-    if (linked) {
-      existingFunction = viewAssetRecord(ctx.root, linked).function_id
-      if (args.function_id && String(args.function_id).trim() !== existingFunction) {
-        throw new Error('当前会话已有资产归在另一个功能框下；要继续写它请不要再传其它 function_id')
-      }
-    }
-    const { title, note, lab: _ignore, function_id: functionId, function_name: functionName, ...content } = args
-    const saved = saveAssetRecord(ctx.root, {
-      id: linked || undefined, title, content, author: 'ai', note,
-      ...(linked ? {} : { functionId, functionName }),
+    if (!slug) throw new Error('保存新功能必须传 function_slug：小写英文目录名，例如 bank_match')
+    const { title, note, lab: _ignore, function_slug: _ignoreSlug, ...content } = args
+    const saved = saveFeatureRecord(ctx.root, {
+      slug, title, content, author: 'ai', note,
       source: {
-        lab_id: lab.id, lab_name: lab.name, session_id: lab.session_id || '',
-        submission_id: lab.last_submission || '', receipt_status: receipt?.status || '',
+        run_id: lab.id, session_id: lab.session_id || '',
+        receipt_status: lab.last_receipt?.status || '',
       },
     })
-    if (lab.asset_id !== saved.asset.id) {
-      lab.asset_id = saved.asset.id
-      saveLab(dir, lab)
+    let scripts
+    try {
+      scripts = collectScripts(ctx.root, slug, lab.id, join(dir, 'work'))
+    } catch (error) {
+      scripts = { run_id: lab.id, files: [], count: 0, bytes: 0, error: error?.message || String(error) }
     }
-    return saved
+    lab.feature_slug = slug
+    saveLab(dir, lab)
+    const asset = listFeatureRecords(ctx.root).find((item) => item.slug === slug) || saved.asset
+    return { ok: true, asset, replaced: saved.replaced, scripts }
   }
 
-  /** 实验区人工管理面：功能框 + 其中资产；查看、编辑即生效、停用、旧版另存、删除。 */
+  /** 实验区页面管理面：一份功能目录就是一份方法，不再有资产/功能框两级和版本历史。 */
   async function listAssetLibrary(agent) {
     const ctx = await ctxFor(agent)
-    return { assets: listAssetRecords(ctx.root), functions: listFunctionRecords(ctx.root) }
+    return { assets: listFeatureRecords(ctx.root) }
   }
 
-  /** 定制模式运行时上下文：当前生效功能的 SKILL.md 元数据目录，只有短元数据，不含正文。 */
   async function skillCatalog(agent) {
     const ctx = await ctxFor(agent)
     return renderSkillCatalog(ctx.root)
   }
 
-  async function getAsset(agent, id, { version } = {}) {
+  async function getAsset(agent, slug) {
     const ctx = await ctxFor(agent)
-    return viewAssetRecord(ctx.root, id, { version })
+    return viewFeatureRecord(ctx.root, slug)
   }
 
-  async function saveAssetHuman(agent, { id, title, content, note, function_id: functionId, function_name: functionName } = {}) {
+  async function saveAssetHuman(agent, { slug, title, content, note } = {}) {
     const ctx = await ctxFor(agent)
-    return saveAssetRecord(ctx.root, {
-      id: id || undefined, title, content, author: 'human', note,
-      ...(id ? {} : { functionId, functionName }),
-    })
+    const saved = saveFeatureRecord(ctx.root, { slug, title, content, author: 'human', note })
+    return { ...saved, asset_view: viewFeatureRecord(ctx.root, saved.asset.slug) }
   }
 
-  async function archiveAsset(agent, { id, archived = true } = {}) {
+  async function archiveAsset(agent, { slug, archived = true } = {}) {
     const ctx = await ctxFor(agent)
-    return archiveAssetRecord(ctx.root, id, { archived })
+    return archiveFeature(ctx.root, slug, { archived })
   }
 
-  async function deleteAsset(agent, id) {
+  async function deleteAsset(agent, slug) {
     const ctx = await ctxFor(agent)
-    return deleteAssetRecord(ctx.root, id)
+    return deleteFeature(ctx.root, slug)
   }
 
-  async function restoreAssetVersion(agent, { id, version, note } = {}) {
+  async function downloadAsset(agent, { slug, file } = {}) {
     const ctx = await ctxFor(agent)
-    return restoreVersion(ctx.root, id, { fromVersion: version, note })
-  }
-
-  async function downloadAsset(agent, { id, version, file } = {}) {
-    const ctx = await ctxFor(agent)
-    return assetFilePath(ctx.root, id, { version, file })
-  }
-
-  function fileForDownload(dir, sid, kind) {
-    if (!SUB_RE.test(String(sid || ''))) throw new Error('提交版本号不合法')
-    const sdir = join(dir, 'submissions', sid)
-    if (!existsSync(sdir)) throw new Error('提交版本不存在')
-    if (kind === 'render') {
-      const file = join(dir, 'renders', `${sid}.xlsx`)
-      if (!existsSync(file)) throw new Error('这个版本还没有由程序渲染的工作簿（可能被驳回、待补正或渲染失败）')
-      return { path: file, filename: `${sid}-程序渲染.xlsx`, type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }
-    }
-    if (kind === 'answer') {
-      const file = join(sdir, 'answer.json')
-      if (!existsSync(file)) throw new Error('找不到答案快照')
-      return { path: file, filename: `${sid}-答案.json`, type: 'application/json; charset=utf-8' }
-    }
-    if (kind === 'receipt') {
-      const file = join(sdir, 'receipt.json')
-      if (!existsSync(file)) throw new Error('找不到回执')
-      return { path: file, filename: `${sid}-验收回执.json`, type: 'application/json; charset=utf-8' }
-    }
-    throw new Error('未知下载类型')
-  }
-
-  async function download(agent, { lab: id, submission: sid, kind } = {}) {
-    const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, id)
-    return fileForDownload(dir, sid, kind || 'render')
-  }
-
-  async function fileRaw(agent, id, kind, extra = {}) {
-    const ctx = await ctxFor(agent)
-    const dir = labDir(ctx.root, id)
-    if (kind === 'library-checker') {
-      const file = safeOriginalName(extra.file || '')
-      if (!/^les_[a-z0-9]{8}\.py$/.test(file)) throw new Error('经验检查脚本名不合法')
-      const full = join(ctx.root, 'lessons', file)
-      if (!existsSync(full)) throw new Error('找不到经验检查脚本')
-      return { path: full, filename: file, type: 'text/plain; charset=utf-8' }
-    }
-    if (kind === 'source') {
-      const src = (libraryOf(ctx.root).lessons || []).find((item) => item.checker?.file === extra.file)
-      if (!src) throw new Error('找不到经验检查脚本')
-      return { path: join(ctx.root, 'lessons', src.checker.file), filename: src.checker.file, type: 'text/plain; charset=utf-8' }
-    }
-    return fileForDownload(dir, extra.submission, kind)
+    return assetFilePath(ctx.root, slug, { file })
   }
 
   return {
-    list, create, addSource, registerAcceptance, submit, view, remove, library,
-    promote, deleteLesson, brief, download, fileRaw,
-    findBySession, openForSession, recordInputIssue, includePaths,
-    saveAssetDraft, listAssetLibrary, skillCatalog, getAsset, saveAssetHuman,
-    archiveAsset, deleteAsset, restoreAssetVersion, downloadAsset,
+    openForSession, findBySession, recordInputIssue, addSource, includePaths,
+    registerAcceptance, submit, brief, view, remove, skillCatalog,
+    saveAssetDraft, listAssetLibrary, getAsset, saveAssetHuman,
+    archiveAsset, deleteAsset, downloadAsset,
     _validateAnswer: validateAnswer, _readableCheckResults: readableCheckResults,
   }
 }

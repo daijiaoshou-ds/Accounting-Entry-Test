@@ -1,7 +1,7 @@
 /**
- * 实验区界面离线渲染：工作台只保留「工作区 / 实验区」，实验区按功能框展示；
+ * 实验区界面离线渲染：工作台只保留「工作区 / 实验区」，实验区按“一个功能一个目录”展示；
  * 加号框调用 DSH 的 uiWorkspace.startSession(undefined,{agentPreset:'custom'})；
- * 资产没有审批/采用/草稿状态，只有生效与停用。
+ * 功能只有生效/停用，保存直接覆盖，不留版本。
  * node _dev/tests/test_lab_ui.mjs
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -29,32 +29,35 @@ const check = (ok, message) => { if (!ok) failures.push(message) }
 const visible = (html) => html.replace(/<style[\s\S]*?<\/style>/g, '')
 
 const api = {
-  get: async () => ({ assets: [], functions: [] }), post: async () => ({}),
-  assetDownloadUrl: (id, version, file) => `/download?id=${id}&version=${version}&file=${file}`,
+  get: async () => ({ assets: [] }), post: async () => ({}),
+  assetDownloadUrl: (slug, file) => `/assets/download?slug=${slug}&file=${file}`,
 }
 const homeHtml = renderToStaticMarkup(h(I.ExperimentSpace, { api, onJournal() {}, onStartCustom() {} }))
 const homeText = visible(homeHtml)
 check(homeText.includes('审计工作台') && homeText.includes('实验区') && homeText.includes('工作区')
-  && homeText.includes('新建功能') && homeText.includes('打开定制会话'),
-'实验区首页未渲染两入口、加号框或定制会话提示')
+  && homeText.includes('新建功能') && homeText.includes('打开定制会话')
+  && homeText.includes('一个功能一个目录'),
+'实验区首页未渲染两入口、加号框、一个功能一个目录的说明')
 check(!homeText.includes('功能资产') && !homeText.includes('定制实验') && !homeText.includes('采用')
-  && !homeText.includes('待你') && !homeText.includes('草稿') && !homeText.includes('待确认'),
-'实验区首页仍混入第三个入口或审批/草稿式文案')
-check(homeText.includes('不需要审批') && homeText.includes('相关做法归在同一个功能下'),
-  '实验区没有说明自动归到功能、不需要审批')
+  && !homeText.includes('待你') && !homeText.includes('草稿') && !homeText.includes('待确认')
+  && !homeText.includes('历史版本'),
+'实验区首页仍混入旧资产/审批/版本文案')
+check(I.LabSpace === undefined && I.AssetSpace === undefined && I.LAB_FILTERS === undefined && I.labProgress === undefined,
+  '旧实验/功能资产页与审批式帮助函数仍导出在客户端')
 
 const bankTile = renderToStaticMarkup(h(I.ExperimentFunctionTile, {
-  group: { id: 'fn_1234abcd', title: '银行流水匹配', purpose: '把银行流水与账载逐笔对应。', active_count: 2, archived_count: 1 },
+  group: { slug: 'bank_match', title: '银行流水匹配', status: 'active', table_count: 2, check_count: 1 },
   onOpen() {},
 }))
-check(bankTile.includes('jw-tile') && bankTile.includes('银行流水匹配') && bankTile.includes('2 项资产')
-  && bankTile.includes('jw-chip on'), '功能框未按工作台卡片样式显示功能名与可用资产数')
+check(bankTile.includes('jw-tile') && bankTile.includes('银行流水匹配') && bankTile.includes('生效中 · bank_match')
+  && bankTile.includes('jw-chip on') && !bankTile.includes(' 项资产'), '功能卡未按目录 slug/状态显示')
 const archivedOnly = renderToStaticMarkup(h(I.ExperimentFunctionTile, {
-  group: { id: 'fn_1234abcd', title: '停用的功能', active_count: 0, archived_count: 1 }, onOpen() {},
+  group: { slug: 'old_feature', title: '停用的功能', status: 'archived' },
+  onOpen() {},
 }))
-check(archivedOnly.includes('已停用') && archivedOnly.includes('jw-tile off'), '全部停用的功能框没有停用状态')
+check(archivedOnly.includes('已停用') && archivedOnly.includes('jw-tile off'), '停用的功能卡未显示停用态')
 check(I.experimentIcon('银行流水匹配') === 'bank' && I.experimentIcon('固定资产折旧重算') === 'calculator'
-  && I.experimentIcon('奇怪的新功能') === 'layers', '功能框图标没有按功能语义选择')
+  && I.experimentIcon('奇怪的新功能') === 'layers', '功能卡图标没有按功能语义选择')
 const openingTile = renderToStaticMarkup(h(I.ExperimentAddTile, { opening: true, onStart() {} }))
 check(openingTile.includes('正在打开…') && openingTile.includes('disabled'), '加号框在打开会话时没有防重复点击状态')
 
@@ -96,10 +99,10 @@ if (typeof mainEntry?.component === 'function') {
   '工作台的加号动作没有接到 DSH 的 uiWorkspace.startSession(custom)')
 }
 
-// ── 资产状态只有生效/停用；保存直接生效，没有审批/草稿 ──
+// ── 功能状态只有生效/停用；保存直接覆盖，没有审批/草稿/版本 ──
 check(Object.keys(I.ASSET_STATUS).sort().join(',') === 'active,archived'
   && I.ASSET_STATUS.active[0] === '生效中' && I.ASSET_STATUS.archived[0] === '已停用',
-'资产状态仍包含草稿、待确认或采用')
+'功能状态仍包含草稿、待确认或采用')
 for (const [key, [label]] of Object.entries(I.ASSET_STATUS)) {
   check(renderToStaticMarkup(h(I.AssetStatus, { status: key })).includes(label), `AssetStatus ${key} 未渲染`)
 }
@@ -110,86 +113,63 @@ const sampleContent = {
     columns: [{ key: 'serial_no', label: '流水号', type: 'text', format: '', note: '' }] }] },
   checks: [{ id: 'coverage_once', statement: '每条源记录恰好覆盖一次。' }],
 }
-const form = I.assetFormFromDetail({ id: 'ast_1234abcd', title: '样例', selected: { title: '样例', version: 1, content: sampleContent } })
+const form = I.assetFormFromDetail({ slug: 'bank_match', title: '银行流水匹配', content: sampleContent })
 const editorHtml = visible(renderToStaticMarkup(h(I.AssetEditor, {
   editing: { ...form, note: '' }, setEditing() {}, onSave() {}, onCancel() {}, busy: '',
 })))
-check(editorHtml.includes('修改内容会保存为新的生效版本') && editorHtml.includes('保存为新版本')
-  && editorHtml.includes('立即成为当前生效版本') && editorHtml.includes('旧版本都保留')
-  && !editorHtml.includes('草稿') && !editorHtml.includes('采用') && !editorHtml.includes('人工确认'),
-'编辑端仍要求审批/草稿，或没有说清保存即生效、旧版保留')
+check(editorHtml.includes('编辑功能目录 .labs/bank_match/') && editorHtml.includes('修改内容会直接覆盖当前功能')
+  && editorHtml.includes('保存并覆盖') && editorHtml.includes('不保留旧版本') && editorHtml.includes('scripts/ 不动')
+  && !editorHtml.includes('新版本') && !editorHtml.includes('草稿') && !editorHtml.includes('采用') && !editorHtml.includes('人工确认'),
+'编辑端仍要求审批/草稿或仍说保存为新版本')
 const detailHtml = visible(renderToStaticMarkup(h(I.AssetContentView, { content: sampleContent })))
 check(detailHtml.includes('功能目标') && detailHtml.includes('核对明细') && detailHtml.includes('流水号')
   && detailHtml.includes('coverage_once') && detailHtml.includes('可跨批次复算的机械校验'),
 '方法详情未呈现目标、用户表列或可复算校验')
-const formPayload = I.assetPayloadFromForm({ ...form, title: '人工修订名称' })
-check(formPayload.id === 'ast_1234abcd' && formPayload.title === '人工修订名称'
-  && formPayload.content.checks[0].id === 'coverage_once', '编辑表单转换丢了资产 id / 标题 / 校验')
+const formPayload = I.assetPayloadFromForm({ ...form, title: '人工覆盖名称' })
+check(formPayload.slug === 'bank_match' && formPayload.title === '人工覆盖名称'
+  && formPayload.content.checks[0].id === 'coverage_once' && !('id' in formPayload) && !('version' in formPayload),
+'编辑表单转换丢了 slug / 标题 / 校验，或仍带旧 id/version')
 let formError = ''
 try { I.assetPayloadFromForm({ ...form, presentationText: '{坏 JSON' }) } catch (caught) { formError = caught.message }
 check(formError.includes('合法 JSON'), '呈现规格 JSON 写坏时编辑端未给出明确错误')
 
-// ── 有数据状态的真实组件渲染：功能首页、功能内资产切换、历史版本与停用态 ──
+// ── 有数据状态的真实组件渲染：功能首页、功能目录详情、停用态 ──
 const EXP_STATE_LINES = [
-  "      const [assets, setAssets] = useState([])",
-  "      const [functions, setFunctions] = useState([])",
-  "      const [loading, setLoading] = useState(true)",
-  "      const [functionId, setFunctionId] = useState('')",
-  "      const [assetId, setAssetId] = useState('')",
-  "      const [viewVersion, setViewVersion] = useState('')",
-  "      const [detail, setDetail] = useState(null)",
-  "      const [editing, setEditing] = useState(null)",
+  '      const [features, setFeatures] = useState([])',
+  '      const [loading, setLoading] = useState(true)',
+  "      const [selectedSlug, setSelectedSlug] = useState('')",
+  '      const [detail, setDetail] = useState(null)',
+  '      const [editing, setEditing] = useState(null)',
   "      const [busy, setBusy] = useState('')",
   "      const [error, setError] = useState('')",
   "      const [notice, setNotice] = useState('')",
-  "      const [removeConfirm, setRemoveConfirm] = useState(false)",
-  "      const [opening, setOpening] = useState(false)",
+  '      const [removeConfirm, setRemoveConfirm] = useState(false)',
+  '      const [opening, setOpening] = useState(false)',
 ].join('\n')
 const bankFn = {
-  id: 'fn_1234abcd', title: '银行流水匹配', purpose: '把银行流水与账载逐笔对应。',
-  asset_count: 2, active_count: 2, archived_count: 0,
-  created_at: '2026-12-24T08:00:00.000Z', updated_at: '2026-12-24T09:00:00.000Z',
+  slug: 'bank_match', title: '银行流水匹配', purpose: '把银行流水与账载逐笔对应。', status: 'active', archived: false,
+  table_count: 2, check_count: 1, updated_at: '2026-12-24T09:00:00.000Z',
+  created_at: '2026-12-24T08:00:00.000Z', author: 'ai',
 }
 const otherFn = {
-  id: 'fn_8765dcba', title: '固定资产折旧重算', purpose: '按卡片重算折旧并与账载比较。',
-  asset_count: 1, active_count: 0, archived_count: 1,
-  created_at: '2026-12-24T07:00:00.000Z', updated_at: '2026-12-23T08:00:00.000Z',
+  slug: 'fixed_asset_depreciation', title: '固定资产折旧重算', purpose: '按卡片重算折旧并与账载比较。',
+  status: 'archived', archived: true, table_count: 1, check_count: 1,
+  updated_at: '2026-12-23T08:00:00.000Z', created_at: '2026-12-23T07:00:00.000Z', author: 'ai',
 }
-const bankAssets = [
-  { id: 'ast_aaaa1111', title: '流水逐笔入账核对', function_id: bankFn.id, function_title: bankFn.title,
-    status: 'active', current_version: 2, version_count: 2, table_count: 2, column_count: 7, check_count: 3,
-    updated_at: '2026-12-24T09:00:00.000Z' },
-  { id: 'ast_bbbb2222', title: '同客同额分组核对', function_id: bankFn.id, function_title: bankFn.title,
-    status: 'archived', current_version: 1, version_count: 1, table_count: 1, column_count: 3, check_count: 1,
-    updated_at: '2026-12-24T08:30:00.000Z' },
-  { id: 'ast_cccc3333', title: '折旧重算方法', function_id: otherFn.id, function_title: otherFn.title,
-    status: 'archived', current_version: 1, version_count: 1, table_count: 1, column_count: 3, check_count: 1,
-    updated_at: '2026-12-23T08:00:00.000Z' },
-]
-const seededDetail = (version = 2, archived = false) => ({
-  id: 'ast_aaaa1111', title: '流水逐笔入账核对', function_id: bankFn.id, function_title: bankFn.title,
-  status: archived ? 'archived' : 'active', archived, current_version: 2, version_count: 2,
-  origin: { lab_id: 'lab_3858ba18', lab_name: '银行流水与账载核对' },
-  versions: [
-    { version: 1, author: 'ai', current: false, created_at: '2026-12-24T08:10:00.000Z' },
-    { version: 2, author: 'human', current: true, created_at: '2026-12-24T08:50:00.000Z' },
-  ],
+const seededDetail = (archived = false) => ({
+  ...bankFn, status: archived ? 'archived' : 'active', archived,
+  content: sampleContent, note: '按实测经验覆盖 save。',
   files: ['SKILL.md', 'references/lessons.md', 'assets/presentation.json', 'checks/contracts.json'],
-  selected: {
-    version, author: version === 2 ? 'human' : 'ai', current: version === 2,
-    created_at: version === 2 ? '2026-12-24T08:50:00.000Z' : '2026-12-24T08:10:00.000Z',
-    title: '流水逐笔入账核对', source: { lab_id: 'lab_3858ba18', lab_name: '银行流水与账载核对' },
-    content: sampleContent, note: '',
-  },
+  scripts: [
+    { run_id: 'lab_3858ba18', count: 2, bytes: 1200, files: [{ path: 'check.py', bytes: 600 }, { path: 'build.py', bytes: 600 }] },
+  ],
+  source: { run_id: 'lab_3858ba18', session_id: 'session-x', receipt_status: 'accepted' },
 })
 const seededExperiment = async (state) => {
   const lines = [
-    `      const [assets, setAssets] = useState(${JSON.stringify(state.assets || [])})`,
-    `      const [functions, setFunctions] = useState(${JSON.stringify(state.functions || [])})`,
+    `      const [features, setFeatures] = useState(${JSON.stringify(state.features || [])})`,
     `      const [loading, setLoading] = useState(${JSON.stringify(state.loading ?? false)})`,
-    `      const [functionId, setFunctionId] = useState(${JSON.stringify(state.functionId || '')})`,
-    `      const [assetId, setAssetId] = useState(${JSON.stringify(state.assetId || '')})`,
-    `      const [viewVersion, setViewVersion] = useState(${JSON.stringify(state.viewVersion || '')})`,
+    `      const [selectedSlug, setSelectedSlug] = useState(${JSON.stringify(state.selectedSlug || '')})`,
     `      const [detail, setDetail] = useState(${JSON.stringify(state.detail || null)})`,
     '      const [editing, setEditing] = useState(null)',
     "      const [busy, setBusy] = useState('')",
@@ -215,47 +195,41 @@ const seededExperiment = async (state) => {
   }
 }
 
-const populated = await seededExperiment({ assets: bankAssets, functions: [bankFn, otherFn] })
-check(populated.includes('银行流水匹配') && populated.includes('2 项资产')
+const populated = await seededExperiment({ features: [bankFn, otherFn] })
+check(populated.includes('银行流水匹配') && populated.includes('生效中 · bank_match')
   && populated.includes('固定资产折旧重算') && populated.includes('已停用')
-  && populated.includes('新建功能') && /class="jw-tile[^"]*off/.test(populated),
-'实验区有数据时没有渲染功能框、资产数量、停用态和加号框')
-check(populated.includes('jw-board-count">2<') || populated.includes('jw-board-count">2'),
-  '实验区功能数量显示不对')
+  && populated.includes('新建功能') && /class="jw-tile[^"]*off/.test(populated)
+  && populated.includes('功能 2') && populated.includes('生效 1') && populated.includes('停用 1'),
+'实验区有数据时没有渲染功能目录卡片、状态统计或加号框')
 
 const insideFunction = await seededExperiment({
-  assets: bankAssets, functions: [bankFn, otherFn], functionId: bankFn.id, assetId: 'ast_aaaa1111',
-  detail: seededDetail(2),
+  features: [bankFn, otherFn], selectedSlug: 'bank_match', detail: seededDetail(false),
 })
-check(insideFunction.includes('全部功能') && insideFunction.includes('2 项可用资产')
-  && insideFunction.includes('生效中') && insideFunction.includes('流水逐笔入账核对')
-  && insideFunction.includes('同客同额分组核对') && insideFunction.includes('修改内容')
-  && insideFunction.includes('停用') && insideFunction.includes('删除资产')
-  && insideFunction.includes('当前生效 v2') && insideFunction.includes('v2') && insideFunction.includes('v1'),
-'功能内资产页未呈现面包屑、相关资产列表、生效状态、版本或管理动作')
+check(insideFunction.includes('全部功能') && insideFunction.includes('银行流水匹配')
+  && insideFunction.includes('生效中') && insideFunction.includes('修改内容') && insideFunction.includes('停用')
+  && insideFunction.includes('删除功能') && insideFunction.includes('.labs/bank_match/')
+  && insideFunction.includes('scripts/lab_3858ba18/') && insideFunction.includes('explore') === false
+  && insideFunction.includes('check.py') && insideFunction.includes('build.py')
+  && insideFunction.includes('不保留旧版本') && insideFunction.includes('manifest.json')
+  && insideFunction.includes('references/lessons.md') && insideFunction.includes('checks/contracts.json')
+  && insideFunction.includes('最近保存说明'),
+'功能目录详情未呈现目录名、管理动作、脚本收集或覆盖保存说明')
 check(!insideFunction.includes('采用') && !insideFunction.includes('批准') && !insideFunction.includes('草稿')
-  && !insideFunction.includes('待确认') && !insideFunction.includes('另存为新草稿'),
-'功能内资产页仍出现审批/采用/草稿文案')
-check(insideFunction.includes('具体业务脚本不固化在资产里')
-  && insideFunction.includes('可跨批次复算的机械校验'), '资产页未说明脚本不固化或详情渲染异常')
+  && !insideFunction.includes('待确认') && !insideFunction.includes('另存') && !insideFunction.includes('历史版本'),
+'功能目录详情仍出现审批/采用/草稿/版本历史文案')
+check(insideFunction.includes('具体业务脚本不固化') === false && insideFunction.includes('不保留旧版本')
+  && insideFunction.includes('可跨批次复算的机械校验'), '功能目录详情仍说旧资产口径或详情渲染异常')
 
-const historyView = await seededExperiment({
-  assets: bankAssets, functions: [bankFn, otherFn], functionId: bankFn.id, assetId: 'ast_aaaa1111',
-  viewVersion: '1', detail: seededDetail(1),
-})
-check(historyView.includes('历史版本 v1') && historyView.includes('以 v1 为底另存为新版本')
-  && !historyView.includes('>修改内容<'), '查看旧版本时未区分历史状态或未提供以旧版另存为新生效版本')
 const archivedView = await seededExperiment({
-  assets: bankAssets, functions: [bankFn, otherFn], functionId: bankFn.id, assetId: 'ast_aaaa1111',
-  detail: seededDetail(2, true),
+  features: [bankFn, otherFn], selectedSlug: 'bank_match', detail: seededDetail(true),
 })
 check(archivedView.includes('已停用') && archivedView.includes('重新启用')
-  && !archivedView.includes('修改内容') && !archivedView.includes('另存为新版本'),
-'停用资产仍暴露修改/另存，或没有重新启用入口')
+  && !archivedView.includes('修改内容') && !archivedView.includes('保存并覆盖'),
+'停用功能仍暴露修改入口，或没有重新启用入口')
 
 if (failures.length) {
   console.error(`❌ 实验区界面离线渲染 ${failures.length} 项失败：`)
   failures.forEach((item) => console.error(`   - ${item}`))
   process.exit(1)
 }
-console.log('✅ 实验区界面离线渲染：两入口 / 同款功能框 / 加号调用 uiWorkspace.startSession(custom) / 保存即生效且无审批')
+console.log('✅ 实验区界面离线渲染：两入口 / 一功能一目录 / 无版本无审批 / scripts 展示 / 加号调用 uiWorkspace.startSession(custom)')

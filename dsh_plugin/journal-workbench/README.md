@@ -12,7 +12,7 @@
 
 两半，同一个操作层：
 
-- **agent 侧**：既有工作流由 `journal_load` 按需加载 14 个 `journal_*` 工具（正式工作流 11 个 + 实验区旧入口 3 个）；另有 DSH 第六个模式 **「定制模式」**，在普通新会话里直接工作，五个 `journal_custom_*` 工具自动绑定该会话的定制实验；
+- **agent 侧**：既有工作流由 `journal_load` 按需加载 11 个 `journal_*` 工具；另有 DSH 第六个模式 **「定制模式」**，在普通新会话里直接工作，五个 `journal_custom_*` 工具自动绑定该会话的临时运行区；
 - **人这侧**：会话视图里的「会计分录」页签，选功能、传账、确认字段映射、
   看阶段时间线、在复核表里改几条、跑完在页面上直接看产物表、下载产物。
 
@@ -53,7 +53,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 ## 工具按需加载（省上下文）
 
 插件在 DSH 根工具表里只常驻一个 `journal_load`（与 Excel Use 的 `xl_load` 同一思路），
-**不把 14 个 `journal_*` 的完整 schema 默认注入每个会话**。需要审计能力时调用它，
+**不把 11 个 `journal_*` 的完整 schema 默认注入每个会话**。需要审计能力时调用它，
 它才把对应分组的工具注册进**调用者自己的 agent scope**，别的会话看不见：
 
 | `group` | 加载的工具 | 用在什么时候 |
@@ -61,8 +61,7 @@ plugin_manager install_bundle  target = <本目录绝对路径>
 | `intake` | `journal_intake_brief`、`journal_intake_rescan`、`journal_intake_submit` | AI 上传资料：拿字段组 → 必要时按核实结果修正表头重扫 → 交字段方案 |
 | `review` | `journal_next`、`journal_todos`、`journal_submit`、`journal_report`、`journal_lessons`、`journal_features` | 复核会话看进度/待办、交结论、记经验、汇报 |
 | `workflow` | `journal_features`、`journal_inspect`、`journal_start`、`journal_next`、`journal_todos`、`journal_submit`、`journal_report`、`journal_lessons` | 从读表、起功能一路干到复核汇报（除 intake 外的 8 个） |
-| `lab` | `journal_lab_brief`、`journal_lab_acceptance`、`journal_lab_submit` | 旧实验入口：显式传 `lab` id 的工具面；保留给兼容脚本，定制模式不加载它 |
-| `all`（默认） | 全部 14 个 | 不确定会用到哪组，或自己要在对话里走完整条链 |
+| `all`（默认） | 全部 11 个 | 不确定会用到哪组，或自己要在对话里走完整条链 |
 
 同一会话重复调用或交叉加载不同分组不会重复注册；工具只在当前进程的本会话有效，
 agent 销毁或插件卸载时回收。**重启、新建会话或后续调用报未知工具时，再调一次
@@ -74,80 +73,67 @@ agent 销毁或插件卸载时回收。**重启、新建会话或后续调用报
 `journal_custom_asset` 直接注册进该 agent 的 scope，并在同一 scope 遮掉旧的
 `journal_load`，不需要模型“先加载”。
 
-## 定制模式与定制实验（Custom）
+## 定制模式与临时运行（Custom）
 
 **定制模式**是审计工作台插件声明的第六个 agent preset（id `custom`，紧接 DSH 自带五个模式）：**用户说清目标和材料，AI 针对这一次任务现场定制处理办法，自己定验收，平台留痕、执行并渲染交付**。它不规定固定算法、字段或业务口径。
 
-入口是 DSH 的普通新会话，也可从实验区的「＋ 新建功能」框进入：插件调用 DSH 的 `uiWorkspace.startSession(undefined, { agentPreset: 'custom' })` 打开空白会话并预选「定制模式」，再把资料、目标直接交给 AI。用户不用先来工作台填表或上传，也不用复制提示词。审计工作台前端只有**工作区 / 实验区**两个入口；实验区按功能框展示自建方法资产，不是审批队列。底层运行记录、回执与交付件仍留档追溯。定制实验独立于正式工作区：不读 `task.json`、不要求资料类型/映射、不进 `journal_features`，不改变既有功能的门槛与口径。进入定制模式的 Agent 会在自己的运行时上下文自动收到实验区已有功能的 `SKILL.md` 元数据目录（只含 `name`、`version`、`description`），不必先调工具才知道已经定制过哪些功能；其他 Agent preset 不注册这条上下文。
+入口是 DSH 的普通新会话，也可从实验区的「＋ 新建功能」框进入：插件调用 DSH 的 `uiWorkspace.startSession(undefined, { agentPreset: 'custom' })` 打开空白会话并预选「定制模式」，再把资料、目标直接交给 AI。用户不用先来工作台填表或上传，也不用复制提示词。审计工作台前端只有**工作区 / 实验区**两个入口；实验区按功能目录展示自建方法，不是审批队列。定制运行独立于正式工作区：不读 `task.json`、不要求资料类型/映射、不进 `journal_features`，不改变既有功能的门槛与口径；运行时的原件副本只在临时区，不写入正式工作区。进入定制模式的 Agent 会在自己的运行时上下文自动收到实验区已有功能的 `SKILL.md` 元数据（`slug`、`name`、`description`），不必先调工具才知道已经定制过哪些功能；其他 Agent preset 不注册这条上下文。
 
 模式自带什么、由谁负责：
 
 | 层 | 内容 |
 |---|---|
-| preset 自带 | 中文编号规则的角色提示词：说明目标导向、已有功能元数据怎么看、工具与语言习惯（跟随用户语言；工具名、字段名、状态码保持英文）、资料/验收/交付边界及回执后沉淀协议；只在本 preset 作用域生效。常驻实干工具白名单：文件读写/修改/搜索、shell（Windows 为 PowerShell，其他平台为 Bash）、向用户提问、待办、时间上下文与上下文压缩；不含固定审计流程、正式复核工具，也不照搬标准模式的计划模式、子代理、web、DSH skill、goal/schedule、present/document、Cordis 与插件管理工具 |
-| Host 按会话注入 | agent 以 `custom` 预设创建或重组时，把五个 `journal_custom_*` 工具挂进该 agent；同时只在该 agent 的 `systemPrompt` 作用域注册实验区已有功能的 `SKILL.md` 元数据运行时上下文。标准、聊天、PTC、极简、Cordis 等其他 preset 的会话既看不到工具，也不注册、不接收元数据上下文。工具不接受模型传 `lab` id，Host 只按当前会话绑定找实验，避免写错账 |
-| AI 执行 | 看原件、决定读表/清洗/算法、在专属 `work/` 写脚本与机器答案；正式提交前自定验收标准；被驳回按回执修正实质答案；取得成功回执（`accepted`／`accepted_with_warnings`／`needs_review`）后必须把可迁移方法保存为功能资产并选对功能框 |
-| 平台执行 | 首条任务消息进来即建实验并绑定；原生附件按原始字节收档；冻结验收；运行检查脚本；原件哈希复核；给回执；从答案程序渲染 xlsx；AI 保存资产后自动建框/归并、立即生效并进入后续 brief；版本只增 |
-| 人可选做 | 到实验区点功能框查看资产内容与历史版本；需要时修订（直接生效）、以旧版另存、停用/重新启用或删除。目前**不设人工审批/采用闸门**；`review` 只是不能机械验证部分的局限记录，不挡交付或资产自动入库。是否把成熟做法提升为正式工作区固定功能是以后的事 |
+| preset 自带 | 中文编号规则的角色提示词：说明目标导向、已有功能元数据怎么看、工具与语言习惯（跟随用户语言；工具名、字段名、状态码保持英文）、资料/验收/交付边界及回执后覆盖保存协议；只在本 preset 作用域生效。常驻实干工具白名单：文件读写/修改/搜索、shell（Windows 为 PowerShell，其他平台为 Bash）、向用户提问、待办、时间上下文与上下文压缩；不含固定审计流程、正式复核工具，也不照搬标准模式的计划模式、子代理、web、DSH skill、goal/schedule、present/document、Cordis 与插件管理工具 |
+| Host 按会话注入 | agent 以 `custom` 预设创建或重组时，把五个 `journal_custom_*` 工具挂进该 agent；同时只在该 agent 的 `systemPrompt` 作用域注册实验区已有功能的 `SKILL.md` 元数据运行时上下文。标准、聊天、PTC、极简、Cordis 等其他 preset 的会话既看不到工具，也不注册、不接收元数据上下文。工具不接受模型传运行 id，Host 只按当前会话绑定找临时运行区，避免写错运行 |
+| AI 执行 | 看原件、决定读表/清洗/算法、在本次运行的 `work/` 写脚本与机器答案；正式提交前自定验收标准；被驳回按回执修正实质答案；取得成功回执（`accepted`／`accepted_with_warnings`／`needs_review`）后必须把可迁移方法保存到功能目录 `.labs/<function_slug>/` |
+| 平台执行 | 首条任务消息进来即建临时运行区并绑定；原生附件/明确给出的本机路径资料按原始字节放临时只读副本；冻结验收；运行检查脚本；原件哈希复核；给回执；从答案程序渲染 xlsx 到独立交付目录；AI 保存功能时覆盖同一功能目录、立即生效，并把本次 `work/` 下的业务脚本收集到该功能的 `scripts/<run_id>/` |
+| 人可选做 | 到实验区点功能卡查看当前方法、修改内容（直接覆盖）、停用/重新启用、删除（整个功能目录含脚本）。目前**不设人工审批/采用/版本历史**；`review` 只是不能机械验证部分的局限记录，不挡交付或方法覆盖保存。是否把成熟做法提升为正式工作区固定功能是以后的事 |
 
 **提示词语言与工具边界**：定制模式系统提示词保留中文作为唯一主语言，按“工作原则 / 资料与验收 / 回执之后 / 收尾”编号写短规则；不整段翻译成英文，也不中英各写一份。模型能力主要取决于目标、约束和工具 schema 是否清楚，而不是提示词语种；中文能原样保留序时账、银行流水、凭证等业务口径，工具名、字段名、状态码仍与真实 schema 的英文一致。标准模式英文 persona 只有一句，是因为大量行为由 DSH 内置工具插件承担；定制模式的平台协议 DSH 不提供，必须在我们自己的提示词里讲清。工具采用“通用实干白名单 + 5 个 `journal_custom_*`”，不是只留 5 个（否则 AI 无法读原件、写脚本或生成答案 JSON），也不是照搬标准模式全部工具（会额外引入与审计无关的上下文和动作面）。只有真实任务出现长时命令需要时，才考虑按需增加 `tool-jobs` 等单项工具。
 
 交互与落盘规则：
 
-1. Host 监听 `agent/created`、`tools/change` 与 `agent-preset/selected`：DSH 新会话先用默认预设创建空白 Agent，用户在输入框选「定制模式」时只重组 composition、不重发 `agent/created`，所以要按实时 composition 补挂；切回标准模式、Agent 销毁或插件卸载时对应卸下。preset 为 `custom` 的 Agent 得到五个专属工具，在自己的 `agent/pre-step` 上接管输入，并在自己的 `agent.ctx.systemPrompt.context` 注册元数据目录。其他 preset 不执行这些注册。首个真实用户回合进入模型前，平台从用户正文取目标原文与自动短名，建一条 `origin=custom`、`status=in_progress` 的实验并写入 `session_id`。即使 AI 之后忘了调用工具，这次工作也已经在账上。
-2. DSH 的原生文件附件与图片附件由 Host 从附件服务读原始字节存入 `sources/`，记录 DSH `attachment_id`、消息 id 与原件哈希；同一附件重放幂等，同名不同文件自动加序号不覆盖。后续回合补传的资料仍归同一实验。用户只给了本机路径时，AI 用 `journal_custom_include` 交由 Host 逐个复制留档，逐条返回入档或失败原因；重复的同路径同字节幂等。
-3. 附件读取失败、空文件、超限等在实验账本留 `input_errors`，不吞掉实验也不让 AI 以为资料已留存；`brief` 和页面都显示。没有可自动留存的附件时，实验仍存在，页面注明“没有可自动留存的附件”，由 AI 根据路径用 `journal_custom_include` 补收或告诉用户缺什么。
-4. 验收定义登记前可补资料；登记后 `acceptance_version` 与原件快照锁定，再传附件不会改输入，只在 `input_errors` 留拒收原因。一次会话只有一份实验，一份实验只有一个绑定会话；不同会话的工具互不可见，拿别会话的 Agent 调绑定工具会被拒绝。
-5. AI 正式交答案必须走 `journal_custom_submit`；最终交付件由平台程序渲染，不靠 AI 自报“完成”。AI 的普通对话是执行界面，实验区不展示待办式审批列表；底层运行账本、回执与交付件仍留档。前端不再有目标/名称表单、文件上传、复制提示词或逐条人工确认/采用按钮。`accepted` 与 `needs_review` 只描述 AI 自拟验收的结果，不是人工结论，也不挡方法资产自动归框。
-6. 取得成功回执（`accepted`／`accepted_with_warnings`／`needs_review`）后**必须**调用 `journal_custom_asset` 保存可复用方法：只提炼可迁移的目标/所需资料、流程与门槛、经验（含条件与反例）、呈现表字段规格和可跨批次复算的机械校验；不把本次行号、笔数、金额、命中结果或业务脚本写死进资产。方法保存即生效，自动出现在实验区对应功能框下，不需要人工审批。每次保存的版本都派生一份 `SKILL.md`，顶部带 YAML 元数据层（`name`／`version`／`description`），且脚本不固化进资产。工具支持 `function_id`（归入 `brief.experiment_functions` 中已有的同类功能）或 `function_name`（新建功能框的简洁显示名，不传用 `title`；同名功能自动归并）；同一实验再次保存只给原资产增版，不改归组，旧版保留。删除资产不删运行记录，删除实验也不删已写入的资产。
+1. Host 监听 `agent/created`、`tools/change` 与 `agent-preset/selected`：DSH 新会话先用默认预设创建空白 Agent，用户在输入框选「定制模式」时只重组 composition、不重发 `agent/created`，所以要按实时 composition 补挂；切回标准模式、Agent 销毁或插件卸载时对应卸下。preset 为 `custom` 的 Agent 得到五个专属工具，在自己的 `agent/pre-step` 上接管输入，并在自己的 `agent.ctx.systemPrompt.context` 注册元数据目录。其他 preset 不执行这些注册。首个真实用户回合进入模型前，平台从用户正文取目标原文与自动短名，在系统临时运行区建立本次运行并写入 `session_id`；不写入 `.labs` 的长期账本。即使 AI 之后忘了调用工具，这次运行也已经有临时工作目录。
+2. DSH 的原生文件附件与图片附件由 Host 从附件服务读原始字节存入本次运行的临时 `sources/files/`，记录 DSH `attachment_id`、消息 id 与原件哈希；同一附件重放幂等，同名不同文件自动加序号不覆盖。后续回合补传的资料仍归同一运行。用户只给了本机路径时，AI 用 `journal_custom_include` 交由 Host 逐个复制到临时原件区，逐条返回入档或失败原因；重复的同路径同字节幂等。临时原件副本不是长期证据档案。
+3. 附件读取失败、空文件、超限等在临时运行状态留 `input_errors`，不吞掉运行也不让 AI 以为资料已留存；`brief` 可见。
+4. 验收定义登记前可补资料；登记后 `acceptance_frozen` 与临时原件副本锁定，再传附件不会改输入，只在 `input_errors` 留拒收原因。一次会话只有一份临时运行，不同会话的工具互不可见，拿别会话的 Agent 调绑定工具会被拒绝。
+5. AI 正式交答案必须走 `journal_custom_submit`；最终交付件由平台程序渲染，不靠 AI 自报“完成”。AI 的普通对话是执行界面，实验区不展示待办式审批列表；`accepted` 与 `needs_review` 只描述 AI 自拟验收的结果，不是人工结论，也不挡方法保存。
+6. 取得成功回执（`accepted`／`accepted_with_warnings`／`needs_review`）后**必须**调用 `journal_custom_asset` 保存可复用方法：只提炼可迁移的目标/所需资料、流程与门槛、经验（含条件与反例）、呈现表字段规格和可跨批次复算的机械校验；不把本次行号、笔数、金额、命中结果或业务脚本写死进方法。保存时传 `function_slug`（小写英文目录名，如 `bank_match`）和中文 `title`：同类任务沿用已有功能的 slug 直接覆盖；新功能另起简洁 slug。保存即生效、自动出现在实验区，不需要人工审批；同时把本次 `work/` 下 AI 写的业务脚本（`.py/.sql/.js/.mjs/.sh/.ps1`）收集到该功能 `scripts/<run_id>/`，答案、临时数据和缓存不收集。
 
-数据持久事实都在 `_storage_jobs/.labs/<lab_id>/`（可用 `jobsDir` 配置根目录）：
-
-```text
-lab.json                          # 名称、目标原文、状态、origin、session_id、提交索引、input_errors
-sources/files/src_0001__原件名    # 原生附件/本机路径文件，原始字节只增不改；验收登记后锁快照
-work/                             # AI 的自由工作目录：脚本、草稿、机器答案
-acceptance/a0001/contract.json    # AI 自拟的验收定义：准则、方法、严重级别
-acceptance/a0001/checker.py       # 自动验收脚本的冻结快照（有 check 准则时）
-submissions/s0001/answer.json     # 当次机器答案原文快照（不是 xlsx）
-submissions/s0001/inputs.json     # 原件哈希、答案哈希、当次 work 脚本/说明快照
-submissions/s0001/receipt.json    # 逐条验收回执、定位样本
-renders/s0001.xlsx                # 平台程序从答案生成的可丢弃工作簿
-```
-
-方法资产持久在 `_storage_jobs/.labs/assets/<asset_id>/`；实验区功能框不另存一份资产目录，而是按资产元数据里的 `function_id` / `function_title` 归组派生：
+存储（`.labs` 只长期保留功能目录；运行中临时文件在系统临时区）：
 
 ```text
-asset.json                        # 所属功能框、当前生效版本 current_version、停用状态、来源实验
-versions/v0001/manifest.json      # 不可变版本：作者 ai/human、说明、完整方法内容
-versions/v0001/SKILL.md           # YAML 元数据层（name/version/description）+ 方法正文
-versions/v0001/references/lessons.md
-versions/v0001/assets/presentation.json   # 给用户的表、列顺序、显示名、类型、格式
-versions/v0001/checks/contracts.json      # 可机械复算的约束，不写死当次数量/结果
+_storage_jobs/.labs/
+  bank_match/                      # 一个功能一个目录，目录名 = function_slug
+    manifest.json                  # 唯一结构化事实源：标题、目标、流程、呈现、校验；不存版本号
+    SKILL.md                       # YAML 元数据层（name/description）+ 方法正文
+    references/lessons.md          # 判断经验、条件、反例
+    assets/presentation.json       # 给用户的表、列顺序、显示名、类型、格式
+    checks/contracts.json          # 可机械复算的约束，不写死当次数量/结果
+    scripts/
+      lab_3858ba18/                # 一次运行 work/ 下收集到的业务脚本
+        check.py
+        build_answer.py
+        ...
 ```
 
-一次定制任务的工作流：
-
-1. 用户在 DSH 新会话选「定制模式」（或点实验区「＋ 新建功能」），传资料、说目标；进入模型前，Agent 的运行时上下文已经自动列出实验区已有功能的 `SKILL.md` 元数据（按功能框分组，只含 `name`、`version`、`description`）。平台自动建账并绑定，AI 据此判断是否已有同类功能，避免重复定制；再调用 `journal_custom_brief` 拿原件绝对路径、专属 `work/` 目录、当前状态、已有功能框的 `function_id`（`experiment_functions`）、完整生效方法正文（`method_assets`）和可能的 `input_errors`。需要补收本机路径时用 `journal_custom_include`。
-2. **AI 制定验收**：`journal_custom_acceptance` 提交可阅读的准则。能自动验证的 `method=check`，由 AI 写 `work/` 下 Python 检查脚本；不能机器验证的 `method=review` 如实记为局限，不冒充通过，也不充当人工审批闸门。平台只负责冻结、执行、留痕，不预置任何业务校验规则。验收定义登记后不可修改或放宽，要换口径只能新建实验。
-3. **AI 交机器答案**：答案 JSON 至少含 `title`、`summary`，可带 `findings` / `assumptions` / `limitations` 与 `tables`（每表 `columns:[{key,label,type}]`、`rows:[对象]`，每行显式含所有列 key）。`journal_custom_submit` 写 `work/` 下答案路径；平台快照答案与当时的 `work/` 小脚本、复核原件哈希、运行冻结检查脚本。
-4. 检查脚本只用标准库/已装包读 `LAB_ANSWER_PATH`（本次答案快照），向 `LAB_CHECK_RESULT` 写 `{"results":{"准则id":{"ok":true,"detail":"…","samples":[]}}}`；环境另有 `LAB_LAB_DIR`、`LAB_WORK_DIR`、`LAB_ACCEPTANCE_DIR`、`LAB_SOURCE_DIR`、`LAB_SNAPSHOT_DIR`。脚本不可改答案或原件，超时/异常/漏交准则都成为阻断项。
-5. 回执 `status`：`accepted`（全部通过）；`accepted_with_warnings`（阻断项通过，仅 warning 级准则未过）；`needs_review`（无阻断，但有 review 局限记录，不是等待人工审批）；`rejected`（结构错误、阻断项失败、验收脚本异常、原件被改）；`render_failed`（平台渲染器自身失败）。被驳回也保留版本与定位回执，回执直接返回原定制会话；AI 可修正答案重交为新版本。
-6. 非 `rejected` 时，平台用 `src/lab_render.py`（openpyxl）从答案自动生成「概览 + 各数据表」工作簿；字体、列宽、冻结窗格、数字格式都由程序负责。答案与交付件分开，旧快照不被新答案覆盖。
-7. 旧单条验收经验库仅保留后端兼容：`/lab/promote` 仍可把**曾在真实回执中 `outcome=pass`** 的单个准则写入 `.labs/library.json`，`/lab/lesson-delete` 可删除；已有条目在定制 `brief.acceptance_library` 中继续返回。前端不再展示「沉淀为经验」入口，可复用方法统一走功能资产。
-8. **自动生效、无需审批**：AI 的第一次保存自动创建一个 `fn_` 功能框；同名功能自动归到同一个框，也可用 `brief.experiment_functions` 里的 `function_id` 显式归入。相关任务的资产可以是同一个功能框下的多份资产；同一实验再次写只给原资产增版本。没有草稿批准、采用或确认动作：未停用资产的 `current_version` 就是生效版本并进入后续 `brief.method_assets`。人为修订或从旧版另存也直接生成新的生效版本，旧快照不动；`asset.json` 里旧数据遗留的 `confirmed_version` 等字段被忽略，不阻断也不参与生效判断。
-9. **实验区前端**：工作台页头只有「工作区 / 实验区」。实验区首页按固定功能卡同款样式显示功能框；点功能框进入该功能的资产页，可查看各版本方法内容、导出四个派生文件、修订（保存即生效）、以旧版另存、停用/重新启用、二次确认永久删除；同一功能有多份资产时列出切换。停用资产不进入 brief 但保留历史；删除最后一份资产时功能框自然消失。「＋ 新建功能」框调用 DSH 客户端的 `uiWorkspace.startSession(undefined, { agentPreset: 'custom' })` 打开空白会话并预选定制模式；AI 做成并保存之前不会预先占一个空框。
+- **一个功能一份文件夹**：不再有 `assets/<asset_id>/versions/vNNNN/`、`asset.json`、当前生效版本或历史版本；顶层 `.labs` 只摆功能目录。不存在代码会把 `assets/`、`lessons/`、`lab_*` 或 `library.json` 当作功能读取。
+- **保存直接覆盖**：同一 `function_slug` 再次保存——无论 AI 工具还是实验区人工修改——直接覆盖 `manifest.json`、`SKILL.md`、`references/lessons.md`、`assets/presentation.json`、`checks/contracts.json`，立即生效，不保留旧版；`scripts/` 保持不动。
+- **不绑定实验 id**：不同会话只要做同一个功能，就读写同一份 `<slug>/` 功能目录；功能自身不挂任何实验。脚本仍按运行 id 分开放：同一运行再保存覆盖 `scripts/<run_id>/` 下该运行的脚本，不同会话/运行的脚本各自保留，互不覆盖。
+- **停用与删除**：停用只把 `manifest.json` 的 `archived` 置真，目录、方法和脚本都保留；停用功能不进上下文目录、不进 `brief`、拒绝覆盖，重新启用即恢复。删除功能永久删除整个 `<slug>/` 目录（含 SKILL.md、经验、呈现/校验文件和 `scripts/`），不可恢复。
+- **临时运行区**：默认在系统临时目录 `dsh-journal-workbench/<工作区哈希>/lab_xxxxxxxx/`，包含 `lab.json`（本次运行目标/来源/最近回执等临时状态）、`sources/files/` 原件只读副本、`work/` AI 工作目录、`acceptance/contract.json` + `checker.py`、`current-answer.json` 当前答案副本、`check-output.json` / `render-meta.json`。它们只服务本次会话运行，不是长期档案，不写进 `.labs`，也不会形成 `submissions/s0001/` 或 `submissions/.../work/` 目录。
+- **交付件**：验收得到 `accepted`、`accepted_with_warnings` 或 `needs_review` 后，程序用 `src/lab_render.py`（openpyxl）从当前答案生成工作簿，写到 `_storage_jobs/deliverables/<run_id>.xlsx`，回执带绝对路径 `render.path`。同一运行重交成功会覆盖这份交付件；`rejected` 不更新交付件；`render_failed` 表示平台渲染器自身失败，不留半成品。
+- `_storage_jobs/`（含 `.labs` 与 `deliverables`）是被 gitignore 的本地运行目录；原件副本、答案、交付件都可能是敏感明文，分享/备份时注意范围。
 
 **`SKILL.md` 元数据层与已有功能注入（仅定制模式）**：
 
-- 每个资产版本的 `SKILL.md` 以 YAML frontmatter 开头，字段只有三个：`name`（方法名，来自该版资产标题，压成单行）、`version`（该版版本号，整数）、`description`（该版 `purpose` 压成单行的短摘要，最多 200 字，超出以 `…` 截断）。正文才是方法内容；元数据层不重复流程、经验、呈现表或校验。
-- Host 的 `activeSkillGroups`／`renderSkillCatalog` 从**未停用资产当前 `current_version` 的 manifest** 按同一规则派生目录，按实验区功能框归组（同一功能框可列多份相关方法的元数据）。它只读元数据，不把完整方法正文、`workflow`、`lessons`、呈现规格、校验、脚本或 function id 塞进上下文。升级前的资产即使 `asset.json` 没有功能字段、旧 `SKILL.md` 没有 frontmatter，也能从 manifest 自动派生并归框；不重写历史快照。
-- 注入点是 `agent.ctx.systemPrompt.context({ name: 'journal:experiment-skill-metadata', order: 300, required: true, interpolate: false, text })`，只在该 Agent 以 `custom` 预设挂载时注册。DSH 把它作为带来源的运行时上下文（模型看到的系统提醒快照）；因 `required: true`，即使关闭可选 runtime context 它也保留。它不注册成 DSH 全局 skill、不改任何其他 preset 的提示词或工具表。
-- 每次 `agent/pre-step` 进入模型步前刷新当前生效目录；新保存、修订、旧版另存、停用、重新启用或删除资产，从下一次模型请求开始反映。内容没变时 DSH 不重复发快照，变了则由其 `RuntimeContextProjection` 追加替换说明，旧快照不再生效。全部停用或删除后目录为空，不再注入旧功能名。
-- 同一仓库的多个 `custom` 会话各自在自己的 Agent 作用域注册，但读同一份实验区目录，所以新会话能看到其他会话已经做成的功能。切回标准或其他预设、Agent 销毁、插件卸载时，上下文注册随工具一起释放；其他五个内置模式从未注册，也不在主 prompt 中插入这些元数据。`journal_custom_brief` 仍用于按需取完整方法与 `function_id`，不是发现已有功能的唯一入口。
+- 每个功能的 `SKILL.md` 顶部是 YAML frontmatter，只含 `name`（功能中文显示名，压单行，最多 120 字）与 `description`（目标 `purpose` 压单行短摘要，最多 200 字，超出以 `…` 截断）；没有 `version`。正文才是完整方法内容。
+- Host 的 `activeSkillGroups`／`renderSkillCatalog` 从未停用功能的 `manifest.json` 派生目录；上下文里每条只列 `slug`（目录名）、`name`、`description`，不塞正文、`workflow`、`lessons`、呈现规格、校验、脚本或内部 id。
+- 注入点是 `agent.ctx.systemPrompt.context({ name: 'journal:experiment-skill-metadata', order: 300, required: true, interpolate: false, text })`，只在该 Agent 以 `custom` 预设挂载时注册。DSH 把它作为带来源的运行时上下文；因 `required: true`，即使关闭可选 runtime context 它也保留。它不注册成 DSH 全局 skill、不改任何其他 preset 的提示词或工具表。
+- 每次 `agent/pre-step` 进入模型步前刷新当前生效目录；保存覆盖、停用、重新启用、删除功能后，从下一次模型请求开始反映。内容没变时 DSH 不重复发快照，变了则由其 `RuntimeContextProjection` 追加替换说明，旧快照不再生效。全部停用或删除后目录为空，不再注入旧功能名。
+- 同一仓库的多个 `custom` 会话各自在自己的 Agent 作用域注册，但读同一份实验区功能目录，所以新会话能看到其他会话已经做成的功能、覆盖更新同一个功能。切回标准或其他预设、Agent 销毁、插件卸载时，上下文注册随工具一起释放；其他五个内置模式从未注册，也不在主 prompt 中插入这些元数据。`journal_custom_brief` 仍用于按需取完整方法与 `function_slug`，不是发现已有功能的唯一入口。
 
 模式的系统提示词只规定目标导向的角色、边界与验收协议，不规定 AI 用什么工具、怎样清洗或算法。插件不接模型 API；推理由使用当前 DSH 会话所选模型的正常 agent 完成。验收脚本与普通 agent 的 shell 一样以本机用户权限运行，这是实验区能力，不是对抗恶意代码的生产隔离保证；`accepted` 也只表示满足 AI 自拟且当时实际执行的验收，不代表审计结论经人工确认。
-
 
 ## 配置（都可省）
 
@@ -315,15 +301,14 @@ versions/v0001/checks/contracts.json      # 可机械复算的约束，不写死
 | POST | `/plugin/journal/decide` | 交结论 / 弃权 |
 | POST | `/plugin/journal/resume` | 失败/中止后重试 |
 | POST | `/plugin/journal/stop` | 中止：先杀进程、再写 `aborted` |
-| GET/POST | `/plugin/journal/lab/*` | 定制实验：`/lab/list`、`/lab/view`、`/lab/library`、`/lab/download` 只读看账与取件；`/lab/delete` 删实验。`/lab/promote`、`/lab/lesson-delete` 仅保留旧单条验收经验库的后端兼容，前端不再调用；`/lab/create`、`/lab/upload` 仅为旧页面草稿和脚本保留兼容，不是定制模式的入口 |
-| GET/POST | `/plugin/journal/assets/*` | 实验区方法资产：`GET /assets/list` 同时返回 `assets` 与按功能归组的 `functions`；`/assets/view`、`/assets/download` 看版本/导出派生文件。`POST /assets/save`（保存即生效，新资产自动建框/归并）、`/assets/archive`（停用/重新启用）、`/assets/restore`（旧版另存为新生效版本）、`/assets/delete` 永久删除。没有 `/assets/confirm` 审批接口。AI 只经会话绑定工具写，不能删除或停用 |
+| GET/POST | `/plugin/journal/assets/*` | 实验区功能目录：`GET /assets/list` 返回全部功能摘要（`assets`，按更新时间倒序，每项有 `slug`、`title`、`status` 等）；`GET /assets/view?slug=` 看当前方法、`files` 与已收集脚本 `scripts`；`GET /assets/download?slug=&file=` 导出四个派生文件之一（白名单 `SKILL.md`／`references/lessons.md`／`assets/presentation.json`／`checks/contracts.json`）。`POST /assets/save` 按 `slug` 直接覆盖方法（人工修改也立即生效）、`/assets/archive` 停用/重新启用、`/assets/delete` 永久删除整个功能目录（含 `scripts/`）。无 `/lab/*`、无 `/assets/confirm`、无 `/assets/restore` 等旧接口；AI 只经会话绑定工具写，不能删除或停用 |
 
 只读接口不强制 `sid`：侧栏那条入口没有会话，插件按 `repoRoot` 或当前工作目录找项目；
 从对话页签进来时带 `sid`，既能按会话目录找项目，也让 agent 侧的"叫醒"知道该叫谁。
 
 ## 工具
 
-`journal_load` 加载后的 14 个工具（分组见上表，`journal_intake_*` 详见下面 AI 上传说明）：
+`journal_load` 加载后的 11 个工具（分组见上表，`journal_intake_*` 详见下面 AI 上传说明）：
 
 | 工具 | 什么时候用 |
 |---|---|
@@ -335,19 +320,16 @@ versions/v0001/checks/contracts.json      # 可机械复算的约束，不写死
 | `journal_submit` | 交一批结论（或 `waive` 不改），然后后台继续 |
 | `journal_report` | 结果摘要（清洗/现金流：改判 / 确认 / 弃权 / 未复核；entry_test：误报 / 保留 / 疑似 / 未复核）+ 产物路径 |
 | `journal_lessons` | 把这次复核的"怎么判"追加进 `_storage_jobs/.lessons/<功能>.md`（会话没有文件工具时也能写） |
-| `journal_lab_brief` | 实验区只读入口：原件绝对路径、工作目录、机器答案格式、冻结验收、最近回执、人工沉淀的验收原则 |
-| `journal_lab_acceptance` | AI 自定本次验收准则并冻结；`check` 配 `work/` 下 Python 检查脚本，`review` 如实记为无法机械验证的局限，不冒充通过也不当审批闸门；登记后不可改 |
-| `journal_lab_submit` | 交 `work/` 下的答案 JSON；平台快照、跑验收、返回逐条回执，通过后程序渲染 Excel（AI 不交 xlsx） |
 
-定制模式的五个会话绑定工具（由 Host 直接挂进 `custom` 预设的 agent scope，不在 `journal_load` 的 14 个里；参数均不传 `lab` id）：
+定制模式的五个会话绑定工具（由 Host 直接挂进 `custom` 预设的 agent scope，不在 `journal_load` 的 11 个里；参数均不传运行 id）：
 
 | 工具 | 什么时候用 |
 |---|---|
-| `journal_custom_brief` | 只读入口：按当前会话绑定返回实验目标、原件绝对路径与哈希、专属工作目录、答案格式、冻结验收、最近回执、`method_assets`（所有未停用资产的当前生效版本全文）、`experiment_functions`（已有功能框及 `function_id`）、旧经验库条目（若有）和 `input_errors`。已有功能的短元数据另行自动注入定制模式上下文，不必等到调用它才看见 |
-| `journal_custom_acceptance` | AI 为这次任务自定验收准则并冻结；`check` 需 `work/` 下 Python 检查脚本，`review` 如实记为无法机械验证的局限，不冒充通过也不当审批闸门；验收定义只此一版，不覆盖不放宽 |
-| `journal_custom_submit` | 交 `work/` 下答案 JSON；平台执行冻结检查、原件哈希复核、返回逐条回执；`accepted`／`accepted_with_warnings`／`needs_review` 时程序渲染 Excel，`rejected` 可修正答案重交，`render_failed` 是平台渲染器自身失败；新版本只增不改旧快照 |
-| `journal_custom_include` | 把用户在会话里明确提供的本机文件路径复制进原件区，逐条返回入档/已存在/失败及哈希；只收用户提到的资料，不代替原生附件自动留存，不用于扫描无关文件 |
-| `journal_custom_asset` | 取得成功回执（`accepted`／`accepted_with_warnings`／`needs_review`）后必须调用：把可迁移方法提交为功能资产（目标/适用边界/所需资料、流程、经验、用户表列呈现规格、机械校验）。只写方法，不固化本次行号/数量/金额/答案或业务脚本；保存即生效、派生带 `name`/`version`/`description` 元数据的 `SKILL.md`，归入 `function_id` 指定或 `function_name`/同名对应的功能框，未给框名时用 `title`；不用人工确认，同实验再写只给原资产增版 |
+| `journal_custom_brief` | 只读入口：按当前会话绑定返回本次运行临时区的原件绝对路径与哈希、专属临时 `work/` 目录、答案格式、冻结验收、最近回执、`method_assets`（所有未停用功能的完整方法全文，带 `slug`）、`experiment_functions`（现有功能目录的 `slug`/`title`/`status`/`purpose`）和 `input_errors`。已有功能的短元数据另行自动注入定制模式上下文，不必等到调用它才看见 |
+| `journal_custom_acceptance` | AI 为这次任务自定验收准则并冻结到临时运行区；`check` 需 `work/` 下 Python 检查脚本，`review` 如实记为无法机械验证的局限，不冒充通过也不当审批闸门；验收定义只此一版，不覆盖不放宽 |
+| `journal_custom_submit` | 交 `work/` 下答案 JSON；平台结构校验、原件临时副本哈希复核、运行冻结检查、返回逐条回执；`accepted`／`accepted_with_warnings`／`needs_review` 时程序渲染到独立交付目录并在回执 `render.path` 给绝对路径；`rejected` 可修正答案重交，`render_failed` 是平台渲染器自身失败；同一运行重交覆盖当前临时答案和本运行交付件，不保留提交历史 |
+| `journal_custom_include` | 把用户在会话里明确提供的本机文件路径复制进本次运行的临时原件区，逐条返回入档/已存在/失败及哈希；只收用户提到的资料，不代替原生附件自动留存，不用于扫描无关文件 |
+| `journal_custom_asset` | 取得成功回执（`accepted`／`accepted_with_warnings`／`needs_review`）后必须调用：把可迁移方法保存为 `.labs/<function_slug>/` 功能目录（目标/适用边界/所需资料、流程、经验、用户表列呈现规格、机械校验）。`function_slug` 必填（小写英文目录名，如 `bank_match`），同类沿用已有功能的 slug，同一 slug 直接覆盖 `manifest.json`/`SKILL.md`/references/assets/checks，不留旧版本；只写方法，不固化本次行号/数量/金额/答案或业务脚本，平台同时把本次 `work/` 下业务脚本收集到该功能 `scripts/<run_id>/`；不用人工确认 |
 
 **AI 上传的探查引导与纠错**：叫醒消息、页面可复制指令和工具说明都引导 AI
 **优先用 xl 工具 + 自由发挥**。探查原始表格首选当前会话可用的 `xl_load` / `xl_*`

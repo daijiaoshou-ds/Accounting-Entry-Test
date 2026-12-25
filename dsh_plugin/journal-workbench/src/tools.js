@@ -1,5 +1,5 @@
 /**
- * 正式线索 11 个 journal_* 工具 + 实验区 3 个 journal_lab_* 工具 + 按需加载器。
+ * 正式线索 11 个 journal_* 工具 + 按需加载器；实验区另有只挂定制模式的五个 journal_custom_* 工具。
  *
  * 工具不直接全量注册到 DSH 根作用域：插件常驻的只有 journal_load，它只把指定
  * 分组的工具注册进**调用者自己的 agent scope**。否则任何会话（包括根本不碰
@@ -13,7 +13,7 @@
  * 只剩一行通用错误，而模型需要看到"表里没有这一列""取值不在 value_enum 里"
  * 这种能直接改的具体原因。
  */
-export function createTools(ops, intake, lab) {
+export function createTools(ops, intake) {
   return [
     textTool({
       name: 'journal_features',
@@ -324,100 +324,20 @@ export function createTools(ops, intake, lab) {
       },
     }, (args, agent) => ops.report(args, agent)),
 
-    textTool({
-      name: 'journal_lab_brief',
-      description: '实验区入口（只读）：返回实验目标、原始文件清单与绝对路径、可写工作目录、'
-        + '机器答案 JSON 的格式、已冻结的验收定义、最近回执、验收经验，以及当前生效的功能框和完整可复用方法资产。'
-        + '原件只读；分析、写脚本、清洗口径都由你决定，不需要字段映射或固定流程。'
-        + '正式交付不是 Excel：把机器答案写到 work/ 下，再由平台验收和渲染。',
-      parameters: {
-        type: 'object',
-        properties: { lab: { type: 'string', description: '实验 id（lab_…）' } },
-        required: ['lab'], additionalProperties: false,
-      },
-    }, async (args, agent) => {
-      if (!lab) throw new Error('实验区模块未加载')
-      return JSON.stringify(await lab.brief(agent, args))
-    }),
-
-    textTool({
-      name: 'journal_lab_acceptance',
-      description: '由你定义这次“什么叫合格”，平台冻结后执行：提交验收标题、范围、若干准则。'
-        + 'method=check 的自动检查必须有 checker_path 指向 work/ 下的 Python 脚本；'
-        + 'method=review 的是不能自动验证、只如实记为局限或待观察的准则；平台不会把它冒充为通过，也不把它当人工审批闸门挡住交付。'
-        + 'severity=error 未通过则阻断；warning 未通过只形成提示。验收定义一旦登记不可改写，'
-        + '后续提交都按它判；不要在验收脚本里硬编码答案，也不要既当考生又放宽考卷。'
-        + '检查脚本环境变量：LAB_ANSWER_PATH 指向本次答案快照；LAB_LAB_DIR、LAB_WORK_DIR、'
-        + 'LAB_ACCEPTANCE_DIR、LAB_SOURCE_DIR 给实验路径；LAB_CHECK_RESULT 指定必须写出的结果 JSON。'
-        + '结果格式 {"results":{"准则id":{"ok":true,"detail":"说明","samples":["定位到行的证据"]}}}。'
-        + '脚本只读原件与答案，向 LAB_CHECK_RESULT 写结果，不要改答案或原件。',
-      parameters: {
-        type: 'object',
-        properties: {
-          lab: { type: 'string' },
-          title: { type: 'string', description: '这次验收定义的标题' },
-          scope: { type: 'string', description: '验收覆盖的对象、期间或口径' },
-          notes: { type: 'string', description: '标准来源、取舍与说明' },
-          checker_path: { type: 'string', description: 'work/ 下的自动检查脚本相对路径，如 work/check.py' },
-          criteria: {
-            type: 'array', description: '至少一条；由 AI 根据本实验目标制定',
-            items: {
-              type: 'object',
-              properties: {
-                id: { type: 'string', description: '本验收定义内唯一的稳定 id' },
-                statement: { type: 'string', description: '可阅读、可判断的验收要求' },
-                method: { type: 'string', enum: ['check', 'review'] },
-                severity: { type: 'string', enum: ['error', 'warning'] },
-              },
-              required: ['id', 'statement', 'method'], additionalProperties: false,
-            },
-          },
-        },
-        required: ['lab', 'title', 'criteria'], additionalProperties: false,
-      },
-    }, async (args, agent) => {
-      if (!lab) throw new Error('实验区模块未加载')
-      return JSON.stringify(await lab.registerAcceptance(agent, args))
-    }),
-
-    textTool({
-      name: 'journal_lab_submit',
-      description: '交机器答案并触发平台验收、程序渲染。answer_path 是 work/ 下的 JSON，'
-        + '不是 Excel。答案包含 title、summary、可选 findings/assumptions/limitations 和 tables '
-        + '（每表有 columns:[{key,label,type}] 与 rows:[对象]，每行显式含所有列 key）。'
-        + '平台先快照答案、校验结构、对原件算哈希，再运行冻结的验收脚本；'
-        + '返回 receipt：status=accepted / accepted_with_warnings / needs_review / rejected / render_failed，'
-        + '逐条 outcome、detail、samples 定位问题。被驳回可修正答案再交，形成新版本；'
-        + '验收定义和原件快照不能被答案改写。accepted、accepted_with_warnings、needs_review 由平台自动渲染落盘 xlsx；'
-        + 'render_failed 是平台渲染器自身失败，不是让你改用自制或回读 Excel。重点放在把答案做对。',
-      parameters: {
-        type: 'object',
-        properties: {
-          lab: { type: 'string' },
-          answer_path: { type: 'string', description: 'work/ 下的答案 JSON 相对路径，如 work/answer.json' },
-          note: { type: 'string', description: '本次提交改了什么或为什么，可选' },
-        },
-        required: ['lab', 'answer_path'], additionalProperties: false,
-      },
-    }, async (args, agent) => {
-      if (!lab) throw new Error('实验区模块未加载')
-      return JSON.stringify(await lab.submit(agent, args))
-    }),
   ]
 }
 
 /**
- * 定制模式的五个会话绑定工具：brief、验收、提交复用实验账本；include 补收本机路径资料；
- * asset 在回执后把可迁移方法保存为实验区功能资产。
+ * 定制模式的五个会话绑定工具：brief、验收、提交使用本次运行的临时工作区；
+ * include 补收本机路径资料；asset 把可迁移方法覆盖保存到 `.labs/<slug>/` 功能目录，
+ * 并把本次 work/ 下的脚本收集到 scripts/<run_id>/。
  *
- * 和 journal_load 那 14 个分开：定制模式由 Host 按会话预设直接挂进当前
- * agent 的 scope（包括空白会话创建后再切模式的情况），首次模型请求就可见。模型不传 lab id——Host 根据当前
- * 会话找到平台替它建的实验，避免同一会话指到别的实验。底层仍复用同一套
- * 验收、提交与渲染实现，不另造一套规则。
+ * 和 journal_load 那 11 个分开：定制模式由 Host 按会话预设直接挂进当前
+ * agent 的 scope（包括空白会话创建后再切模式的情况），首次模型请求就可见。
+ * 模型不传运行 id——Host 根据当前会话找到本次临时运行区，避免同一会话指到别的运行。
  */
 export function createCustomModeTools(lab) {
   if (!lab) return []
-  const names = ['journal_lab_brief', 'journal_lab_acceptance', 'journal_lab_submit']
   const boundTool = async (agent) => {
     try {
       const bound = await lab.findBySession(agent)
@@ -426,60 +346,137 @@ export function createCustomModeTools(lab) {
       return { error: `失败：${error?.message || String(error)}` }
     }
   }
-  const tools = createTools(null, null, lab).filter((tool) => names.includes(tool.name)).map((tool) => {
-    const properties = { ...tool.parameters.properties }
-    delete properties.lab
-    const required = (tool.parameters.required || []).filter((name) => name !== 'lab')
-    return {
-      ...tool,
-      name: tool.name.replace('journal_lab_', 'journal_custom_'),
-      description: tool.description.replace(/journal_lab_/g, 'journal_custom_')
-        + ' 这是定制模式会话的自动绑定工具：不要传 lab id，平台按当前会话确定实验。',
-      parameters: {
-        type: 'object',
-        properties,
-        ...(required.length ? { required } : {}),
-        additionalProperties: false,
-      },
-      execute: async (args, exec) => {
-        const bound = await boundTool(exec?.agent)
-        if (bound?.error) return bound.error
-        if (!bound) {
-          return '失败：当前会话未绑定定制实验。请如实告诉用户这次会话没有被审计工作台接住，不要向用户索要实验 id 或要求手工复制协议。'
-        }
-        return tool.execute({ ...(args || {}), lab: bound.id }, exec)
-      },
-    }
+  const unbound = '失败：当前会话未绑定临时运行区。请如实告诉用户这次会话没有被审计工作台接住，不要向用户索要运行 id 或要求手工复制协议。'
+  const textOutput = {
+    schema: { type: 'string' },
+    render: (_args, value) => [{ type: 'text', text: String(value ?? '') }],
+  }
+  const tools = []
+
+  tools.push({
+    name: 'journal_custom_brief',
+    description: '读取当前会话绑定的本次运行状态：原始资料绝对路径与哈希、专属 work/ 工作目录、'
+      + '机器答案 JSON 的格式、已冻结的验收定义、最近回执、当前生效功能的完整方法（method_assets）、'
+      + '已有功能目录的 slug 与显示名（experiment_functions）、输入问题。原件只在本次运行期间有效；'
+      + '分析、写脚本和答案都由你决定，不要求固定字段模板或算法。正式交付前把机器答案写到 work/ 下，由平台验收并程序渲染 xlsx。',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: textOutput,
+    execute: async (_args, exec) => {
+      const bound = await boundTool(exec?.agent)
+      if (bound?.error) return bound.error
+      if (!bound) return unbound
+      try {
+        return JSON.stringify(await lab.brief(exec.agent, { lab: bound.id }))
+      } catch (error) {
+        return `失败：${error?.message || String(error)}`
+      }
+    },
   })
+
+  tools.push({
+    name: 'journal_custom_acceptance',
+    description: '由你定义本次“什么叫合格”，平台冻结后执行：提交验收标题、范围、若干准则。'
+      + 'method=check 的自动检查必须有 checker_path 指向 work/ 下的 Python 脚本；'
+      + 'method=review 的是不能自动验证、只如实记为局限或待观察的准则；平台不会把它冒充为通过，也不把它当人工审批闸门挡住交付。'
+      + 'severity=error 未通过则阻断；warning 未通过只形成提示。验收定义一经登记不可改写，'
+      + '后续提交都按它判；不要在验收脚本里硬编码答案，也不要既当考生又放宽考卷。'
+      + '检查脚本环境变量：LAB_ANSWER_PATH 指向本次提交的临时答案副本；LAB_LAB_DIR、LAB_WORK_DIR、'
+      + 'LAB_ACCEPTANCE_DIR、LAB_SOURCE_DIR 给本次运行路径；LAB_CHECK_RESULT 指定必须写出的结果 JSON。'
+      + '脚本只读原件与答案，向 LAB_CHECK_RESULT 写结果，不要改答案或原件。'
+      + '结果格式 {"results":{"准则id":{"ok":true,"detail":"说明","samples":["定位到行的证据"]}}}。',
+    parameters: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: '这次验收定义的标题' },
+        scope: { type: 'string', description: '验收覆盖的对象、期间或口径' },
+        notes: { type: 'string', description: '标准来源、取舍与说明' },
+        checker_path: { type: 'string', description: 'work/ 下的自动检查脚本相对路径，如 work/check.py' },
+        criteria: {
+          type: 'array', description: '至少一条；由 AI 根据本次目标制定',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string', description: '本验收定义内唯一的稳定 id' },
+              statement: { type: 'string', description: '可阅读、可判断的验收要求' },
+              method: { type: 'string', enum: ['check', 'review'] },
+              severity: { type: 'string', enum: ['error', 'warning'] },
+            },
+            required: ['id', 'statement', 'method'], additionalProperties: false,
+          },
+        },
+      },
+      required: ['title', 'criteria'], additionalProperties: false,
+    },
+    output: textOutput,
+    execute: async (args, exec) => {
+      const bound = await boundTool(exec?.agent)
+      if (bound?.error) return bound.error
+      if (!bound) return unbound
+      try {
+        return JSON.stringify(await lab.registerAcceptance(exec.agent, { ...(args || {}), lab: bound.id }))
+      } catch (error) {
+        return `失败：${error?.message || String(error)}`
+      }
+    },
+  })
+
+  tools.push({
+    name: 'journal_custom_submit',
+    description: '交机器答案并触发平台验收、程序渲染。answer_path 是 work/ 下的 JSON，不是 Excel。'
+      + '答案包含 title、summary、可选 findings/assumptions/limitations 和 tables '
+      + '（每表有 columns:[{key,label,type}] 与 rows:[对象]，每行显式含所有列 key）。'
+      + '平台校验结构、对本次运行的原件副本算哈希，再运行冻结的验收脚本；'
+      + '返回 receipt：status=accepted / accepted_with_warnings / needs_review / rejected / render_failed，'
+      + '逐条 outcome、detail、samples 定位问题，以及 rendered 和 render.path（交付工作簿绝对路径）。'
+      + 'accepted、accepted_with_warnings、needs_review 由程序把本次运行的交付工作簿写到独立交付目录（默认 _storage_jobs/deliverables/<run_id>.xlsx，绝对路径在 render.path）；'
+      + '同一运行重交只覆盖临时答案与本次运行的交付件，不保留提交历史。'
+      + '被驳回可修正实质答案再交；验收定义和原件不能被答案改写。'
+      + 'render_failed 是平台渲染器自身失败，不是让你改用自制或回读 Excel。重点放在把答案做对。',
+    parameters: {
+      type: 'object',
+      properties: {
+        answer_path: { type: 'string', description: 'work/ 下的答案 JSON 相对路径，如 work/answer.json' },
+        note: { type: 'string', description: '本次提交改了什么或为什么，可选' },
+      },
+      required: ['answer_path'], additionalProperties: false,
+    },
+    output: textOutput,
+    execute: async (args, exec) => {
+      const bound = await boundTool(exec?.agent)
+      if (bound?.error) return bound.error
+      if (!bound) return unbound
+      try {
+        return JSON.stringify(await lab.submit(exec.agent, { ...(args || {}), lab: bound.id }))
+      } catch (error) {
+        return `失败：${error?.message || String(error)}`
+      }
+    },
+  })
+
   tools.push({
     name: 'journal_custom_include',
-    description: '把用户在本次定制模式会话里明确提供的本机文件路径收进本次实验的原件区：'
-      + '按原始字节复制、记 SHA-256 与只增的版本号。原生附件已由平台自动留存，不用再调此工具；'
-      + '只有资料只在用户给出的本机路径上时才用。可一次给多个文件，path 应是文件不是目录；'
-      + '相对路径按项目根解析。不要用它擅自收集用户没提到的文件。原件只读，返回每个文件是否入档、'
-      + '文件名/版本/哈希或失败原因；入档后 AI 可在 brief 里看到绝对路径。',
+    description: '把用户在本次定制模式会话里明确提供的本机文件路径收进本次运行的临时原件区：'
+      + '按原始字节复制、记 SHA-256 与入档顺序；同名不覆盖，只在这次运行有效。'
+      + '原生附件已由平台自动留存，不用再调此工具；只有资料只在用户给出的本机路径上时才用。'
+      + '可一次给多个文件，path 应是文件不是目录；相对路径按项目根解析。不要用它擅自收集用户没提到的文件。'
+      + '原件只读，返回每个文件是否入档、文件名/哈希或失败原因；入档后 AI 可在 brief 里看到绝对路径。',
     parameters: {
       type: 'object',
       properties: {
         paths: {
           type: 'array', items: { type: 'string' }, minItems: 1, maxItems: 60,
-          description: '用户明确提供、要作为证据留档的本机文件路径列表',
+          description: '用户明确提供、要作为证据送达本次运行的原件路径列表',
         },
         note: { type: 'string', description: '这些文件是什么、与本次目标的关系，可选' },
       },
       required: ['paths'],
       additionalProperties: false,
     },
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: String(value ?? '') }],
-    },
+    output: textOutput,
     execute: async (args, exec) => {
       const bound = await boundTool(exec?.agent)
       if (bound?.error) return bound.error
-      if (!bound) {
-        return '失败：当前会话未绑定定制实验。请如实告诉用户这次会话没有被审计工作台接住，不要向用户索要实验 id 或要求手工复制协议。'
-      }
+      if (!bound) return unbound
       try {
         return JSON.stringify(await lab.includePaths(exec.agent, {
           lab: bound.id, paths: args?.paths, note: args?.note,
@@ -489,22 +486,23 @@ export function createCustomModeTools(lab) {
       }
     },
   })
+
   tools.push({
     name: 'journal_custom_asset',
-    description: '把这次真实做成的方法提炼成可复用的「功能资产」，保存后自动生效并归入审计工作台实验区的一个功能框。'
-      + '交付并取得成功回执（accepted / accepted_with_warnings / needs_review）后，必须调用它提交：功能目标、所需资料、适用边界、'
-      + '执行流程与继续门槛、判断经验及条件/反例、面向用户的表与字段呈现规格、可机械验证的约束。'
-      + '只写可迁移的方法：不要把本次行号、笔数、金额、命中结果或本次答案写死成规则，不要把当次业务实现'
-      + '脚本当资产；具体脚本由后续执行针对当次资料现场编写。先看上下文自动注入的实验区功能元数据（name/version/description）'
-      + '和 brief.experiment_functions：本次任务与已有功能框同类时传它的 function_id，与已有资产放在一起、不要重复建框；'
-      + '要走新框时传简洁的 function_name，不传则用 title 作框名，同名会自动归并。'
-      + '平台保存即生效，当前不做人工审批，不要让用户再去确认或采用；同一实验再次提交只增版本，旧版保留，人工修订后也直接生效。',
+    description: '把这次真实做成的方法保存为一个功能目录 `.labs/<function_slug>/`，保存即生效；'
+      + '同一 function_slug 直接覆盖 SKILL.md、references/lessons.md、assets/presentation.json、checks/contracts.json，不保留旧版本。'
+      + '同时把本次 work/ 下 AI 写的业务脚本（.py/.sql/.js/.mjs/.sh/.ps1）收集到该功能的 scripts/<run_id>/，答案和临时数据不收集。'
+      + '取得回执后（含只留 review 局限的 needs_review）必须调用它提交：写清功能目标、所需资料、适用边界、'
+      + '执行流程与继续门槛、带条件与反例的判断经验、面向用户的呈现表与字段顺序/格式、可跨批次复算的机械校验。'
+      + '只提炼可迁移的方法：不要把本次行号、笔数、金额、命中结果或本次答案写死成规则；当次业务实现脚本不写进方法正文，由平台自动归集到 scripts/。'
+      + '保存前先看上下文注入的功能元数据（slug、name、description）和 brief.experiment_functions：'
+      + '同类任务沿用已有功能的 slug 覆盖补充；是新功能才另起简洁的小写英文 function_slug（如 bank_match）。'
+      + '目前不做人工审批，不要告诉用户还需确认、采用或批准。',
     parameters: {
       type: 'object',
       properties: {
-        function_id: { type: 'string', description: '可选：已有功能框 id（先用注入的功能元数据判断同类，再从 journal_custom_brief 的 experiment_functions 取 id）。同一实验已绑定资产时沿用原功能，不要再换。' },
-        function_name: { type: 'string', description: '可选：新建功能框时显示给用户的简洁功能名，如“银行流水匹配”；不传则使用 title，已有同名功能会自动归入' },
-        title: { type: 'string', description: '可复用功能的名称，最多 120 字' },
+        function_slug: { type: 'string', description: '功能目录名（必填）：小写英文字母开头，只含小写字母/数字/下划线，1–48 位，如 bank_match。同类已有功能沿用同一 slug；同会话再次保存也沿用同一 slug。' },
+        title: { type: 'string', description: '功能的中文显示名（最多 120 字）' },
         purpose: { type: 'string', description: '功能目标：它替用户解决什么、交付什么' },
         applicability: { type: 'string', description: '适用条件、不适用情形和不能外推的边界，可选' },
         materials: { type: 'string', description: '需要哪些资料及各自用途、口径或质量前提' },
@@ -555,31 +553,28 @@ export function createCustomModeTools(lab) {
             required: ['id', 'statement'], additionalProperties: false,
           },
         },
-        note: { type: 'string', description: '这次保存版本的来源/改动说明，可选' },
+        note: { type: 'string', description: '这次覆盖保存的说明，可选' },
       },
-      required: ['title', 'purpose', 'materials', 'workflow', 'presentation'],
+      required: ['function_slug', 'title', 'purpose', 'materials', 'workflow', 'presentation'],
       additionalProperties: false,
     },
-    output: {
-      schema: { type: 'string' },
-      render: (_args, value) => [{ type: 'text', text: String(value ?? '') }],
-    },
+    output: textOutput,
     execute: async (args, exec) => {
       const bound = await boundTool(exec?.agent)
       if (bound?.error) return bound.error
-      if (!bound) {
-        return '失败：当前会话未绑定定制实验。请如实告诉用户这次会话没有被审计工作台接住，不要向用户索要实验 id 或要求手工复制协议。'
-      }
+      if (!bound) return unbound
       try {
         const saved = await lab.saveAssetDraft(exec.agent, { ...(args || {}), lab: bound.id })
+        const scriptWarning = saved.scripts?.error ? `；脚本收集有警告：${saved.scripts.error}` : ''
         return JSON.stringify({
-          ok: true, asset: {
-            id: saved.asset.id, title: saved.asset.title, status: saved.asset.status,
-            function_id: saved.asset.function_id, function_title: saved.asset.function_title,
-            current_version: saved.asset.current_version,
+          ok: true,
+          asset: {
+            slug: saved.asset.slug, title: saved.asset.title, status: saved.asset.status,
           },
-          version: saved.version.version,
-          note: `已保存并立即生效，自动归入审计工作台实验区的「${saved.asset.function_title}」功能框；不需要人工审批。`,
+          replaced: saved.replaced,
+          scripts: { run_id: saved.scripts.run_id, count: saved.scripts.count },
+          note: `${saved.replaced ? '已覆盖' : '已保存'}功能目录 .labs/${saved.asset.slug}/（不保留旧版本）；`
+            + `本次脚本收集 ${saved.scripts.count} 个到 scripts/${saved.scripts.run_id}/；保存即生效，不需要人工审批${scriptWarning}。`,
         })
       } catch (error) {
         return `失败：${error?.message || String(error)}`
@@ -598,7 +593,6 @@ export function createCustomModeTools(lab) {
  */
 const TOOL_GROUPS = {
   intake: ['journal_intake_brief', 'journal_intake_rescan', 'journal_intake_submit'],
-  lab: ['journal_lab_brief', 'journal_lab_acceptance', 'journal_lab_submit'],
   review: [
     'journal_next', 'journal_todos', 'journal_submit', 'journal_report',
     'journal_lessons', 'journal_features',
@@ -621,8 +615,8 @@ const TOOL_GROUPS = {
  * 加载结果文本可能丢掉（模型没照做/会话重建），所以返回里明确提醒：工具仅在
  * 当前会话有效，之后调用若报未知工具，再调 journal_load 即可。
  */
-export function createToolLoader(ops, intake, lab) {
-  const allTools = createTools(ops, intake, lab)
+export function createToolLoader(ops, intake) {
+  const allTools = createTools(ops, intake)
   const byName = new Map(allTools.map((tool) => [tool.name, tool]))
   const groups = { ...TOOL_GROUPS, all: allTools.map((tool) => tool.name) }
   const loaded = new Map()
@@ -643,20 +637,19 @@ export function createToolLoader(ops, intake, lab) {
   const loader = textTool({
     name: 'journal_load',
     description: '会计分录工作台加载器：要把资料交给审计工作台配置（AI 上传）、读表起功能、'
-      + '看进度/待办、复核或汇报，或在实验区交答案时，先调用本工具加载对应的 journal_* 工具。'
+      + '看进度/待办、复核或汇报时，先调用本工具加载对应的 journal_* 工具。'
       + '加载前其他 journal_* 工具不在工具列表里；工具只加载到当前会话。',
     parameters: {
       type: 'object',
       properties: {
         group: {
           type: 'string',
-          enum: ['all', 'intake', 'review', 'workflow', 'lab'],
+          enum: ['all', 'intake', 'review', 'workflow'],
           description: '要加载哪一组，默认 all。'
             + 'intake＝AI 上传字段方案（journal_intake_brief、journal_intake_rescan、journal_intake_submit）；'
             + 'review＝复核会话（journal_next、journal_todos、journal_submit、journal_report、journal_lessons、journal_features）；'
             + 'workflow＝从读表、起功能到复核汇报的完整操作（除 intake 外的 8 个）；'
-            + 'lab＝通用实验区（journal_lab_brief、journal_lab_acceptance、journal_lab_submit）；'
-            + 'all＝全部 14 个。',
+            + 'all＝全部 11 个。',
         },
       },
       additionalProperties: false,

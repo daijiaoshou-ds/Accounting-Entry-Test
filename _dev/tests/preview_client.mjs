@@ -605,12 +605,11 @@ writeFileSync(outEnvRunning, shell(envPage(seededRunning.__internals, {
 })), 'utf8')
 console.log(outEnvRunning)
 
-// ── 实验区：功能框 → 资产 → 版本。这是现在唯一真实的实验区入口 ──
-// （LabSpace 那套任务账本已不在界面里，别再拍它：拍出来的是进不去的页面。）
+// ── 实验区：一个功能一个目录，一份方法（SKILL.md + references/assets/checks）+ scripts/<运行id>/ ──
 const expApi = {
-  get: async () => ({ assets: [], functions: [] }),
+  get: async () => ({ assets: [] }),
   post: async () => ({}),
-  assetDownloadUrl: (id, version, file) => `#${id}-v${version}-${file}`,
+  assetDownloadUrl: (slug, file) => `#${slug}-${file}`,
 }
 // 实验区自带整页外壳（jw-root + 顶栏），不套工作台那套左右分栏
 const expShell = (main) => `<!doctype html><html lang="zh"><head><meta charset="utf-8">
@@ -623,34 +622,28 @@ ${css}
 .jw-root *,.jw-root *::before,.jw-root *::after{animation:none!important}
 </style></head><body>${main}</body></html>`
 const EXP_STATE_LINES = [
-  "      const [assets, setAssets] = useState([])",
-  "      const [functions, setFunctions] = useState([])",
-  "      const [loading, setLoading] = useState(true)",
-  "      const [functionId, setFunctionId] = useState('')",
-  "      const [assetId, setAssetId] = useState('')",
-  "      const [viewVersion, setViewVersion] = useState('')",
-  "      const [detail, setDetail] = useState(null)",
-  "      const [editing, setEditing] = useState(null)",
+  '      const [features, setFeatures] = useState([])',
+  '      const [loading, setLoading] = useState(true)',
+  "      const [selectedSlug, setSelectedSlug] = useState('')",
+  '      const [detail, setDetail] = useState(null)',
+  '      const [editing, setEditing] = useState(null)',
   "      const [busy, setBusy] = useState('')",
   "      const [error, setError] = useState('')",
   "      const [notice, setNotice] = useState('')",
-  "      const [removeConfirm, setRemoveConfirm] = useState(false)",
-  "      const [opening, setOpening] = useState(false)",
+  '      const [removeConfirm, setRemoveConfirm] = useState(false)',
+  '      const [opening, setOpening] = useState(false)',
 ].join('\n')
 const seedExp = async (name, state = {}) => {
   const seeded = [
-    `      const [assets, setAssets] = useState(${JSON.stringify(state.assets || [])})`,
-    `      const [functions, setFunctions] = useState(${JSON.stringify(state.functions || [])})`,
+    `      const [features, setFeatures] = useState(${JSON.stringify(state.features || [])})`,
     `      const [loading, setLoading] = useState(${JSON.stringify(state.loading ?? false)})`,
-    `      const [functionId, setFunctionId] = useState(${JSON.stringify(state.functionId || '')})`,
-    `      const [assetId, setAssetId] = useState(${JSON.stringify(state.assetId || '')})`,
-    `      const [viewVersion, setViewVersion] = useState(${JSON.stringify(state.viewVersion || '')})`,
+    `      const [selectedSlug, setSelectedSlug] = useState(${JSON.stringify(state.selectedSlug || '')})`,
     `      const [detail, setDetail] = useState(${JSON.stringify(state.detail || null)})`,
-    `      const [editing, setEditing] = useState(${JSON.stringify(state.editing || null)})`,
+    '      const [editing, setEditing] = useState(null)',
     "      const [busy, setBusy] = useState('')",
     "      const [error, setError] = useState('')",
     "      const [notice, setNotice] = useState('')",
-    `      const [removeConfirm, setRemoveConfirm] = useState(${JSON.stringify(!!state.removeConfirm)})`,
+    '      const [removeConfirm, setRemoveConfirm] = useState(false)',
     '      const [opening, setOpening] = useState(false)',
   ].join('\n')
   const patches = [[EXP_STATE_LINES, seeded]]
@@ -679,7 +672,7 @@ const bankContent = {
           { key: 'serial_no', label: '流水号', type: 'text', format: '', note: '' },
           { key: 'tx_date', label: '交易日期', type: 'date', format: 'YYYY-MM-DD', note: '' },
           { key: 'counterparty', label: '对方户名', type: 'text', format: '', note: '' },
-          { key: 'amount', label: '金额', type: 'money', format: '0.00', note: '收入为正、支出为负' },
+          { key: 'amount', label: '金额', type: 'amount', format: '0.00', note: '收入为正、支出为负' },
           { key: 'voucher_id', label: '凭证号', type: 'text', format: '', note: '对不上留空' },
           { key: 'result', label: '匹配结果', type: 'text', format: '', note: '已匹配 / 差额 / 未达' },
           { key: 'reason', label: '说明', type: 'text', format: '', note: '差额原因；说不清写口径待确认' },
@@ -688,7 +681,7 @@ const bankContent = {
         columns: [
           { key: 'kind', label: '差额类型', type: 'text', format: '', note: '' },
           { key: 'count', label: '笔数', type: 'integer', format: '0', note: '' },
-          { key: 'amount', label: '合计金额', type: 'money', format: '0.00', note: '' },
+          { key: 'amount', label: '合计金额', type: 'amount', format: '0.00', note: '' },
         ] },
     ],
   },
@@ -699,65 +692,35 @@ const bankContent = {
   ],
 }
 const fnBank = {
-  id: 'fn_1234abcd', title: '银行流水匹配', purpose: '把银行流水与账载逐笔对应。',
-  asset_count: 2, active_count: 2, archived_count: 0,
+  slug: 'bank_match', title: '银行流水匹配', status: 'active', archived: false, author: 'ai',
+  purpose: '把银行流水与账载逐笔对应。', table_count: 2, check_count: 3, script_run_count: 1,
   created_at: '2026-12-20T08:00:00.000Z', updated_at: '2026-12-24T09:00:00.000Z',
 }
 const fnDep = {
-  id: 'fn_8765dcba', title: '固定资产折旧重算', purpose: '按卡片重算折旧并与账载比较。',
-  asset_count: 1, active_count: 0, archived_count: 1,
+  slug: 'fixed_asset_depreciation', title: '固定资产折旧重算', status: 'archived', archived: true, author: 'human',
+  purpose: '按卡片重算折旧并与账载比较。', table_count: 1, check_count: 1, script_run_count: 0,
   created_at: '2026-12-18T07:00:00.000Z', updated_at: '2026-12-23T08:00:00.000Z',
 }
 const fnLedger = {
-  id: 'fn_55aa77cc', title: '序时账业务归并', purpose: '按业务类型归并序时账并出异常清单。',
-  asset_count: 1, active_count: 1, archived_count: 0,
+  slug: 'ledger_merge', title: '序时账业务归并', status: 'active', archived: false, author: 'ai',
+  purpose: '按业务类型归并序时账并出异常清单。', table_count: 2, check_count: 2, script_run_count: 1,
   created_at: '2026-12-22T09:00:00.000Z', updated_at: '2026-12-22T10:12:00.000Z',
 }
-const assetSummary = (o) => ({
-  status: 'active', archived: false, version_count: 1, workflow_chars: 420, lesson_chars: 260,
-  table_count: 2, column_count: 10, check_count: 3, created_by: 'ai',
-  origin: { lab_id: 'lab_3858ba18', lab_name: '银行流水与账载核对' },
-  ...o,
-})
-const bankAssets = [
-  assetSummary({ id: 'ast_aaaa1111', title: '流水逐笔入账核对', function_id: fnBank.id,
-    function_title: fnBank.title, current_version: 2, version_count: 2,
-    purpose: bankContent.purpose, updated_at: '2026-12-24T09:00:00.000Z' }),
-  assetSummary({ id: 'ast_bbbb2222', title: '同客同额分组核对', function_id: fnBank.id,
-    function_title: fnBank.title, current_version: 1, table_count: 1, column_count: 3, check_count: 1,
-    purpose: '同一天同一金额的收支按对方户名分组，避免两笔不同的事被当成一笔。',
-    updated_at: '2026-12-24T08:30:00.000Z' }),
-  assetSummary({ id: 'ast_cccc3333', title: '折旧重算方法', function_id: fnDep.id,
-    function_title: fnDep.title, status: 'archived', archived: true, current_version: 1,
-    purpose: '按卡片上的购置日期和残值率重算今年折旧，与账载已提折旧对比。',
-    updated_at: '2026-12-23T08:00:00.000Z' }),
-  assetSummary({ id: 'ast_dddd4444', title: '业务类型归并', function_id: fnLedger.id,
-    function_title: fnLedger.title, current_version: 1, table_count: 2, column_count: 6, check_count: 2,
-    purpose: '按业务类型归并序时账，输出一张汇总表和异常凭证清单。',
-    updated_at: '2026-12-22T10:12:00.000Z' }),
-]
-const bankDetail = (version = 2, archived = false) => ({
-  ...bankAssets[0],
-  status: archived ? 'archived' : 'active', archived,
-  versions: [
-    { version: 1, author: 'ai', current: version === 1, created_at: '2026-12-24T08:10:00.000Z',
-      note: 'AI 起草：按流水号精确匹配，再按同日同额同对方匹配。', title: '流水逐笔入账核对' },
-    { version: 2, author: 'human', current: version === 2, created_at: '2026-12-24T08:50:00.000Z',
-      note: '补了「未达账项不要直接判成错误」这条经验。', title: '流水逐笔入账核对' },
-  ],
+const bankDetail = (archived = false) => ({
+  ...fnBank, status: archived ? 'archived' : 'active', archived,
+  content: bankContent, note: '根据这批真实流水与序时账核对后覆盖保存。',
   files: ['SKILL.md', 'references/lessons.md', 'assets/presentation.json', 'checks/contracts.json'],
-  selected: {
-    version, author: version === 2 ? 'human' : 'ai', current: version === 2,
-    created_at: version === 2 ? '2026-12-24T08:50:00.000Z' : '2026-12-24T08:10:00.000Z',
-    title: '流水逐笔入账核对', source: { lab_id: 'lab_3858ba18', lab_name: '银行流水与账载核对' },
-    content: bankContent,
-    note: version === 2 ? '补了「未达账项不要直接判成错误」这条经验。' : 'AI 起草。',
-  },
+  scripts: [
+    { run_id: 'lab_3858ba18', count: 3, bytes: 18240, files: [
+      { path: 'check.py', bytes: 17745 }, { path: 'build_answer.py', bytes: 39513 }, { path: 'data_model.py', bytes: 3934 },
+    ] },
+  ],
+  source: { run_id: 'lab_3858ba18', session_id: 'session-8e5116f0', receipt_status: 'needs_review' },
 })
 
 const outExp = join(TMP, `jw_preview_exp${SUFFIX}.html`)
 writeFileSync(outExp, expShell(expPage(await seedExp('exp_home', {
-  functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
+  features: [fnBank, fnDep, fnLedger],
 }))), 'utf8')
 console.log(outExp)
 const outExpEmpty = join(TMP, `jw_preview_exp_empty${SUFFIX}.html`)
@@ -765,29 +728,19 @@ writeFileSync(outExpEmpty, expShell(expPage(await seedExp('exp_empty', {}))), 'u
 console.log(outExpEmpty)
 const outExpFn = join(TMP, `jw_preview_exp_fn${SUFFIX}.html`)
 writeFileSync(outExpFn, expShell(expPage(await seedExp('exp_fn', {
-  functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
-  functionId: fnBank.id, assetId: 'ast_aaaa1111', detail: bankDetail(2),
+  features: [fnBank, fnDep, fnLedger], selectedSlug: 'bank_match', detail: bankDetail(false),
 }))), 'utf8')
 console.log(outExpFn)
-const outExpHistory = join(TMP, `jw_preview_exp_history${SUFFIX}.html`)
-writeFileSync(outExpHistory, expShell(expPage(await seedExp('exp_history', {
-  functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
-  functionId: fnBank.id, assetId: 'ast_aaaa1111', viewVersion: '1', detail: bankDetail(1),
-}))), 'utf8')
-console.log(outExpHistory)
 // 正文页签：交付表这一页最容易臃肿，单独拍一张
 const outExpTables = join(TMP, `jw_preview_exp_tables${SUFFIX}.html`)
 writeFileSync(outExpTables, expShell(expPage(await seedExp('exp_tables', {
-  functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
-  functionId: fnBank.id, assetId: 'ast_aaaa1111', detail: bankDetail(2), tab: 'tables',
+  features: [fnBank, fnDep, fnLedger], selectedSlug: 'bank_match', detail: bankDetail(false), tab: 'tables',
 }))), 'utf8')
 console.log(outExpTables)
 
 const outExpArchived = join(TMP, `jw_preview_exp_archived${SUFFIX}.html`)
 writeFileSync(outExpArchived, expShell(expPage(await seedExp('exp_archived', {
-  functions: [fnBank, fnDep, fnLedger], assets: bankAssets,
-  functionId: fnDep.id, assetId: 'ast_cccc3333',
-  detail: { ...bankDetail(1, true), id: 'ast_cccc3333', title: '折旧重算方法',
-    function_id: fnDep.id, function_title: fnDep.title },
+  features: [fnBank, fnDep, fnLedger], selectedSlug: 'fixed_asset_depreciation',
+  detail: { ...fnDep, content: { ...bankContent, purpose: '按卡片上的购置日期和残值率重算今年折旧，与账载已提折旧对比。' }, files: ['SKILL.md', 'references/lessons.md', 'assets/presentation.json', 'checks/contracts.json'], scripts: [] },
 }))), 'utf8')
 console.log(outExpArchived)

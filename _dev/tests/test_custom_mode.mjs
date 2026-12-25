@@ -1,19 +1,19 @@
 /**
  * 定制模式：第六个预设的 Host 接线。
  *
- * 用真实临时实验账本和模拟的 DSH Agent/附件事件钉住：
+ * 用真实临时运行区和模拟的 DSH Agent/附件事件钉住：
  *   ① 非 custom 的会话不被接管、不挂工具；
- *   ② custom 会话首条用户消息进来即建实验并绑定，正文原样作目标，自动取短名；
+ *   ② custom 会话首条用户消息进来即建临时运行区并绑定，正文原样作目标，自动取短名；
  *   ③ 原生文件、图片附件按原始字节留存，重复事件幂等，同名附件不覆盖，补充资料归同一实验；
- *   ④ 坏附件不吞掉实验，也不让 AI 误以为资料齐全；
- *   ⑤ 五个专属工具零参数 lab 绑定；验收冻结、提交、回执、程序渲染、自动归框生效的方法资产与工作台视图全通；
+ *   ④ 坏附件不吞掉运行，也不让 AI 误以为资料齐全；
+ *   ⑤ 五个专属工具零参数绑定；验收冻结、提交、回执、程序渲染、保存覆盖功能目录与收集脚本全通；
  *   ⑥ 冻结后追加附件只留问题记录，不改原件；会话/工具按 agent 隔离，销毁可回收；
  *   ⑦ 已有功能的 SKILL.md 元数据自动注入定制模式上下文，仅 custom 注册且随切换/销毁回收。
  *
  *     node _dev/tests/test_custom_mode.mjs
  */
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -34,6 +34,7 @@ const settings = {
   repoFor: async () => REPO,
   jobsFor: () => jobs,
   pythonFor: () => PYTHON,
+  labRuntimeRootFor: () => join(work, 'runtime'),
   labCheckTimeoutMs: 30_000,
 }
 const lab = createLab({ settings })
@@ -176,8 +177,10 @@ try {
   check(personaText.includes('定制模式') && personaText.includes('journal_custom_brief')
     && personaText.includes('journal_custom_acceptance') && personaText.includes('journal_custom_submit')
     && personaText.includes('journal_custom_include') && personaText.includes('不能事后放宽标准')
-    && personaText.includes('不要自制最终 Excel'),
-  'preset 系统提示词没写清自动绑定、自定验收或交付边界')
+    && personaText.includes('不要自制最终 Excel') && personaText.includes('function_slug')
+    && personaText.includes('.labs/<function_slug>/') && personaText.includes('scripts/<run_id>/')
+    && personaText.includes('不保留旧版本'),
+  'preset 系统提示词没写清自动绑定、自定验收、功能目录覆盖或脚本归集边界')
   check(personaText.includes('工作原则：') && personaText.includes('资料与验收：')
     && personaText.includes('回执之后：') && personaText.includes('收尾：')
     && /^\s+1\. /m.test(personaText) && /^\s+9\. /m.test(personaText)
@@ -212,7 +215,7 @@ try {
   check([standard, ...otherModes].every((agent) => agent.tools.size === 0
     && !agent.listeners.get('agent/pre-step')?.size && agent.promptContexts.size === 0),
   '非定制模式被注入了实验区功能元数据上下文或定制工具')
-  check(await lab.list(null).then((x) => x.labs.length === 0), '标准模式不该自动建实验')
+  check(!existsSync(join(work, 'runtime')), '非定制模式不该建立临时运行区')
 
   // ── 真实 DSH 的新会话流程：空白 Agent 先按默认标准模式创建，用户在输入框选「定制模式」后 recompose ──
   // DSH 不会为此再发 agent/created；只监听 created 会导致工具全缺、实验不建账。
@@ -263,10 +266,11 @@ try {
   const assetDesc = a.tools.get('journal_custom_asset').description
   check(acceptanceDesc.includes('不会把它冒充为通过') && acceptanceDesc.includes('不把它当人工审批闸门挡住交付')
     && ['accepted', 'accepted_with_warnings', 'needs_review', 'rejected', 'render_failed'].every((status) => submitDesc.includes(status))
-    && submitDesc.includes('平台渲染器自身失败')
-    && assetDesc.includes('accepted / accepted_with_warnings / needs_review')
-    && assetDesc.includes('当前不做人工审批') && !assetDesc.includes('草稿'),
-  '定制模式 persona 与五个工具的验收、渲染失败和回执后保存口径不一致')
+    && submitDesc.includes('平台渲染器自身失败') && submitDesc.includes('render.path')
+    && assetDesc.includes('同一 function_slug 直接覆盖') && assetDesc.includes('不保留旧版本')
+    && assetDesc.includes('scripts/<run_id>/')
+    && assetDesc.includes('不做人工审批') && !assetDesc.includes('草稿'),
+  '定制模式五个工具的验收、渲染失败和覆盖保存/脚本归集口径不一致')
   check(a.promptContexts.has(SKILL_CATALOG_CONTEXT) && a.promptContexts.get(SKILL_CATALOG_CONTEXT).text() === '',
     '初始没有方法资产时定制模式上下文不该有伪造目录')
   const firstMessage = {
@@ -280,10 +284,11 @@ try {
   }
   const decision = await step(a, [firstMessage])
   check(decision.kind === 'enter' && decision.messages[0] === firstMessage, 'pre-step 不该改写用户消息')
-  let labs = (await lab.list(null)).labs
-  check(labs.length === 1 && labs[0].origin === 'custom' && labs[0].session_id === 'session-custom-a'
-    && labs[0].status === 'in_progress', `首条用户消息后未自动建账：${JSON.stringify(labs)}`)
-  const labA = labs[0]
+  const labA = await lab.findBySession(null, 'session-custom-a')
+  check(labA && labA.origin === 'custom' && labA.session_id === 'session-custom-a'
+    && labA.status === 'in_progress' && existsSync(join(work, 'runtime', labA.id, 'lab.json')),
+  `首条用户消息后未建立临时运行区：${JSON.stringify(labA)}`)
+  check(!existsSync(join(jobs, '.labs')), '仅接收消息/附件时不应在 .labs 建立实验目录')
   check(labA.name === customTitleFromGoal(firstMessage.content[0].text)
     && labA.goal === firstMessage.content[0].text, '自动实验名称/原始目标不对')
   let viewA = await lab.view(null, labA.id)
@@ -296,7 +301,9 @@ try {
 
   await step(a, [firstMessage])
   viewA = await lab.view(null, labA.id)
-  check(viewA.source_count === 3 && (await lab.list(null)).labs.length === 1, '重复收到同一消息/附件时没有幂等')
+  check(viewA.source_count === 3
+    && (await lab.findBySession(null, 'session-custom-a')).id === labA.id,
+  '重复收到同一消息/附件时没有幂等')
 
   // 后续补充资料仍归同一实验；同名不同附件不覆盖。
   const followup = {
@@ -310,7 +317,7 @@ try {
   viewA = await lab.view(null, labA.id)
   check(viewA.source_count === 4 && viewA.sources[3].name === '银行流水 (2).csv'
     && readFileSync(viewA.sources[3].path).equals(attachments.get('att_late').bytes),
-  `补充的同名附件覆盖了旧件或没归同一实验：${JSON.stringify(viewA.sources.map((x) => x.name))}`)
+  `补充的同名附件覆盖了旧件或没归同一运行：${JSON.stringify(viewA.sources.map((x) => x.name))}`)
 
   // ── ④ 损坏附件：实验仍在，问题可见，不阻止其余工作 ──
   await step(a, [{ role: 'user', id: 'msg-a-bad', content: [fileBlock('att_broken', '坏附件.xlsx', 4)] }])
@@ -319,14 +326,13 @@ try {
     && viewA.input_errors[0].message.includes('坏附件.xlsx') && viewA.input_errors[0].message.includes('模拟磁盘读取失败'),
   `坏附件未记明原因或污染了原件：${JSON.stringify(viewA.input_errors)}`)
 
-  // ── ⑤ 零参数 lab 绑定：brief → 冻结验收 → 提交 → 回执 → 程序渲染 ──
+  // ── ⑤ 零参数运行绑定：brief → 冻结验收 → 提交 → 回执 → 程序渲染 → 功能目录/脚本 ──
   const briefText = await a.tools.get('journal_custom_brief').execute({}, { agent: a })
   const brief = JSON.parse(briefText)
   check(brief.ok && brief.lab.id === labA.id && brief.sources.length === 4 && brief.input_errors.length === 1,
-    `journal_custom_brief 没拿到平台替它建的实验：${briefText.slice(0, 300)}`)
-  const workdir = join(jobs, '.labs', labA.id, 'work')
-  check(brief.work_dir === workdir, 'brief 返回的工作目录不是该实验的 work/')
-  mkdirSync(workdir, { recursive: true })
+    `journal_custom_brief 没拿到平台替它建的临时运行区：${briefText.slice(0, 300)}`)
+  const workdir = join(work, 'runtime', labA.id, 'work')
+  check(brief.work_dir === workdir, 'brief 返回的工作目录不是本次临时运行的 work/')
   // 只在用户给出的本机路径上：工具复制原始字节，逐条报告；不能因为一个坏路径把别的好文件忘了。
   const localFile = join(work, '本机路径资料.xlsx')
   const localBytes = Buffer.from('从本机路径读到的原始字节——不是会话附件')
@@ -342,7 +348,8 @@ try {
   const afterInclude = await lab.view(null, labA.id)
   const pathSource = afterInclude.sources.find((x) => x.origin?.kind === 'local_path')
   check(afterInclude.source_count === 5 && pathSource?.origin.local_path === localFile
-    && readFileSync(pathSource.path).equals(localBytes), '本机路径资料没有按原始字节留档或没写来源')
+    && readFileSync(pathSource.path).equals(localBytes)
+    && pathSource.path.startsWith(join(work, 'runtime', labA.id)), '本机路径资料没有按原始字节留档到临时运行区或没写来源')
   const againIncluded = JSON.parse(await a.tools.get('journal_custom_include').execute({ paths: [localFile] }, { agent: a }))
   check(againIncluded.existing === 1 && againIncluded.included === 0
     && (await lab.view(null, labA.id)).source_count === 5, '同一路径同字节重复登记不幂等')
@@ -361,8 +368,9 @@ try {
     checker_path: 'work/check.py',
   }, { agent: a })
   const contract = JSON.parse(contractText)
-  check(contract.version === 1 && contract.lab_id === labA.id && contract.criteria.length === 1,
-    `journal_custom_acceptance 没冻结到绑定实验：${contractText.slice(0, 300)}`)
+  check(contract.lab_id === labA.id && contract.criteria.length === 1 && !('version' in contract)
+    && existsSync(join(work, 'runtime', labA.id, 'acceptance', 'checker.py')),
+  `journal_custom_acceptance 没冻结到绑定运行：${contractText.slice(0, 300)}`)
   writeFileSync(join(workdir, 'answer.json'), JSON.stringify({
     title: '银行流水匹配结果', summary: '一笔付款已匹配到业务 A。',
     tables: { matches: {
@@ -371,10 +379,14 @@ try {
   }), 'utf8')
   const receiptText = await a.tools.get('journal_custom_submit').execute({ answer_path: 'work/answer.json', note: '首版' }, { agent: a })
   const receipt = JSON.parse(receiptText)
-  check(receipt.status === 'accepted' && receipt.rendered && existsSync(join(jobs, '.labs', labA.id, 'renders', 's0001.xlsx')),
+  const deliverable = join(jobs, 'deliverables', `${labA.id}.xlsx`)
+  check(receipt.status === 'accepted' && receipt.rendered && receipt.render?.path === deliverable
+    && existsSync(deliverable) && !existsSync(join(jobs, '.labs', labA.id)),
     `journal_custom_submit 没完成平台验收/渲染：${receiptText.slice(0, 500)}`)
+  // 再写一份业务脚本，验证保存功能时把本次 work/ 下的脚本一起收进功能目录。
+  writeFileSync(join(workdir, 'build_answer.py'), 'print("build")\n', 'utf8')
   const assetReply = JSON.parse(await a.tools.get('journal_custom_asset').execute({
-    function_name: '银行流水匹配',
+    function_slug: 'bank_match',
     title: '任意资料逐笔核对',
     purpose: '把任意来源记录与对应依据逐笔核对，并给出可定位的结论。',
     applicability: '仅覆盖给定快照；没有原始单据时，语义冲突只能保留候选。',
@@ -390,26 +402,39 @@ try {
     checks: [{ id: 'coverage_once', statement: '每条原始记录恰好被分配或明确标为未确认一次。' }],
     note: '从通用三笔样例运行提炼的测试方法。',
   }, { agent: a }))
-  check(assetReply.ok && assetReply.asset.status === 'active' && assetReply.asset.current_version === 1
-    && assetReply.asset.function_title === '银行流水匹配' && /^fn_[a-f0-9]{8}$/.test(assetReply.asset.function_id)
-    && /^ast_[a-f0-9]{8}$/.test(assetReply.asset.id)
-    && assetReply.note.includes('自动归入') && assetReply.note.includes('不需要人工审批')
-    && !assetReply.note.includes('等待'), `journal_custom_asset 未自动保存生效归框：${JSON.stringify(assetReply)}`)
+  check(assetReply.ok && assetReply.asset.slug === 'bank_match' && assetReply.asset.status === 'active'
+    && assetReply.asset.title === '任意资料逐笔核对' && assetReply.replaced === false
+    && assetReply.scripts.run_id === labA.id && assetReply.scripts.count === 2
+    && assetReply.note.includes('.labs/bank_match/') && assetReply.note.includes('不保留旧版本')
+    && assetReply.note.includes('scripts/') && assetReply.note.includes('不需要人工审批')
+    && !assetReply.note.includes('等待'),
+  `journal_custom_asset 未自动保存生效功能目录/脚本：${JSON.stringify(assetReply)}`)
+  const featureDir = join(jobs, '.labs', 'bank_match')
+  check(existsSync(join(featureDir, 'SKILL.md')) && existsSync(join(featureDir, 'references', 'lessons.md'))
+    && existsSync(join(featureDir, 'assets', 'presentation.json'))
+    && existsSync(join(featureDir, 'checks', 'contracts.json'))
+    && existsSync(join(featureDir, 'scripts', labA.id, 'check.py'))
+    && existsSync(join(featureDir, 'scripts', labA.id, 'build_answer.py'))
+    && !existsSync(join(featureDir, 'scripts', labA.id, 'answer.json'))
+    && !existsSync(join(featureDir, 'versions')) && !existsSync(join(featureDir, 'asset.json'))
+    && readdirSync(join(jobs, '.labs')).join(',') === 'bank_match',
+  `功能目录不是预期扁平结构或脚本归集不对：${readdirSync(join(jobs, '.labs'))}`)
   viewA = await lab.view(null, labA.id)
-  check(viewA.status === 'accepted' && viewA.submission_count === 1 && viewA.submissions[0].render_exists
-    && viewA.asset_id === assetReply.asset.id && viewA.asset?.status === 'active',
-    '定制实验结果没同步进工作台视图')
+  check(viewA.status === 'accepted' && viewA.feature_slug === 'bank_match'
+    && existsSync(join(jobs, 'deliverables', `${labA.id}.xlsx`))
+    && (await lab.getAsset(null, 'bank_match')).status === 'active',
+  '定制运行保存功能目录后没同步到功能视图')
   const briefAfterSave = JSON.parse(await a.tools.get('journal_custom_brief').execute({}, { agent: a }))
-  check(briefAfterSave.asset_draft_format?.function_id && briefAfterSave.experiment_functions.some((item) =>
-    item.id === assetReply.asset.function_id && item.title === '银行流水匹配')
+  check(briefAfterSave.asset_draft_format?.function_slug && briefAfterSave.experiment_functions.some((item) =>
+    item.slug === 'bank_match' && item.title === '任意资料逐笔核对' && item.status === 'active')
     && briefAfterSave.asset_draft_format.why.includes('accepted / accepted_with_warnings / needs_review')
-    && briefAfterSave.method_assets.some((item) => item.id === assetReply.asset.id
-      && item.version === 1 && item.function_title === '银行流水匹配'
+    && briefAfterSave.method_assets.some((item) => item.slug === 'bank_match'
+      && !('version' in item)
       && item.presentation.tables[0].name === 'detail_table'),
-  'AI 保存后应立即归框生效并进入后续 brief，不等待人工审批')
+  'AI 保存后应立即覆盖生效并进入后续 brief，不等待人工审批')
   const againReply = JSON.parse(await a.tools.get('journal_custom_asset').execute({
-    function_name: '不应另起新框',
-    title: '任意资料逐笔核对',
+    function_slug: 'bank_match',
+    title: '任意资料逐笔核对（覆盖）',
     purpose: '同一实验再写时只补充原有方法。',
     applicability: '仅覆盖给定快照。',
     materials: '原始对象清单、对照资料。',
@@ -418,16 +443,18 @@ try {
     presentation: { tables: [{ name: 'detail_table', label: '逐笔核对明细', columns: [{ key: 'source_id', label: '源编号', type: 'text' }] }] },
     note: '补充教训。',
   }, { agent: a }))
-  check(againReply.ok && againReply.asset.id === assetReply.asset.id && againReply.asset.function_id === assetReply.asset.function_id
-    && againReply.version === 2 && againReply.asset.current_version === 2,
-  '同一实验再次调用只应给原资产增版，不应改换功能框')
-  // 每次进入模型步前刷新；模拟一次普通 pre-step，检查注入目录已跟到 v2 且只有元数据。
+  check(againReply.ok && againReply.asset.slug === 'bank_match' && againReply.replaced === true
+    && againReply.scripts.count === 2 && !('version' in againReply)
+    && readdirSync(join(jobs, '.labs')).join(',') === 'bank_match'
+    && readFileSync(join(featureDir, 'SKILL.md'), 'utf8').includes('任意资料逐笔核对（覆盖）'),
+  '同一功能再次保存应直接覆盖同一目录、不留版本')
+  // 每次进入模型步前刷新；模拟一次普通 pre-step，检查注入目录已跟到最新内容且只有元数据。
   await step(a, [])
   const catalogA = a.promptContexts.get(SKILL_CATALOG_CONTEXT)?.text() || ''
   check(catalogA.includes('<experiment_area_functions>')
-    && catalogA.includes('功能 "银行流水匹配"')
-    && catalogA.includes('{"name":"任意资料逐笔核对","version":2,"description":"同一实验再写时只补充原有方法。"}')
-    && !catalogA.includes('"version":1') && !catalogA.includes('"workflow"')
+    && catalogA.includes('"slug":"bank_match"') && catalogA.includes('"name":"任意资料逐笔核对（覆盖）"')
+    && catalogA.includes('"description":"同一实验再写时只补充原有方法。"')
+    && !catalogA.includes('"version"') && !catalogA.includes('"workflow"')
     && !catalogA.includes('"checks"') && !catalogA.includes('coverage_once')
     && !catalogA.includes('建立候选；只在证据充分时认定对应')
     && !catalogA.includes('"function_id"') && !catalogA.includes('"asset_id"'),
@@ -437,26 +464,26 @@ try {
   await step(a, [{ role: 'user', id: 'msg-a-after', content: [fileBlock('att_late', '更晚的资料.csv', 12)] }])
   const lockedView = await lab.view(null, labA.id)
   const lockedBrief = JSON.parse(await a.tools.get('journal_custom_brief').execute({}, { agent: a }))
-  check(lockedView.source_count === 5 && lockedView.acceptance_version === 1
+  check(lockedView.source_count === 5 && lockedView.acceptance_frozen === true
     && lockedView.input_errors.some((x) => x.message.includes('更晚的资料.csv') && x.message.includes('冻结'))
     && lockedBrief.input_errors.length === lockedView.input_errors.length,
   '冻结后追加附件没有留下可见的拒收原因，或篡改了原件')
 
-  // ── ⑥ 会话隔离：另一条定制会话有自己的实验，一个实验的工具不能替另一会话作答 ──
+  // ── ⑥ 会话隔离：另一条定制会话有自己的临时运行，一个运行的工具不能替另一会话作答 ──
   const b = makeAgent('session-custom-b', 'custom')
   liveAgents.push(b)
   await fire('agent/created', { agent: b })
   const noBind = await a.tools.get('journal_custom_brief').execute({}, { agent: b })
-  check(noBind.startsWith('失败：') && noBind.includes('未绑定'), '没有绑定的会话不该借用别的实验')
+  check(noBind.startsWith('失败：') && noBind.includes('未绑定'), '没有绑定的会话不该借用别的运行')
   await step(b, [{ role: 'user', id: 'msg-b-1', content: [textBlock('另一个独立任务'), fileBlock('att_ledger', '另一份.xlsx', fileBytes.length)] }])
-  labs = (await lab.list(null)).labs
-  const labB = labs.find((x) => x.session_id === 'session-custom-b')
-  check(labs.length === 2 && labB && labB.id !== labA.id && labB.goal === '另一个独立任务', '第二会话没建独立实验')
+  const labB = await lab.findBySession(null, 'session-custom-b')
+  check(labB && labB.id !== labA.id && labB.goal === '另一个独立任务'
+    && readdirSync(join(work, 'runtime')).length === 2, '第二会话没建独立临时运行区')
   const briefB = JSON.parse(await b.tools.get('journal_custom_brief').execute({}, { agent: b }))
   check(briefB.lab.id === labB.id && briefB.lab.goal === '另一个独立任务' && briefB.sources.length === 1,
-    '第二会话读到了别的实验或自己的原件不完整')
+    '第二会话读到了别的运行或自己的原件不完整')
   const catalogB = b.promptContexts.get(SKILL_CATALOG_CONTEXT)?.text() || ''
-  check(catalogB.includes('功能 "银行流水匹配"') && catalogB.includes('"version":2')
+  check(catalogB.includes('"slug":"bank_match"') && catalogB.includes('"name":"任意资料逐笔核对（覆盖）"')
     && catalogB === catalogA,
   '另一条定制模式会话没拿到同一份实验区已有功能元数据')
   check([standard, ...otherModes].every((agent) => agent.promptContexts.size === 0
@@ -484,4 +511,4 @@ if (failures.length) {
   failures.forEach((item) => console.error(`   - ${item}`))
   process.exit(1)
 }
-console.log('✅ 定制模式接线：会话自动建账、原生文件/图片原字节留存、补充资料与坏附件可见、零参数绑定验收/提交/渲染、会话隔离与回收；已有功能 SKILL.md 元数据仅自动注入 custom 上下文并逐次刷新')
+console.log('✅ 定制模式接线：临时运行区、原生文件/图片原字节副本、坏附件可见、零参数绑定验收/提交/渲染到独立交付目录、同 slug 覆盖功能目录并收集脚本、会话隔离与回收；已有功能元数据仅自动注入 custom 上下文并逐次刷新')

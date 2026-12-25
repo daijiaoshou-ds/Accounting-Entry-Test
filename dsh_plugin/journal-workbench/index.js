@@ -54,7 +54,7 @@ export function apply(ctx, config) {
 
   // 根上只常驻 journal_load 一个加载器：它按调用者把所需分组的 journal_* 工具
   // 注册进那个 agent 自己的 scope（别的会话看不见），避免全量 schema 每轮注入。
-  const toolset = createToolLoader(ops, intake, lab)
+  const toolset = createToolLoader(ops, intake)
   ctx.on('agent/disposed', ({ agent }) => toolset.forget(agent))
   ctx.effect(() => {
     const disposeLoader = ctx.tools.register(toolset.loader)

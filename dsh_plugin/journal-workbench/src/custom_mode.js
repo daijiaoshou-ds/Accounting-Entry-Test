@@ -1,6 +1,6 @@
 import { createCustomModeTools } from './tools.js'
 
-/** 第六个 DSH agent preset 的身份。工作台 bundle 声明它，本模块把它接到实验账本。 */
+/** 第六个 DSH agent preset 的身份。工作台 bundle 声明它，本模块把它接到本次临时运行区。 */
 export const CUSTOM_PRESET_ID = 'custom'
 export const CUSTOM_PRESET_NAME = '定制模式'
 /** 只挂在 custom preset 的 Agent 作用域上；其他模式的 Agent 不注册、不接收。 */
@@ -87,13 +87,13 @@ async function readAttachment(attachments, item) {
  *   agent 自动挂载，只在预设为 custom 的会话里出现。
  * - 已有功能的 SKILL.md 元数据目录注册在这个 Agent 的 systemPrompt.context 上，
  *   是必需的动态运行时上下文；只在 custom 作用域生效，切回其他预设即卸下。
- * - 首个用户回合进入模型前，平台先建实验并绑定 session id；原生文件/图片附件
- *   按原始字节收进 lab store。模型忘调工具，账也已经落下。
- * - 后续用户补充资料仍归同一实验；一旦验收定义冻结，实验账本拒绝追加，并把
+ * - 首个用户回合进入模型前，平台先在系统临时区建本次运行并绑定 session id；原生文件/图片附件
+ *   按原始字节收进临时原件区。模型忘调工具，临时工作目录也已经建好。
+ * - 后续用户补充资料仍归同一运行；一旦验收定义冻结，本次运行拒绝追加，并把
  *   没留存成功的附件原因显示在 brief/工作台上，不悄悄漏掉。
  */
 export function createCustomMode({ ctx, lab }) {
-  if (!lab) throw new Error('createCustomMode 需要实验账本')
+  if (!lab) throw new Error('createCustomMode 需要实验区运行时')
   const mounted = new Map()
   const attaching = new Set()
   let disposed = false
@@ -170,8 +170,8 @@ export function createCustomMode({ ctx, lab }) {
     try {
       await ingest(agent, payload?.messages || [])
     } catch (error) {
-      // 实验账本建不出来时不要假装工作已经落盘：阻断这一回合并说明原因。
-      throw new Error(`定制模式没能建立实验记录：${error?.message || String(error)}`)
+      // 临时运行区建不出来时不要假装工作已经落盘：阻断这一回合并说明原因。
+      throw new Error(`定制模式没能建立临时运行区：${error?.message || String(error)}`)
     }
     // 每次进入模型步前刷新当前生效的 SKILL.md 元数据；DSH 在 pre-step 后会再次读取
     // 上下文 provider，所以刚保存/修订/停用的功能从下一次模型请求起就是最新目录。
