@@ -3,6 +3,9 @@ import { createCustomModeTools } from './tools.js'
 /** 第六个 DSH agent preset 的身份。工作台 bundle 声明它，本模块把它接到实验账本。 */
 export const CUSTOM_PRESET_ID = 'custom'
 export const CUSTOM_PRESET_NAME = '定制模式'
+/** 只挂在 custom preset 的 Agent 作用域上；其他模式的 Agent 不注册、不接收。 */
+export const SKILL_CATALOG_CONTEXT = 'journal:experiment-skill-metadata'
+export const SKILL_CATALOG_ORDER = 300
 
 const MAX_SOURCE_BYTES = 128 * 1024 * 1024
 const MAX_GOAL_CHARS = 12_000
@@ -82,6 +85,8 @@ async function readAttachment(attachments, item) {
  *
  * - preset 本身只负责该模式的提示词与常规文件/命令能力；实验工具在这里按
  *   agent 自动挂载，只在预设为 custom 的会话里出现。
+ * - 已有功能的 SKILL.md 元数据目录注册在这个 Agent 的 systemPrompt.context 上，
+ *   是必需的动态运行时上下文；只在 custom 作用域生效，切回其他预设即卸下。
  * - 首个用户回合进入模型前，平台先建实验并绑定 session id；原生文件/图片附件
  *   按原始字节收进 lab store。模型忘调工具，账也已经落下。
  * - 后续用户补充资料仍归同一实验；一旦验收定义冻结，实验账本拒绝追加，并把
@@ -147,6 +152,20 @@ export function createCustomMode({ ctx, lab }) {
     }
   }
 
+  async function refreshSkillCatalog(agent, entry) {
+    const task = entry.catalogQueue.then(async () => {
+      if (disposed || mounted.get(agent) !== entry || !isCustomAgent(agent)) return
+      try {
+        const text = await lab.skillCatalog(agent)
+        if (!disposed && mounted.get(agent) === entry && isCustomAgent(agent)) entry.catalogText = text
+      } catch {
+        // 元数据目录读取失败不阻断实验或交付；保留上一次成功目录，后续步再试。
+      }
+    })
+    entry.catalogQueue = task.catch(() => {})
+    return entry.catalogQueue
+  }
+
   async function preStep(agent, payload, next) {
     try {
       await ingest(agent, payload?.messages || [])
@@ -154,6 +173,10 @@ export function createCustomMode({ ctx, lab }) {
       // 实验账本建不出来时不要假装工作已经落盘：阻断这一回合并说明原因。
       throw new Error(`定制模式没能建立实验记录：${error?.message || String(error)}`)
     }
+    // 每次进入模型步前刷新当前生效的 SKILL.md 元数据；DSH 在 pre-step 后会再次读取
+    // 上下文 provider，所以刚保存/修订/停用的功能从下一次模型请求起就是最新目录。
+    const entry = mounted.get(agent)
+    if (entry) await refreshSkillCatalog(agent, entry)
     return next()
   }
 
@@ -165,6 +188,7 @@ export function createCustomMode({ ctx, lab }) {
     }
     attaching.add(agent)
     const disposers = []
+    const entry = { disposers, catalogText: '', catalogQueue: Promise.resolve() }
     try {
       // 旧实验区的 journal_load 是面向标准会话的加载器，不适用于已经自动绑定
       // 专属工具的定制模式；在当前 agent 层遮掉，避免模型再走“先加载”。
@@ -182,6 +206,17 @@ export function createCustomMode({ ctx, lab }) {
       }
       const offStep = agent.ctx.on?.('agent/pre-step', (payload, next) => preStep(agent, payload, next))
       if (typeof offStep === 'function') disposers.push(offStep)
+      if (typeof agent.ctx.systemPrompt?.context !== 'function') {
+        throw new Error('这个 Agent 的上下文没有 systemPrompt 服务，无法注入已有功能元数据')
+      }
+      const offCatalog = agent.ctx.systemPrompt.context({
+        name: SKILL_CATALOG_CONTEXT,
+        order: SKILL_CATALOG_ORDER,
+        required: true,
+        interpolate: false,
+        text: () => (disposed || mounted.get(agent) !== entry ? '' : entry.catalogText),
+      })
+      if (typeof offCatalog === 'function') disposers.push(offCatalog)
     } catch (error) {
       for (const dispose of disposers.reverse()) {
         try { dispose() } catch { /* 挂载失败时尽力回滚 */ }
@@ -190,7 +225,9 @@ export function createCustomMode({ ctx, lab }) {
     } finally {
       attaching.delete(agent)
     }
-    mounted.set(agent, { disposers })
+    mounted.set(agent, entry)
+    // 提前预热一次，让首个模型步之前 Provider 通常已有目录；preStep 仍会逐次刷新。
+    refreshSkillCatalog(agent, entry)
     return true
   }
 

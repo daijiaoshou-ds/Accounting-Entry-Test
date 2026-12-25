@@ -327,7 +327,7 @@ export function createTools(ops, intake, lab) {
     textTool({
       name: 'journal_lab_brief',
       description: '实验区入口（只读）：返回实验目标、原始文件清单与绝对路径、可写工作目录、'
-        + '机器答案 JSON 的格式、已冻结的验收定义、最近回执，以及人工确认后沉淀的验收经验。'
+        + '机器答案 JSON 的格式、已冻结的验收定义、最近回执、验收经验，以及当前生效的功能框和完整可复用方法资产。'
         + '原件只读；分析、写脚本、清洗口径都由你决定，不需要字段映射或固定流程。'
         + '正式交付不是 Excel：把机器答案写到 work/ 下，再由平台验收和渲染。',
       parameters: {
@@ -494,13 +494,14 @@ export function createCustomModeTools(lab) {
       + '交付并取得非驳回回执后，必须调用它提交：功能目标、所需资料、适用边界、'
       + '执行流程与继续门槛、判断经验及条件/反例、面向用户的表与字段呈现规格、可机械验证的约束。'
       + '只写可迁移的方法：不要把本次行号、笔数、金额、命中结果或本次答案写死成规则，不要把当次业务实现'
-      + '脚本当资产；具体脚本由后续执行针对当次资料现场编写。先看 brief.experiment_functions：本次任务与已有功能框同类时传 function_id，'
-      + '与它已有的资产放在一起；要走新框时传简洁的 function_name，不传则用 title 作框名，同名会自动归并。'
+      + '脚本当资产；具体脚本由后续执行针对当次资料现场编写。先看上下文自动注入的实验区功能元数据（name/version/description）'
+      + '和 brief.experiment_functions：本次任务与已有功能框同类时传它的 function_id，与已有资产放在一起、不要重复建框；'
+      + '要走新框时传简洁的 function_name，不传则用 title 作框名，同名会自动归并。'
       + '平台保存即生效，当前不做人工审批，不要让用户再去确认或采用；同一实验再次提交只增版本，旧版保留，人工修订后也直接生效。',
     parameters: {
       type: 'object',
       properties: {
-        function_id: { type: 'string', description: '可选：已有功能框 id（来自 journal_custom_brief 的 experiment_functions）。同一实验已绑定资产时沿用原功能，不要再换。' },
+        function_id: { type: 'string', description: '可选：已有功能框 id（先用注入的功能元数据判断同类，再从 journal_custom_brief 的 experiment_functions 取 id）。同一实验已绑定资产时沿用原功能，不要再换。' },
         function_name: { type: 'string', description: '可选：新建功能框时显示给用户的简洁功能名，如“银行流水匹配”；不传则使用 title，已有同名功能会自动归入' },
         title: { type: 'string', description: '可复用功能的名称，最多 120 字' },
         purpose: { type: 'string', description: '功能目标：它替用户解决什么、交付什么' },

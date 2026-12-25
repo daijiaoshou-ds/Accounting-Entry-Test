@@ -22,6 +22,8 @@ export const ASSET_VERSION_DIR_RE = /^v\d{4}$/
 const CHECK_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/
 const COLUMN_TYPES = new Set(['text', 'number', 'integer', 'amount', 'boolean', 'date', 'datetime'])
 const MAX_CONTENT_BYTES = 256 * 1024
+/** SKILL.md 元数据层只带一句短描述，不把整段目标或流程塞进定制模式上下文。 */
+export const SKILL_DESCRIPTION_MAX = 200
 
 function now() {
   return new Date().toISOString()
@@ -49,6 +51,12 @@ function writeJson(path, value) {
 function clip(value, max) {
   const text = String(value ?? '')
   return text.length > max ? `${text.slice(0, max)}…` : text
+}
+
+function oneLine(value, max) {
+  const text = String(value ?? '').replace(/\s+/g, ' ').trim()
+  const chars = [...text]
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text
 }
 
 function versionName(version) {
@@ -196,9 +204,36 @@ export function normalizeAssetContent(input) {
   return content
 }
 
+/**
+ * 每个资产版本对应一份可复用方法 SKILL.md。元数据层只放短信息：
+ * name＝方法名，version＝该快照版本号，description＝功能目标的单行短摘要。
+ * 运行时注入也只读取这三项；完整正文留在 SKILL.md 与 manifest 中按需读取。
+ */
+export function skillMetadata(manifest) {
+  const version = Number(manifest?.version)
+  if (!Number.isInteger(version) || version < 1) throw new Error('功能资产版本号不合法')
+  return {
+    name: oneLine(manifest.title, 120),
+    version,
+    description: oneLine(manifest.content?.purpose, SKILL_DESCRIPTION_MAX),
+  }
+}
+
+function renderSkillMetadata(metadata) {
+  return [
+    '---',
+    `name: ${JSON.stringify(metadata.name)}`,
+    `version: ${metadata.version}`,
+    `description: ${JSON.stringify(metadata.description)}`,
+    '---',
+  ].join('\n')
+}
+
 function renderSkill(manifest) {
   const c = manifest.content
   return [
+    renderSkillMetadata(skillMetadata(manifest)),
+    '',
     `# ${manifest.title}`,
     '',
     '## 功能目标',
@@ -321,6 +356,66 @@ export function listFunctions(root) {
   }
   return [...boxes.values()].sort((a, b) =>
     String(a.created_at).localeCompare(String(b.created_at)) || String(a.id).localeCompare(String(b.id)))
+}
+
+/**
+ * 当前可复用的全部方法的元数据层，按功能框分组。只读未停用资产的当前生效版本；
+ * 旧资产没有元数据文件或旧 SKILL.md 没有 frontmatter 时，同样从 manifest 派生，
+ * 不改写历史快照。磁盘上缺文件与旧资产都不必为这一层做数据迁移。
+ */
+export function activeSkillGroups(root) {
+  const active = new Map()
+  for (const summary of listAssets(root)) {
+    if (summary.status !== 'active') continue
+    try {
+      const dir = assetDir(root, summary.id)
+      const manifest = readManifest(dir, summary.current_version)
+      const entries = active.get(summary.function_id) || []
+      entries.push({
+        asset_id: summary.id, created_at: summary.created_at || '', metadata: skillMetadata(manifest),
+      })
+      active.set(summary.function_id, entries)
+    } catch {
+      // 损坏的版本不进入模型上下文；其余功能照常可读。
+    }
+  }
+  const groups = []
+  for (const fn of listFunctions(root)) {
+    const entries = active.get(fn.id)
+    if (!entries?.length) continue
+    entries.sort((a, b) =>
+      String(a.created_at).localeCompare(String(b.created_at)) || String(a.asset_id).localeCompare(String(b.asset_id)))
+    groups.push({ id: fn.id, title: fn.title, skills: entries.map((entry) => entry.metadata) })
+  }
+  return groups
+}
+
+/** 上下文里的 JSON 文本不让资产标题/描述闭合外层标签；仍是合法 JSON。 */
+function promptJson(value) {
+  return JSON.stringify(value).replace(/</g, '\\u003c')
+}
+
+/**
+ * 定制模式运行时上下文的正文。只带生效功能的 SKILL.md 元数据（name/version/description），
+ * 不注入正文、经验、呈现规格、校验或业务脚本；完整内容由 journal_custom_brief 按需读取。
+ * 没有可复用方法时返回空串，由 DSH 决定不发送空快照。
+ */
+export function renderSkillCatalog(root) {
+  const groups = activeSkillGroups(root)
+  if (!groups.length) return ''
+  const lines = [
+    '<experiment_area_functions>',
+    '审计工作台实验区已有功能（按功能框分组）。每项是对应方法 SKILL.md 的元数据层，只含 name、version、description，不含方法正文或业务规则：',
+  ]
+  for (const group of groups) {
+    lines.push(`- 功能 ${promptJson(group.title)}：`)
+    for (const skill of group.skills) lines.push(`  - ${promptJson(skill)}`)
+  }
+  lines.push(
+    '这些元数据用于识别已经定制过的功能、避免重复建设；需要完整方法内容或 function_id 时，调用 journal_custom_brief。',
+    '</experiment_area_functions>',
+  )
+  return lines.join('\n')
 }
 
 function versionList(dir, meta) {

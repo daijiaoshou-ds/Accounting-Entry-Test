@@ -1,9 +1,10 @@
 /**
  * 实验区方法资产：不需要审批，AI/人保存即生效；按功能框归组；版本只增；停用/删除与接口。
  *
- * 断言的是“可复用方法”的沉淀边界：资产生成 SKILL.md、lessons.md、presentation.json、
- * contracts.json；当次业务脚本不写进资产。未停用资产的当前版本自动进入后续 brief，
- * 功能框内可以有多份相关资产；旧资产无需迁移文件即可按自身标题形成一个功能框。
+ * 断言的是“可复用方法”的沉淀边界：资产生成带元数据层的 SKILL.md、lessons.md、
+ * presentation.json、contracts.json；当次业务脚本不写进资产。未停用资产的当前版本
+ * 自动进入后续 brief，其 SKILL.md 元数据（name/version/description）按功能框进入
+ * 定制上下文目录；功能框内可以有多份相关资产；旧资产无需迁移文件即可派生元数据。
  *
  * node _dev/tests/test_assets.mjs
  */
@@ -15,7 +16,8 @@ import { join } from 'node:path'
 import { Readable } from 'node:stream'
 
 import {
-  normalizeAssetContent, saveAsset as saveAssetRecord,
+  SKILL_DESCRIPTION_MAX, activeSkillGroups, normalizeAssetContent, renderSkillCatalog,
+  saveAsset as saveAssetRecord, skillMetadata,
 } from '../../dsh_plugin/journal-workbench/src/assets.js'
 import { createLab } from '../../dsh_plugin/journal-workbench/src/lab.js'
 import { registerRoutes } from '../../dsh_plugin/journal-workbench/src/http.js'
@@ -39,6 +41,19 @@ const settings = {
   labCheckTimeoutMs: 30_000,
 }
 const lab = createLab({ settings })
+
+function readFrontmatter(text) {
+  const match = /^---\n([\s\S]*?)\n---\n/.exec(text)
+  if (!match) return null
+  const data = { keys: [] }
+  for (const line of match[1].split('\n')) {
+    const hit = /^([a-z_]+): (.+)$/.exec(line)
+    if (!hit) return null
+    data.keys.push(hit[1])
+    data[hit[1]] = hit[1] === 'version' ? Number(hit[2]) : JSON.parse(hit[2])
+  }
+  return data
+}
 
 const baseContent = () => ({
   purpose: '把两批逐笔记录按业务证据对应，确认覆盖并披露不能确认的差异。',
@@ -96,7 +111,28 @@ try {
   for (const rel of ['manifest.json', 'SKILL.md', 'references/lessons.md', 'assets/presentation.json', 'checks/contracts.json']) {
     check(existsSync(join(v1dir, rel)), `v1 缺少派生文件 ${rel}`)
   }
-  check(readFileSync(join(v1dir, 'SKILL.md'), 'utf8').includes('不固化在本资产中'), 'SKILL.md 缺不固化脚本边界')
+  const skillV1 = readFileSync(join(v1dir, 'SKILL.md'), 'utf8')
+  const metaV1 = readFrontmatter(skillV1)
+  check(skillV1.includes('不固化在本资产中'), 'SKILL.md 缺不固化脚本边界')
+  check(metaV1 && metaV1.keys.join(',') === 'name,version,description'
+    && metaV1.name === '流水逐笔入账核对' && metaV1.version === 1
+    && metaV1.description === baseContent().purpose
+    && skillV1.includes('---\n\n# 流水逐笔入账核对\n'),
+  `SKILL.md 缺仅含 name/version/description 的元数据层：${skillV1.slice(0, 240)}`)
+  const longMeta = skillMetadata({
+    title: '  多  空格\n标题  ', version: 2,
+    content: { purpose: `目标带"引号"和换行\n${'长'.repeat(SKILL_DESCRIPTION_MAX + 20)}` },
+  })
+  check(longMeta.name === '多 空格 标题' && longMeta.version === 2
+    && longMeta.description.startsWith('目标带"引号"和换行 长') && longMeta.description.endsWith('…')
+    && [...longMeta.description].length === SKILL_DESCRIPTION_MAX,
+  'SKILL.md 元数据层没有压成单行或没有限制短描述长度')
+  let groups = activeSkillGroups(root)
+  check(groups.length === 1 && groups[0].id === fnId && groups[0].title === '银行流水匹配'
+    && groups[0].skills.length === 1 && groups[0].skills[0].name === '流水逐笔入账核对'
+    && groups[0].skills[0].version === 1 && groups[0].skills[0].description === baseContent().purpose
+    && Object.keys(groups[0].skills[0]).join(',') === 'name,version,description',
+  `生效功能元数据目录不对：${JSON.stringify(groups)}`)
   const v1Raw = readFileSync(join(v1dir, 'manifest.json'), 'utf8')
   let listed = await lab.listAssetLibrary(null)
   check(listed.assets.length === 1 && listed.functions.length === 1
@@ -117,6 +153,11 @@ try {
   })
   check(second.asset.id === id && second.asset.function_id === fnId && second.version.version === 2
     && readFileSync(join(v1dir, 'manifest.json'), 'utf8') === v1Raw, 'AI 再保存覆盖了旧版或另起了资产/功能框')
+  const metaV2 = readFrontmatter(readFileSync(join(dir, 'versions', 'v0002', 'SKILL.md'), 'utf8'))
+  check(metaV2?.version === 2 && metaV2.name === '流水逐笔入账核对'
+    && readFrontmatter(skillV1)?.version === 1, '新版本 SKILL.md 元数据版本号不对，或改写了旧版')
+  groups = activeSkillGroups(root)
+  check(groups[0].skills[0].version === 2, '上下文元数据目录没切到新生效版本')
   let view = await lab.getAsset(null, id)
   check(view.status === 'active' && view.current_version === 2 && view.selected.current === true
     && view.selected.content.lessons.includes('证据链闭环'), 'AI 新版本未直接成为当前生效版本')
@@ -134,6 +175,16 @@ try {
   check(related.asset.id !== id && related.asset.function_id === fnId
     && related.asset.function_title === '银行流水匹配' && related.version.version === 1,
   '同名功能的新相关资产未归入原功能框，或错误改写了别的实验资产')
+  groups = activeSkillGroups(root)
+  check(groups.length === 1 && groups[0].skills.length === 2
+    && groups[0].skills.map((item) => item.name).join(',') === '流水逐笔入账核对,同客同额分组核对',
+  `同一功能框下的多份 SKILL.md 元数据没有归在一起：${JSON.stringify(groups)}`)
+  const catalog = renderSkillCatalog(root)
+  check(catalog.includes('<experiment_area_functions>') && catalog.includes('功能 "银行流水匹配"')
+    && catalog.includes('"name":"同客同额分组核对","version":1')
+    && !catalog.includes('"workflow"') && !catalog.includes('"checks"')
+    && !catalog.includes('不固化在本资产中') && !catalog.includes('同额不等于同一业务'),
+  '注入上下文目录混进了方法正文、业务规则或没列相关方法的元数据')
   listed = await lab.listAssetLibrary(null)
   check(listed.assets.length === 2 && listed.functions.length === 1
     && listed.functions[0].asset_count === 2 && listed.functions[0].active_count === 2,
@@ -164,6 +215,15 @@ try {
   check(edited.version.version === 3 && edited.version.author === 'human'
     && edited.asset.status === 'active' && edited.asset.function_id === fnId
     && edited.asset.title === '流水与序时账逐笔核对', '人工修订应直接成为新生效版本并保留功能框')
+  const metaV3 = readFrontmatter(readFileSync(join(dir, 'versions', 'v0003', 'SKILL.md'), 'utf8'))
+  check(metaV3?.name === '流水与序时账逐笔核对' && metaV3.version === 3
+    && metaV3.description === '人工修订后的功能目标：确认每笔流水并定位差异。',
+  '人工修订后的 SKILL.md 元数据没有随新生效版本更新')
+  groups = activeSkillGroups(root)
+  const editedGroup = groups.find((item) => item.id === fnId)
+  check(editedGroup?.title === '银行流水匹配' && editedGroup.skills[0].name === '流水与序时账逐笔核对'
+    && editedGroup.skills[0].version === 3 && editedGroup.skills[0].description.startsWith('人工修订后的功能目标'),
+  '修订后上下文目录没保留原功能框归属或没切到新元数据')
   view = await lab.getAsset(null, id)
   check(view.selected.version === 3 && view.selected.current === true && view.current_version === 3, '人工修订后的选中版本不对')
   brief = await lab.brief(null, { lab: labA.id })
@@ -189,6 +249,11 @@ try {
   brief = await lab.brief(null, { lab: labA.id })
   check(!brief.method_assets.some((item) => item.id === id)
     && brief.method_assets.some((item) => item.id === related.asset.id), '停用一份资产误伤了同功能的其他资产')
+  groups = activeSkillGroups(root)
+  check(groups.find((item) => item.id === fnId)?.skills.length === 1
+    && groups.find((item) => item.id === fnId)?.skills[0].name === '同客同额分组核对'
+    && !renderSkillCatalog(root).includes('"name":"流水与序时账逐笔核对"'),
+  '停用资产的元数据仍注入上下文，或误删了同功能的其他方法元数据')
   listed = await lab.listAssetLibrary(null)
   check(listed.functions.length === 2 && listed.functions[0].asset_count === 2
     && listed.functions[0].active_count === 1 && listed.functions[0].archived_count === 1,
@@ -198,6 +263,8 @@ try {
   await expectThrow(() => lab.restoreAssetVersion(null, { id, version: 1 }), '停用', '停用后拒绝另存历史版本')
   await lab.archiveAsset(null, { id, archived: false })
   check((await lab.getAsset(null, id)).status === 'active', '重新启用应自动恢复生效')
+  check(activeSkillGroups(root).find((item) => item.id === fnId)?.skills.length === 2,
+    '重新启用后元数据目录没有恢复该资产')
   brief = await lab.brief(null, { lab: labA.id })
   check(brief.method_assets.find((item) => item.id === id).version === 4, '重新启用后旧资产没有恢复参考')
 
@@ -221,11 +288,20 @@ try {
   delete legacyMeta.function_id
   delete legacyMeta.function_title
   writeFileSync(legacyPath, JSON.stringify(legacyMeta, null, 2), 'utf8')
+  const legacySkillPath = join(root, 'assets', related.asset.id, 'versions', 'v0001', 'SKILL.md')
+  writeFileSync(legacySkillPath, '# 旧版渲染，没有元数据头\n', 'utf8')
   listed = await lab.listAssetLibrary(null)
   const legacyBox = listed.functions.find((item) => item.id === related.asset.id)
   check(legacyBox && legacyBox.title === '同客同额分组核对' && legacyBox.active_count === 1
     && listed.assets.find((item) => item.id === related.asset.id).status === 'active',
   '升级前的无功能字段资产没有自动形成一个功能框')
+  groups = activeSkillGroups(root)
+  const legacyGroup = groups.find((item) => item.id === related.asset.id)
+  check(legacyGroup?.title === '同客同额分组核对' && legacyGroup.skills.length === 1
+    && legacyGroup.skills[0].name === '同客同额分组核对' && legacyGroup.skills[0].version === 1
+    && renderSkillCatalog(root).includes('功能 "同客同额分组核对"')
+    && readFileSync(legacySkillPath, 'utf8') === '# 旧版渲染，没有元数据头\n',
+  '升级前的旧资产无法从 manifest 派生元数据，或只读目录时私自改写了旧 SKILL.md')
   const labD = await lab.create(null, { name: '旧功能续写', goal: '验证旧框可继续收相关资产。' })
   await expectThrow(() => lab.saveAssetDraft(null, {
     lab: labD.id, ...method({ function_id: 'fn_00000000' }),
@@ -239,6 +315,9 @@ try {
   check(listed.functions.length === 3 && mergedLegacy.asset_count === 2 && mergedLegacy.active_count === 2
     && listed.assets.find((item) => item.id === related.asset.id).function_id === related.asset.id,
   '旧资产续写后没有与原锚点合并为同一功能框')
+  groups = activeSkillGroups(root)
+  check(groups.find((item) => item.id === related.asset.id)?.skills.length === 2,
+    '旧功能框续写后上下文元数据目录没有同时列出两份方法')
 
   // ── ⑦ HTTP：列表含功能框；保存/查看/下载/停用/启用/旧版另存/删除；审批接口已移除 ──
   let routeConfig = null
@@ -309,6 +388,8 @@ try {
   listed = await lab.listAssetLibrary(null)
   check(listed.assets.length === 0 && listed.functions.length === 0
     && (await lab.view(null, labA.id)).asset === null, '删除资产误伤实验或列表/功能框残留')
+  check(activeSkillGroups(root).length === 0 && renderSkillCatalog(root) === '',
+    '所有功能资产删除后上下文元数据目录仍非空')
 } catch (error) {
   failures.push(`测试异常：${error?.stack || error}`)
 } finally {
@@ -320,4 +401,4 @@ if (failures.length) {
   for (const failure of failures) console.error(`   - ${failure}`)
   process.exit(1)
 }
-console.log('✅ 实验区方法资产：无需审批即生效 / 功能框归类与相关资产 / 版本只增 / 修订与旧版另存 / 停用删除 / 旧数据兼容 / HTTP 全通')
+console.log('✅ 实验区方法资产：SKILL.md 元数据层 / 生效功能目录只含短元数据 / 无需审批即生效 / 功能框归类与相关资产 / 版本只增 / 修订与旧版另存 / 停用删除 / 旧数据兼容 / HTTP 全通')

@@ -14,6 +14,7 @@ import {
   deleteAsset as deleteAssetRecord,
   listAssets as listAssetRecords,
   listFunctions as listFunctionRecords,
+  renderSkillCatalog,
   restoreVersion,
   saveAsset as saveAssetRecord,
   viewAsset as viewAssetRecord,
@@ -976,6 +977,12 @@ export function createLab({ settings }) {
     return { assets: listAssetRecords(ctx.root), functions: listFunctionRecords(ctx.root) }
   }
 
+  /** 定制模式运行时上下文：当前生效功能的 SKILL.md 元数据目录，只有短元数据，不含正文。 */
+  async function skillCatalog(agent) {
+    const ctx = await ctxFor(agent)
+    return renderSkillCatalog(ctx.root)
+  }
+
   async function getAsset(agent, id, { version } = {}) {
     const ctx = await ctxFor(agent)
     return viewAssetRecord(ctx.root, id, { version })
@@ -1059,7 +1066,7 @@ export function createLab({ settings }) {
     list, create, addSource, registerAcceptance, submit, view, remove, library,
     promote, deleteLesson, brief, download, fileRaw,
     findBySession, openForSession, recordInputIssue, includePaths,
-    saveAssetDraft, listAssetLibrary, getAsset, saveAssetHuman,
+    saveAssetDraft, listAssetLibrary, skillCatalog, getAsset, saveAssetHuman,
     archiveAsset, deleteAsset, restoreAssetVersion, downloadAsset,
     _validateAnswer: validateAnswer, _readableCheckResults: readableCheckResults,
   }

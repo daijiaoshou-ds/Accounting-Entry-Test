@@ -7,7 +7,8 @@
  *   ③ 原生文件、图片附件按原始字节留存，重复事件幂等，同名附件不覆盖，补充资料归同一实验；
  *   ④ 坏附件不吞掉实验，也不让 AI 误以为资料齐全；
  *   ⑤ 五个专属工具零参数 lab 绑定；验收冻结、提交、回执、程序渲染、自动归框生效的方法资产与工作台视图全通；
- *   ⑥ 冻结后追加附件只留问题记录，不改原件；会话/工具按 agent 隔离，销毁可回收。
+ *   ⑥ 冻结后追加附件只留问题记录，不改原件；会话/工具按 agent 隔离，销毁可回收；
+ *   ⑦ 已有功能的 SKILL.md 元数据自动注入定制模式上下文，仅 custom 注册且随切换/销毁回收。
  *
  *     node _dev/tests/test_custom_mode.mjs
  */
@@ -18,7 +19,8 @@ import { join } from 'node:path'
 
 import { createLab } from '../../dsh_plugin/journal-workbench/src/lab.js'
 import {
-  CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, createCustomMode, customTitleFromGoal, readUserInputs,
+  CUSTOM_PRESET_ID, CUSTOM_PRESET_NAME, SKILL_CATALOG_CONTEXT, SKILL_CATALOG_ORDER,
+  createCustomMode, customTitleFromGoal, readUserInputs,
 } from '../../dsh_plugin/journal-workbench/src/custom_mode.js'
 
 const REPO = process.cwd()
@@ -88,6 +90,7 @@ function makeAgent(id, preset) {
   const tools = new Map()
   const listeners = new Map()
   const restrictions = []
+  const promptContexts = new Map()
   const ctx = {
     _preset: preset,
     tools: {
@@ -108,9 +111,16 @@ function makeAgent(id, preset) {
       listeners.get(event).add(fn)
       return () => listeners.get(event)?.delete(fn)
     },
+    systemPrompt: {
+      context(definition) {
+        if (promptContexts.has(definition.name)) throw new Error(`重复上下文 ${definition.name}`)
+        promptContexts.set(definition.name, definition)
+        return () => { if (promptContexts.get(definition.name) === definition) promptContexts.delete(definition.name) }
+      },
+    },
   }
   return {
-    id, ctx, tools, listeners, restrictions,
+    id, ctx, tools, listeners, restrictions, promptContexts,
     session: { header: { id, agentPreset: preset } },
   }
 }
@@ -175,6 +185,14 @@ try {
   liveAgents.push(standard)
   await fire('agent/created', { agent: standard })
   check(standard.tools.size === 0 && !(standard.listeners.get('agent/pre-step')?.size), '标准模式被误挂了定制工具或监听')
+  const otherModes = ['chat', 'ptc', 'minimal', 'cordis'].map((preset) => makeAgent(`session-${preset}`, preset))
+  for (const agent of otherModes) {
+    liveAgents.push(agent)
+    await fire('agent/created', { agent })
+  }
+  check([standard, ...otherModes].every((agent) => agent.tools.size === 0
+    && !agent.listeners.get('agent/pre-step')?.size && agent.promptContexts.size === 0),
+  '非定制模式被注入了实验区功能元数据上下文或定制工具')
   check(await lab.list(null).then((x) => x.labs.length === 0), '标准模式不该自动建实验')
 
   // ── 真实 DSH 的新会话流程：空白 Agent 先按默认标准模式创建，用户在输入框选「定制模式」后 recompose ──
@@ -189,19 +207,27 @@ try {
   check([...recomposed.tools.keys()].sort().join(',') === 'journal_custom_acceptance,journal_custom_asset,journal_custom_brief,journal_custom_include,journal_custom_submit'
     && recomposed.restrictions.length === 1 && recomposed.listeners.get('agent/pre-step')?.size === 1,
   '空白会话切到定制模式后没有补挂专属工具、限制或 pre-step')
+  const recomposedCatalog = recomposed.promptContexts.get(SKILL_CATALOG_CONTEXT)
+  check(recomposedCatalog && recomposedCatalog.order === SKILL_CATALOG_ORDER
+    && recomposedCatalog.required === true && recomposedCatalog.interpolate === false
+    && recomposedCatalog.text() === '',
+  '切到定制模式后没有注册必需、字面量的 SKILL 元数据上下文 provider')
   // 未发首条消息前用户改回标准模式：这些注册必须卸下，不能污染标准会话；再选定制能恢复。
   recomposed.ctx._preset = 'standard'
   recomposed.session.header.agentPreset = 'standard'
   await fire('agent-preset/selected', recomposed.id)
   check(recomposed.tools.size === 0 && recomposed.restrictions.length === 0 && !(recomposed.listeners.get('agent/pre-step')?.size),
     '从定制模式切回标准模式后仍残留定制工具/限制/监听')
+  check(recomposed.promptContexts.size === 0, '从定制模式切回标准模式后仍残留已注入的功能元数据上下文')
   recomposed.ctx._preset = 'custom'
   recomposed.session.header.agentPreset = 'custom'
   await fire('agent-preset/selected', recomposed.id)
   check(recomposed.tools.size === 5 && recomposed.restrictions.length === 1, '再次切到定制模式后没有重新挂载')
+  check(recomposed.promptContexts.has(SKILL_CATALOG_CONTEXT), '再次切到定制模式后没有恢复功能元数据上下文')
   await fire('agent/disposed', { agent: recomposed })
   liveAgents.splice(liveAgents.indexOf(recomposed), 1)
-  check(recomposed.tools.size === 0 && recomposed.restrictions.length === 0, '重挂后的回收不正确')
+  check(recomposed.tools.size === 0 && recomposed.restrictions.length === 0 && recomposed.promptContexts.size === 0,
+    '重挂后的回收不正确')
 
   // ── ② ③ 首条用户消息自动建账；文件/图片原字节留存；重复步幂等 ──
   const a = makeAgent('session-custom-a', 'custom')
@@ -213,6 +239,8 @@ try {
     '专属工具不应暴露 lab 参数或沿用旧名字')
   check(a.restrictions.length === 1 && a.restrictions[0].deny?.join(',') === 'journal_load',
     '定制模式没有在自身作用域遮掉旧的 journal_load')
+  check(a.promptContexts.has(SKILL_CATALOG_CONTEXT) && a.promptContexts.get(SKILL_CATALOG_CONTEXT).text() === '',
+    '初始没有方法资产时定制模式上下文不该有伪造目录')
   const firstMessage = {
     role: 'user', id: 'msg-a-1', source: { kind: 'user' },
     content: [
@@ -364,6 +392,17 @@ try {
   check(againReply.ok && againReply.asset.id === assetReply.asset.id && againReply.asset.function_id === assetReply.asset.function_id
     && againReply.version === 2 && againReply.asset.current_version === 2,
   '同一实验再次调用只应给原资产增版，不应改换功能框')
+  // 每次进入模型步前刷新；模拟一次普通 pre-step，检查注入目录已跟到 v2 且只有元数据。
+  await step(a, [])
+  const catalogA = a.promptContexts.get(SKILL_CATALOG_CONTEXT)?.text() || ''
+  check(catalogA.includes('<experiment_area_functions>')
+    && catalogA.includes('功能 "银行流水匹配"')
+    && catalogA.includes('{"name":"任意资料逐笔核对","version":2,"description":"同一实验再写时只补充原有方法。"}')
+    && !catalogA.includes('"version":1') && !catalogA.includes('"workflow"')
+    && !catalogA.includes('"checks"') && !catalogA.includes('coverage_once')
+    && !catalogA.includes('建立候选；只在证据充分时认定对应')
+    && !catalogA.includes('"function_id"') && !catalogA.includes('"asset_id"'),
+  `定制模式上下文未自动注入最新 SKILL.md 元数据，或混入正文/额外字段：${catalogA}`)
 
   // 验收冻结后用户再补附件：原件仍冻结，问题写入账本，AI 的 brief 看得到。
   await step(a, [{ role: 'user', id: 'msg-a-after', content: [fileBlock('att_late', '更晚的资料.csv', 12)] }])
@@ -387,15 +426,24 @@ try {
   const briefB = JSON.parse(await b.tools.get('journal_custom_brief').execute({}, { agent: b }))
   check(briefB.lab.id === labB.id && briefB.lab.goal === '另一个独立任务' && briefB.sources.length === 1,
     '第二会话读到了别的实验或自己的原件不完整')
+  const catalogB = b.promptContexts.get(SKILL_CATALOG_CONTEXT)?.text() || ''
+  check(catalogB.includes('功能 "银行流水匹配"') && catalogB.includes('"version":2')
+    && catalogB === catalogA,
+  '另一条定制模式会话没拿到同一份实验区已有功能元数据')
+  check([standard, ...otherModes].every((agent) => agent.promptContexts.size === 0
+    && !agent.listeners.get('agent/pre-step')?.size),
+  '已有功能元数据或定制模式监听泄漏到了其他模式')
   const noTools = await a.tools.get('journal_custom_brief').execute({}, { agent: standard })
   check(noTools.startsWith('失败：') && noTools.includes('未绑定'), '标准模式误用绑定工具时没被拒绝')
 
   await fire('agent/disposed', { agent: a })
-  check(a.tools.size === 0 && a.restrictions.length === 0 && !(a.listeners.get('agent/pre-step')?.size),
-    'agent 销毁后定制工具/限制/监听未回收')
+  check(a.tools.size === 0 && a.restrictions.length === 0 && !(a.listeners.get('agent/pre-step')?.size)
+    && a.promptContexts.size === 0,
+  'agent 销毁后定制工具/限制/监听或功能元数据上下文未回收')
   check(b.tools.size === 5, '销毁 A 误伤了 B')
   custom.dispose()
-  check(b.tools.size === 0 && !(handlers.get('agent/created')?.size) && !(handlers.get('agent/disposed')?.size || new Set()).size
+  check(b.tools.size === 0 && b.promptContexts.size === 0
+    && !(handlers.get('agent/created')?.size) && !(handlers.get('agent/disposed')?.size || new Set()).size
     && !(handlers.get('tools/change')?.size) && !(handlers.get('agent-preset/selected')?.size),
     'dispose 未回收所有定制注册')
 } finally {
@@ -407,4 +455,4 @@ if (failures.length) {
   failures.forEach((item) => console.error(`   - ${item}`))
   process.exit(1)
 }
-console.log('✅ 定制模式接线：会话自动建账、原生文件/图片原字节留存、补充资料与坏附件可见、零参数绑定验收/提交/渲染、会话隔离与回收')
+console.log('✅ 定制模式接线：会话自动建账、原生文件/图片原字节留存、补充资料与坏附件可见、零参数绑定验收/提交/渲染、会话隔离与回收；已有功能 SKILL.md 元数据仅自动注入 custom 上下文并逐次刷新')
