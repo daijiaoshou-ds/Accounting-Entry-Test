@@ -1,7 +1,7 @@
 /**
  * 实验区界面离线渲染：工作台只保留「工作区 / 实验区」，实验区按“一个功能一个目录”展示；
  * 加号框调用 DSH 的 uiWorkspace.startSession(undefined,{agentPreset:'custom'})；
- * 功能只有生效/停用，保存直接覆盖，不留版本。
+ * 功能只有生效/停用，保存直接覆盖，不留版本；运行记录按运行 ID 展示并可查看、删除。
  * node _dev/tests/test_lab_ui.mjs
  */
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -118,9 +118,10 @@ const editorHtml = visible(renderToStaticMarkup(h(I.AssetEditor, {
   editing: { ...form, note: '' }, setEditing() {}, onSave() {}, onCancel() {}, busy: '',
 })))
 check(editorHtml.includes('编辑功能目录 .labs/bank_match/') && editorHtml.includes('修改内容会直接覆盖当前功能')
-  && editorHtml.includes('保存并覆盖') && editorHtml.includes('不保留旧版本') && editorHtml.includes('scripts/ 不动')
+  && editorHtml.includes('保存并覆盖') && editorHtml.includes('不保留旧版本') && editorHtml.includes('scripts/ 与 runs/ 不动')
+  && editorHtml.includes('bank-match')
   && !editorHtml.includes('新版本') && !editorHtml.includes('草稿') && !editorHtml.includes('采用') && !editorHtml.includes('人工确认'),
-'编辑端仍要求审批/草稿或仍说保存为新版本')
+  '编辑端仍要求审批/草稿或仍说保存为新版本')
 const detailHtml = visible(renderToStaticMarkup(h(I.AssetContentView, { content: sampleContent })))
 check(detailHtml.includes('功能目标') && detailHtml.includes('核对明细') && detailHtml.includes('流水号')
   && detailHtml.includes('coverage_once') && detailHtml.includes('可跨批次复算的机械校验'),
@@ -136,6 +137,7 @@ check(formError.includes('合法 JSON'), '呈现规格 JSON 写坏时编辑端�
 // ── 有数据状态的真实组件渲染：功能首页、功能目录详情、停用态 ──
 const EXP_STATE_LINES = [
   '      const [features, setFeatures] = useState([])',
+  '      const [pendingRuns, setPendingRuns] = useState([])',
   '      const [loading, setLoading] = useState(true)',
   "      const [selectedSlug, setSelectedSlug] = useState('')",
   '      const [detail, setDetail] = useState(null)',
@@ -144,6 +146,8 @@ const EXP_STATE_LINES = [
   "      const [error, setError] = useState('')",
   "      const [notice, setNotice] = useState('')",
   '      const [removeConfirm, setRemoveConfirm] = useState(false)',
+  '      const [runDetail, setRunDetail] = useState(null)',
+  "      const [runConfirm, setRunConfirm] = useState('')",
   '      const [opening, setOpening] = useState(false)',
 ].join('\n')
 const bankFn = {
@@ -156,10 +160,22 @@ const otherFn = {
   status: 'archived', archived: true, table_count: 1, check_count: 1,
   updated_at: '2026-12-23T08:00:00.000Z', created_at: '2026-12-23T07:00:00.000Z', author: 'ai',
 }
+const sampleRun = {
+  id: 'lab_a1b2c3d4', name: '银行流水核对运行', goal: '核对两批流水并保留无法确认的差异。',
+  status: 'accepted_with_warnings', created_at: '2026-12-25T02:00:00.000Z', updated_at: '2026-12-25T03:00:00.000Z',
+  source_count: 2, acceptance_frozen: true, input_errors: 0, last_receipt_status: 'accepted_with_warnings',
+  rendered: true, feature_slug: 'bank_match', file_count: 12, bytes: 20480,
+}
+const pendingRun = {
+  ...sampleRun, id: 'lab_f0e1d2c3', name: '进行中的定制会话', goal: '还没保存功能的新会话。',
+  status: 'in_progress', acceptance_frozen: false, last_receipt_status: '', rendered: false,
+  feature_slug: '', source_count: 1, file_count: 3, bytes: 2048,
+}
 const seededDetail = (archived = false) => ({
   ...bankFn, status: archived ? 'archived' : 'active', archived,
   content: sampleContent, note: '按实测经验覆盖 save。',
   files: ['SKILL.md', 'references/lessons.md', 'assets/presentation.json', 'checks/contracts.json'],
+  runs: [sampleRun],
   scripts: [
     { run_id: 'lab_3858ba18', count: 2, bytes: 1200, files: [{ path: 'check.py', bytes: 600 }, { path: 'build.py', bytes: 600 }] },
   ],
@@ -168,6 +184,7 @@ const seededDetail = (archived = false) => ({
 const seededExperiment = async (state) => {
   const lines = [
     `      const [features, setFeatures] = useState(${JSON.stringify(state.features || [])})`,
+    `      const [pendingRuns, setPendingRuns] = useState(${JSON.stringify(state.pendingRuns || [])})`,
     `      const [loading, setLoading] = useState(${JSON.stringify(state.loading ?? false)})`,
     `      const [selectedSlug, setSelectedSlug] = useState(${JSON.stringify(state.selectedSlug || '')})`,
     `      const [detail, setDetail] = useState(${JSON.stringify(state.detail || null)})`,
@@ -176,6 +193,8 @@ const seededExperiment = async (state) => {
     "      const [error, setError] = useState('')",
     "      const [notice, setNotice] = useState('')",
     '      const [removeConfirm, setRemoveConfirm] = useState(false)',
+    `      const [runDetail, setRunDetail] = useState(${JSON.stringify(state.runDetail || null)})`,
+    `      const [runConfirm, setRunConfirm] = useState(${JSON.stringify(state.runConfirm || '')})`,
     '      const [opening, setOpening] = useState(false)',
   ].join('\n')
   let src = readFileSync(CLIENT, 'utf8')
@@ -195,12 +214,20 @@ const seededExperiment = async (state) => {
   }
 }
 
-const populated = await seededExperiment({ features: [bankFn, otherFn] })
+const populated = await seededExperiment({ features: [bankFn, otherFn], pendingRuns: [pendingRun] })
 check(populated.includes('银行流水匹配') && populated.includes('生效中 · bank_match')
   && populated.includes('固定资产折旧重算') && populated.includes('已停用')
   && populated.includes('新建功能') && /class="jw-tile[^"]*off/.test(populated)
-  && populated.includes('功能 2') && populated.includes('生效 1') && populated.includes('停用 1'),
-'实验区有数据时没有渲染功能目录卡片、状态统计或加号框')
+  && populated.includes('功能 2') && populated.includes('生效 1') && populated.includes('停用 1')
+  && populated.includes('未归属运行') && populated.includes('未归属运行 1')
+  && populated.includes('进行中的定制会话') && populated.includes('lab_f0e1d2c3')
+  && populated.includes('.labs/_runs/lab_f0e1d2c3/') && populated.includes('查看详情') && populated.includes('删除此运行')
+  && populated.includes('还没保存功能的新会话。'),
+  '实验区有数据时没有渲染功能目录卡片、状态统计、加号框或未归属运行管理')
+
+const homeNoPending = await seededExperiment({ features: [bankFn, otherFn] })
+check(homeNoPending.includes('当前没有未归属运行') && !homeNoPending.includes('未归属运行 1'),
+  '没有未归属运行时应明确说明，而不是伪造运行')
 
 const insideFunction = await seededExperiment({
   features: [bankFn, otherFn], selectedSlug: 'bank_match', detail: seededDetail(false),
@@ -212,8 +239,14 @@ check(insideFunction.includes('全部功能') && insideFunction.includes('银行
   && insideFunction.includes('check.py') && insideFunction.includes('build.py')
   && insideFunction.includes('不保留旧版本') && insideFunction.includes('manifest.json')
   && insideFunction.includes('references/lessons.md') && insideFunction.includes('checks/contracts.json')
-  && insideFunction.includes('最近保存说明'),
-'功能目录详情未呈现目录名、管理动作、脚本收集或覆盖保存说明')
+  && insideFunction.includes('最近保存说明')
+  && insideFunction.includes('运行记录') && insideFunction.includes('银行流水核对运行')
+  && insideFunction.includes('lab_a1b2c3d4') && insideFunction.includes('.labs/bank_match/runs/lab_a1b2c3d4/')
+  && insideFunction.includes('通过·有提示') && insideFunction.includes('已渲染交付')
+  && insideFunction.includes('查看详情') && insideFunction.includes('删除此运行')
+  && insideFunction.includes('bank-match') && insideFunction.includes('runs/&lt;运行id&gt;/')
+  && !insideFunction.includes('进行中的定制会话'),
+  '功能目录详情未呈现目录名、管理动作、脚本收集、运行记录或覆盖保存说明')
 check(!insideFunction.includes('采用') && !insideFunction.includes('批准') && !insideFunction.includes('草稿')
   && !insideFunction.includes('待确认') && !insideFunction.includes('另存') && !insideFunction.includes('历史版本'),
 '功能目录详情仍出现审批/采用/草稿/版本历史文案')
@@ -225,11 +258,79 @@ const archivedView = await seededExperiment({
 })
 check(archivedView.includes('已停用') && archivedView.includes('重新启用')
   && !archivedView.includes('修改内容') && !archivedView.includes('保存并覆盖'),
-'停用功能仍暴露修改入口，或没有重新启用入口')
+  '停用功能仍暴露修改入口，或没有重新启用入口')
+
+// ── 运行记录组件：只读详情（原件/冻结验收/最近回执/目录文件）与删除确认 ──
+const runDetailData = {
+  ...sampleRun, scope: 'feature', storage: `bank_match/runs/${sampleRun.id}`,
+  run_dir: 'D:/repo/_storage_jobs/.labs/bank_match/runs/lab_a1b2c3d4',
+  sources: [{
+    id: 'src_0001', name: '银行流水.xlsx', bytes: 1024, sha256: 'a'.repeat(64),
+    version: 1, origin: { kind: 'attachment', attachment_id: 'att_1' },
+  }],
+  files: [{ path: 'lab.json', bytes: 200 }, { path: 'work/check.py', bytes: 500 },
+    { path: 'sources/files/src_0001__银行流水.xlsx', bytes: 1024 }],
+  work_dir: 'D:/repo/_storage_jobs/.labs/bank_match/runs/lab_a1b2c3d4/work',
+  acceptance_frozen: true,
+  acceptance: {
+    lab_id: sampleRun.id, title: '本次验收', criteria: [
+      { id: 'coverage', statement: '每条原始流水恰好覆盖一次。', method: 'check' },
+    ],
+  },
+  last_receipt: {
+    status: 'accepted_with_warnings', rendered: true, created_at: '2026-12-25T03:00:00.000Z',
+    answer_title: '银行流水核对结论',
+    criteria: [
+      { id: 'coverage', outcome: 'pass', detail: '已覆盖全部流水。' },
+      { id: 'notice', outcome: 'warning', detail: '两笔摘要日期有差异，已列待核实。' },
+      { id: 'review_conclusion', outcome: 'review', detail: '局限记录：措辞需人工判断。' },
+    ],
+  },
+}
+const runDetailHtml = visible(renderToStaticMarkup(h(I.RunDetail, { run: runDetailData })))
+check(runDetailHtml.includes(`.labs/bank_match/runs/${sampleRun.id}/`) && runDetailHtml.includes('原件副本 · 1 份')
+  && runDetailHtml.includes('银行流水.xlsx') && runDetailHtml.includes('a'.repeat(64))
+  && runDetailHtml.includes('会话附件 att_1') && runDetailHtml.includes('冻结验收 · 1 条')
+  && runDetailHtml.includes('每条原始流水恰好覆盖一次。') && runDetailHtml.includes('check 自动检查')
+  && runDetailHtml.includes('最近回执') && runDetailHtml.includes('已由平台程序渲染')
+  && runDetailHtml.includes('银行流水核对结论') && runDetailHtml.includes('已覆盖全部流水')
+  && runDetailHtml.includes('已列待核实') && runDetailHtml.includes('局限记录')
+  && runDetailHtml.includes('运行目录里的文件 · 3 个') && runDetailHtml.includes('work/check.py'),
+  '运行详情未完整呈现原件副本、冻结验收、最近回执或目录文件')
+
+const noop = () => {}
+const runRecordsHtml = (runs, extra = {}) => visible(renderToStaticMarkup(h(I.RunRecords, {
+  runs, scope: 'feature', slug: 'bank_match', heading: '运行记录',
+  runDetail: null, runConfirm: '', busy: '', onInspect: noop, onRequestDelete: noop,
+  onConfirmDelete: noop, onCancelDelete: noop, ...extra,
+})))
+const confirmRun = runRecordsHtml([sampleRun], { runConfirm: sampleRun.id })
+check(confirmRun.includes(`.labs/bank_match/runs/${sampleRun.id}/`) && confirmRun.includes('删除这次运行的整个目录')
+  && confirmRun.includes('原件副本、work/、冻结验收、当前答案与最近回执都会删除，不可恢复')
+  && confirmRun.includes('已收集到 scripts/ 的业务脚本保留，不受影响')
+  && confirmRun.includes('确认删除此运行') && confirmRun.includes('取消'),
+'功能内运行删除确认没有说清删除范围与 scripts 保留口径')
+const openRun = runRecordsHtml([sampleRun], { runDetail: runDetailData })
+check(openRun.includes('收起详情') && openRun.includes('局限记录')
+  && runRecordsHtml([sampleRun], { busy: `run-view:${sampleRun.id}` }).includes('读取中…'),
+'展开的运行详情没有渲染原件/验收/回执内容')
+const pendingConfirm = visible(renderToStaticMarkup(h(I.RunRecords, {
+  runs: [pendingRun], scope: 'pending', heading: '未归属运行', runDetail: null, runConfirm: pendingRun.id, busy: '',
+  onInspect: noop, onRequestDelete: noop, onConfirmDelete: noop, onCancelDelete: noop,
+})))
+check(pendingConfirm.includes('.labs/_runs/lab_f0e1d2c3/') && pendingConfirm.includes('进行中')
+  && pendingConfirm.includes('这次运行尚未归属功能') && pendingConfirm.includes('确认删除此运行'),
+'未归属运行的确认框没有说明路径或进行中会话删除后果')
+check(visible(renderToStaticMarkup(h(I.RunRecords, {
+  runs: [], scope: 'pending', heading: '未归属运行', empty: '当前没有未归属运行。',
+  runDetail: null, runConfirm: '', busy: '', onInspect: noop, onRequestDelete: noop,
+  onConfirmDelete: noop, onCancelDelete: noop,
+}))).includes('当前没有未归属运行'),
+'空运行记录没有显示空态说明')
 
 if (failures.length) {
   console.error(`❌ 实验区界面离线渲染 ${failures.length} 项失败：`)
   failures.forEach((item) => console.error(`   - ${item}`))
   process.exit(1)
 }
-console.log('✅ 实验区界面离线渲染：两入口 / 一功能一目录 / 无版本无审批 / scripts 展示 / 加号调用 uiWorkspace.startSession(custom)')
+console.log('✅ 实验区界面离线渲染：两入口 / 一功能一目录 / 无版本无审批 / scripts 展示 / 运行记录查看与删除确认 / 未归属运行 / 加号调用 uiWorkspace.startSession(custom)')

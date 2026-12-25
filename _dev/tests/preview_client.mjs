@@ -623,6 +623,7 @@ ${css}
 </style></head><body>${main}</body></html>`
 const EXP_STATE_LINES = [
   '      const [features, setFeatures] = useState([])',
+  '      const [pendingRuns, setPendingRuns] = useState([])',
   '      const [loading, setLoading] = useState(true)',
   "      const [selectedSlug, setSelectedSlug] = useState('')",
   '      const [detail, setDetail] = useState(null)',
@@ -631,11 +632,14 @@ const EXP_STATE_LINES = [
   "      const [error, setError] = useState('')",
   "      const [notice, setNotice] = useState('')",
   '      const [removeConfirm, setRemoveConfirm] = useState(false)',
+  '      const [runDetail, setRunDetail] = useState(null)',
+  "      const [runConfirm, setRunConfirm] = useState('')",
   '      const [opening, setOpening] = useState(false)',
 ].join('\n')
 const seedExp = async (name, state = {}) => {
   const seeded = [
     `      const [features, setFeatures] = useState(${JSON.stringify(state.features || [])})`,
+    `      const [pendingRuns, setPendingRuns] = useState(${JSON.stringify(state.pendingRuns || [])})`,
     `      const [loading, setLoading] = useState(${JSON.stringify(state.loading ?? false)})`,
     `      const [selectedSlug, setSelectedSlug] = useState(${JSON.stringify(state.selectedSlug || '')})`,
     `      const [detail, setDetail] = useState(${JSON.stringify(state.detail || null)})`,
@@ -644,6 +648,8 @@ const seedExp = async (name, state = {}) => {
     "      const [error, setError] = useState('')",
     "      const [notice, setNotice] = useState('')",
     '      const [removeConfirm, setRemoveConfirm] = useState(false)',
+    `      const [runDetail, setRunDetail] = useState(${JSON.stringify(state.runDetail || null)})`,
+    `      const [runConfirm, setRunConfirm] = useState(${JSON.stringify(state.runConfirm || '')})`,
     '      const [opening, setOpening] = useState(false)',
   ].join('\n')
   const patches = [[EXP_STATE_LINES, seeded]]
@@ -693,7 +699,7 @@ const bankContent = {
 }
 const fnBank = {
   slug: 'bank_match', title: '银行流水匹配', status: 'active', archived: false, author: 'ai',
-  purpose: '把银行流水与账载逐笔对应。', table_count: 2, check_count: 3, script_run_count: 1,
+  purpose: '把银行流水与账载逐笔对应。', table_count: 2, check_count: 3, script_run_count: 1, run_count: 1,
   created_at: '2026-12-20T08:00:00.000Z', updated_at: '2026-12-24T09:00:00.000Z',
 }
 const fnDep = {
@@ -703,13 +709,25 @@ const fnDep = {
 }
 const fnLedger = {
   slug: 'ledger_merge', title: '序时账业务归并', status: 'active', archived: false, author: 'ai',
-  purpose: '按业务类型归并序时账并出异常清单。', table_count: 2, check_count: 2, script_run_count: 1,
+  purpose: '按业务类型归并序时账并出异常清单。', table_count: 2, check_count: 2, script_run_count: 1, run_count: 2,
   created_at: '2026-12-22T09:00:00.000Z', updated_at: '2026-12-22T10:12:00.000Z',
+}
+const previewRun = {
+  id: 'lab_a1b2c3d4', name: '银行流水逐笔核对', goal: '确认每笔银行流水是否已在序时账入账，保留不能确认的差异。',
+  status: 'accepted_with_warnings', created_at: '2026-12-25T02:00:00.000Z', updated_at: '2026-12-25T03:05:00.000Z',
+  source_count: 2, acceptance_frozen: true, input_errors: 0, last_receipt_status: 'accepted_with_warnings',
+  rendered: true, feature_slug: 'bank_match', file_count: 14, bytes: 1048576,
+}
+const previewPending = {
+  ...previewRun, id: 'lab_f1e2d3c4', name: '新会话：核对往来款', goal: '把两家公司的往来款明细与序时账逐笔核对，找出一边有一边没有的项目。',
+  status: 'in_progress', acceptance_frozen: false, last_receipt_status: '', rendered: false, feature_slug: '',
+  source_count: 1, file_count: 4, bytes: 248000,
 }
 const bankDetail = (archived = false) => ({
   ...fnBank, status: archived ? 'archived' : 'active', archived,
   content: bankContent, note: '根据这批真实流水与序时账核对后覆盖保存。',
   files: ['SKILL.md', 'references/lessons.md', 'assets/presentation.json', 'checks/contracts.json'],
+  runs: [previewRun],
   scripts: [
     { run_id: 'lab_3858ba18', count: 3, bytes: 18240, files: [
       { path: 'check.py', bytes: 17745 }, { path: 'build_answer.py', bytes: 39513 }, { path: 'data_model.py', bytes: 3934 },
@@ -720,7 +738,7 @@ const bankDetail = (archived = false) => ({
 
 const outExp = join(TMP, `jw_preview_exp${SUFFIX}.html`)
 writeFileSync(outExp, expShell(expPage(await seedExp('exp_home', {
-  features: [fnBank, fnDep, fnLedger],
+  features: [fnBank, fnDep, fnLedger], pendingRuns: [previewPending],
 }))), 'utf8')
 console.log(outExp)
 const outExpEmpty = join(TMP, `jw_preview_exp_empty${SUFFIX}.html`)

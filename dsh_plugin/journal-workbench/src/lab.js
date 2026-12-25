@@ -4,7 +4,6 @@ import {
   chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -15,7 +14,10 @@ import {
   collectScripts,
   deleteAsset as deleteFeature,
   listAssets as listFeatureRecords,
+  listPendingRuns,
   renderSkillCatalog,
+  PENDING_RUNS_DIR,
+  RUNS_DIR,
   saveAsset as saveFeatureRecord,
   viewAsset as viewFeatureRecord,
 } from './assets.js'
@@ -24,13 +26,14 @@ import { killTree, runPython, stderrTail } from './cli.js'
 /**
  * 定制模式的运行时与平台验收。
  *
- * 长期只保留 `.labs/<功能 slug>/` 功能目录；一次会话的原件副本、work/、
- * 冻结验收、当前答案快照和检查输出都放在系统临时运行区（默认 os.tmpdir），
- * 不再把 lab.json / sources / acceptance / submissions / renders 堆进 `.labs`。
+ * 长期只保留 `.labs/` 下的实验区文件：一个功能一个目录；一次会话的运行文件
+ * （原件副本、work/、冻结验收、当前答案与最近回执）在保存功能前暂存于
+ * `.labs/_runs/<run_id>/`，保存功能时自动移入 `.labs/<功能 slug>/runs/<run_id>/`。
  * 提交成功后程序渲染的交付工作簿写到 `_storage_jobs/deliverables/<run_id>.xlsx`。
  *
- * 一次运行仍以 lab_xxxxxxxx 标识，仅用于会话绑定、检查脚本环境变量和
- * 脚本归集目录 `scripts/<run_id>/`；它不是长期功能记录，也不绑定功能归属。
+ * 一次运行以 lab_xxxxxxxx 标识，用于会话绑定、检查脚本环境变量、运行目录
+ * `runs/<run_id>/` 与脚本归集目录 `scripts/<run_id>/`。运行文件可在实验区界面查看、
+ * 删除；删除运行不会连带删除已收集到 scripts/ 的脚本。
  */
 
 const ID_RE = /^lab_[a-z0-9]{8,24}$/
@@ -99,28 +102,94 @@ function summaryOf(lab) {
   }
 }
 
+/** 运行目录里的全部文件（相对路径 + 字节数），供界面运行详情展示；只读，不跟随符号链接。 */
+function listRunFiles(dir) {
+  const files = []
+  const walk = (from, relPath = '', depth = 0) => {
+    if (depth > 16 || files.length >= 4000) return
+    let entries = []
+    try { entries = readdirSync(from, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (files.length >= 4000 || entry.isSymbolicLink()) continue
+      const sub = relPath ? `${relPath}/${entry.name}` : entry.name
+      const full = join(from, entry.name)
+      if (entry.isDirectory()) { walk(full, sub, depth + 1); continue }
+      if (!entry.isFile()) continue
+      try { files.push({ path: sub, bytes: statSync(full).size }) } catch { /* 并发删除的文件跳过 */ }
+    }
+  }
+  walk(dir)
+  files.sort((a, b) => a.path.localeCompare(b.path))
+  return files
+}
+
 export function createLab({ settings }) {
   async function ctxFor(agent) {
     const repo = await settings.repoFor(agent)
     const jobs = settings.jobsFor(repo)
-    const runtimeRoot = typeof settings.labRuntimeRootFor === 'function'
-      ? settings.labRuntimeRootFor(repo, jobs)
-      : join(tmpdir(), 'dsh-journal-workbench', sha256(join(jobs, '.labs')).slice(0, 12))
     const deliverables = typeof settings.labDeliverablesFor === 'function'
       ? settings.labDeliverablesFor(repo, jobs)
       : join(jobs, 'deliverables')
+    const root = join(jobs, '.labs')
     return {
-      repo, jobs, root: join(jobs, '.labs'), runtimeRoot, deliverables,
+      repo, jobs, root, pendingRoot: join(root, PENDING_RUNS_DIR), deliverables,
       python: settings.pythonFor(repo),
     }
   }
 
-  function runtimeDir(ctx, id) {
+  const FEATURE_DIR_RE = /^[a-z][a-z0-9_]{0,47}$/
+
+  function runDirs(ctx) {
+    const found = []
+    const addBase = (base, scope, slug) => {
+      if (!existsSync(base)) return
+      let entries
+      try { entries = readdirSync(base, { withFileTypes: true }) } catch { return }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !ID_RE.test(entry.name)) continue
+        const dir = join(base, entry.name)
+        if (existsSync(join(dir, 'lab.json'))) found.push({ dir, scope, slug, id: entry.name })
+      }
+    }
+    addBase(ctx.pendingRoot, 'pending', '')
+    if (existsSync(ctx.root)) {
+      let entries = []
+      try { entries = readdirSync(ctx.root, { withFileTypes: true }) } catch { /* 实验区根不可读时只找暂存区 */ }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !FEATURE_DIR_RE.test(entry.name)) continue
+        addBase(join(ctx.root, entry.name, RUNS_DIR), 'feature', entry.name)
+      }
+    }
+    return found
+  }
+
+  function locateRun(ctx, id) {
     const value = String(id || '').trim()
     if (!ID_RE.test(value)) throw new Error('运行 id 不合法')
-    const dir = join(ctx.runtimeRoot, value)
-    if (!existsSync(join(dir, 'lab.json'))) throw new Error(`运行 ${value} 不存在或临时工作区已清理`)
-    return dir
+    const pending = join(ctx.pendingRoot, value)
+    if (existsSync(join(pending, 'lab.json'))) return { dir: pending, scope: 'pending', slug: '', id: value }
+    if (existsSync(ctx.root)) {
+      let entries = []
+      try { entries = readdirSync(ctx.root, { withFileTypes: true }) } catch { /* 下面统一报找不到 */ }
+      for (const entry of entries) {
+        if (!entry.isDirectory() || !FEATURE_DIR_RE.test(entry.name)) continue
+        const dir = join(ctx.root, entry.name, RUNS_DIR, value)
+        if (existsSync(join(dir, 'lab.json'))) return { dir, scope: 'feature', slug: entry.name, id: value }
+      }
+    }
+    throw new Error(`运行 ${value} 不存在或已删除`)
+  }
+
+  function prunePendingRoot(ctx) {
+    try {
+      if (existsSync(ctx.pendingRoot) && readdirSync(ctx.pendingRoot).length === 0) {
+        rmSync(ctx.pendingRoot, { recursive: true, force: true })
+      }
+    } catch { /* 暂存区被并发写入或删除时，下次再清空目录 */ }
+  }
+
+  function runtimeDir(ctx, id) {
+    return locateRun(ctx, id).dir
   }
 
   function readLab(dir) {
@@ -146,16 +215,14 @@ export function createLab({ settings }) {
     }))
   }
 
-  function findBound(root, sessionId) {
-    if (!sessionId || !existsSync(root)) return null
+  function findBound(ctx, sessionId) {
+    if (!sessionId) return null
     let best = null
-    for (const name of readdirSync(root)) {
-      if (!ID_RE.test(name)) continue
-      const dir = join(root, name)
-      const lab = readLab(dir)
+    for (const item of runDirs(ctx)) {
+      const lab = readLab(item.dir)
       if (!lab || lab.session_id !== sessionId) continue
       if (!best || String(lab.updated_at || '').localeCompare(String(best.lab.updated_at || '')) > 0) {
-        best = { dir, lab }
+        best = { ...item, lab }
       }
     }
     return best
@@ -164,28 +231,29 @@ export function createLab({ settings }) {
   async function findBySession(agent, sessionId = String(agent?.id || '')) {
     if (!sessionId) return null
     const ctx = await ctxFor(agent)
-    const hit = findBound(ctx.runtimeRoot, String(sessionId))
+    const hit = findBound(ctx, String(sessionId))
     return hit ? summaryOf(hit.lab) : null
   }
 
   /**
-   * 一次定制会话首次进入模型步前建立临时运行目录并绑定；不写 `.labs`，
-   * 也没有长期实验记录。会话后续消息沿用同一运行时，重复调用幂等。
+   * 一次定制会话首次进入模型步前在 `.labs/_runs/` 建立运行目录并绑定；
+   * 保存功能时整体移入 `<功能>/runs/`。会话后续消息沿用同一运行目录，重复调用幂等。
    */
   async function openForSession(agent, { sessionId, preset = 'custom', goal, name } = {}) {
     const sid = String(sessionId || '').trim()
-    if (!sid) throw new Error('定制模式会话缺少 session id，无法建立临时运行区')
+    if (!sid) throw new Error('定制模式会话缺少 session id，无法建立运行目录')
     const ctx = await ctxFor(agent)
-    const old = findBound(ctx.runtimeRoot, sid)
+    const old = findBound(ctx, sid)
     if (old) return { ...summaryOf(old.lab), existing: true }
-    mkdirSync(ctx.runtimeRoot, { recursive: true })
+    mkdirSync(ctx.pendingRoot, { recursive: true })
     let id = ''
     for (let i = 0; i < 32; i += 1) {
       const candidate = `lab_${randomBytes(4).toString('hex')}`
-      if (!existsSync(join(ctx.runtimeRoot, candidate))) { id = candidate; break }
+      if (!existsSync(join(ctx.pendingRoot, candidate))
+        && !runDirs(ctx).some((item) => item.id === candidate)) { id = candidate; break }
     }
     if (!id) throw new Error('生成运行 id 失败')
-    const dir = join(ctx.runtimeRoot, id)
+    const dir = join(ctx.pendingRoot, id)
     for (const sub of ['sources/files', 'work', 'acceptance']) mkdirSync(join(dir, sub), { recursive: true })
     const stamp = now()
     const lab = {
@@ -204,7 +272,7 @@ export function createLab({ settings }) {
     const sid = String(sessionId || '').trim()
     if (!sid) return false
     const ctx = await ctxFor(agent)
-    const hit = findBound(ctx.runtimeRoot, sid)
+    const hit = findBound(ctx, sid)
     if (!hit) return false
     hit.lab.input_errors = [...(hit.lab.input_errors || []), {
       at: now(), message: clip(message || '附件留存失败', 1200),
@@ -556,7 +624,7 @@ export function createLab({ settings }) {
       }
     }
     const structural = validateAnswer(answer)
-    // 当前提交的临时答案副本：只留在系统临时运行区，覆盖上一次临时副本，不建 submissions 历史。
+    // 当前提交的答案副本：随本次运行存放，覆盖上一次副本，不建 submissions 历史。
     const answerCopy = join(dir, 'current-answer.json')
     writeJson(answerCopy, answer)
     if (structural.length) {
@@ -678,25 +746,69 @@ export function createLab({ settings }) {
 
   async function view(agent, id) {
     const ctx = await ctxFor(agent)
-    const dir = runtimeDir(ctx, id)
+    const located = locateRun(ctx, id)
+    const dir = located.dir
     const lab = readLab(dir)
     const contract = contractOf(dir, lab)
     return {
       ...summaryOf(lab),
+      scope: located.scope,
+      feature_slug: located.scope === 'feature' ? located.slug : '',
+      storage: relative(ctx.root, dir).replace(/\\/g, '/'),
+      run_dir: dir,
+      files: listRunFiles(dir),
       work_dir: join(dir, 'work'),
       sources: sourceManifest(dir, lab),
       input_errors: lab.input_errors || [],
       acceptance: contract,
-      feature_slug: lab.feature_slug || '',
       last_receipt: lab.last_receipt || null,
     }
   }
 
   async function remove(agent, id) {
     const ctx = await ctxFor(agent)
-    const dir = runtimeDir(ctx, id)
-    rmSync(dir, { recursive: true, force: true })
-    return { ok: true, removed: id }
+    const located = locateRun(ctx, id)
+    rmSync(located.dir, { recursive: true, force: true })
+    if (located.scope === 'pending') prunePendingRoot(ctx)
+    return {
+      ok: true, removed: located.id, scope: located.scope, slug: located.slug,
+      storage: relative(ctx.root, located.dir).replace(/\\/g, '/'),
+    }
+  }
+
+  /**
+   * 界面管理：查看一次运行（不区分未归属/功能内）。传 slug 时要求它确实在该功能下，
+   * 避免前端拿着旧列表删错别处同 id 的运行（运行 id 全局唯一，这里再收紧一道）。
+   */
+  async function getRunDetail(agent, { run_id: runId, slug } = {}) {
+    const ctx = await ctxFor(agent)
+    const located = locateRun(ctx, runId)
+    const want = String(slug || '').trim()
+    if (want && (located.scope !== 'feature' || located.slug !== want)) {
+      throw new Error(`运行 ${located.id} 不在功能 ${want} 下；请刷新实验区列表`)
+    }
+    return view(agent, located.id)
+  }
+
+  /**
+   * 界面管理：删除一次运行的整个现场目录（原件副本、work、冻结验收、答案与回执）。
+   * 只删 runs/<id>/ 或 _runs/<id>/；已收集到 <功能>/scripts/<id>/ 的脚本保留。
+   */
+  async function deleteRun(agent, { run_id: runId, slug } = {}) {
+    const ctx = await ctxFor(agent)
+    const located = locateRun(ctx, runId)
+    const want = String(slug || '').trim()
+    if (want && (located.scope !== 'feature' || located.slug !== want)) {
+      throw new Error(`运行 ${located.id} 不在功能 ${want} 下；请刷新实验区列表`)
+    }
+    const scriptsKept = located.scope === 'feature'
+      && existsSync(join(ctx.root, located.slug, 'scripts', located.id))
+    rmSync(located.dir, { recursive: true, force: true })
+    if (located.scope === 'pending') prunePendingRoot(ctx)
+    return {
+      ok: true, removed: located.id, scope: located.scope, slug: located.slug,
+      storage: relative(ctx.root, located.dir).replace(/\\/g, '/'), scripts_kept: scriptsKept,
+    }
   }
 
   async function brief(agent, { lab: id } = {}) {
@@ -732,7 +844,7 @@ export function createLab({ settings }) {
         why: '取得成功回执（accepted / accepted_with_warnings / needs_review）后必须调用 journal_custom_asset，把这次真实做成的方法保存到实验区的一个功能目录 `.labs/<function_slug>/`。只写能迁移的目标、流程、经验、呈现和校验，不把本次行号、笔数、金额或命中结果写成规则，也不把当次业务脚本写进方法。'
           + '同一 function_slug 直接覆盖原有的 SKILL.md、经验、呈现规格和机械校验，不保留旧版；目前不做人工审批。',
         function_slug: '必填：功能目录名，小写英文开头，只能小写字母、数字、下划线，如 bank_match。同类任务沿用已有功能的 slug 覆盖补充；新功能另起简洁英文 slug。',
-        title: '功能的中文显示名（最多 120 字）',
+        title: '功能的中文显示名（最多 120 字）；SKILL.md 的英文规范 name 自动由 function_slug 派生（下划线转连字符，如 bank_match → bank-match），不用另传',
         purpose: '这个功能解决什么问题',
         applicability: '何时适用、哪些情况不适用或不能外推',
         materials: '需要哪些资料，各自承担什么角色',
@@ -753,7 +865,8 @@ export function createLab({ settings }) {
 
   /**
    * AI 保存可复用方法：直接覆盖 `.labs/<function_slug>/` 的方法文件，不保留版本，
-   * 同时把本次运行 work/ 下写过的业务脚本收集到 `<slug>/scripts/<run_id>/`。
+   * 把本次运行 work/ 下写过的业务脚本收集到 `<slug>/scripts/<run_id>/`，
+   * 并把运行现场从 `_runs/<run_id>/` 整体归入 `<slug>/runs/<run_id>/`。
    */
   async function saveAssetDraft(agent, args = {}) {
     const ctx = await ctxFor(agent)
@@ -783,7 +896,23 @@ export function createLab({ settings }) {
       scripts = { run_id: lab.id, files: [], count: 0, bytes: 0, error: error?.message || String(error) }
     }
     lab.feature_slug = slug
-    saveLab(dir, lab)
+    // 运行现场归到功能目录下：collectScripts 先读原 work；随后整体 rename 到 runs/<run_id>/，
+    // 最后把 lab.json 写到新位置并标记归属。rename 在同一 jobs 卷内是原子操作；若移动失败，
+    // 方法文件已保存、运行仍在 _runs/，再次保存会重试移动。
+    const located = locateRun(ctx, lab.id)
+    let finalDir = located.dir
+    if (located.scope === 'feature' && located.slug !== slug) {
+      throw new Error(`运行 ${lab.id} 已归在功能 ${located.slug} 下，不能再归到 ${slug}`)
+    }
+    if (located.scope === 'pending') {
+      const targetDir = join(ctx.root, slug, RUNS_DIR, lab.id)
+      if (existsSync(targetDir)) throw new Error(`目标运行目录已存在：${slug}/runs/${lab.id}`)
+      mkdirSync(dirname(targetDir), { recursive: true })
+      renameSync(located.dir, targetDir)
+      finalDir = targetDir
+      prunePendingRoot(ctx)
+    }
+    saveLab(finalDir, lab)
     const asset = listFeatureRecords(ctx.root).find((item) => item.slug === slug) || saved.asset
     return { ok: true, asset, replaced: saved.replaced, scripts }
   }
@@ -791,7 +920,7 @@ export function createLab({ settings }) {
   /** 实验区页面管理面：一份功能目录就是一份方法，不再有资产/功能框两级和版本历史。 */
   async function listAssetLibrary(agent) {
     const ctx = await ctxFor(agent)
-    return { assets: listFeatureRecords(ctx.root) }
+    return { assets: listFeatureRecords(ctx.root), pending_runs: listPendingRuns(ctx.root) }
   }
 
   async function skillCatalog(agent) {
@@ -827,7 +956,7 @@ export function createLab({ settings }) {
 
   return {
     openForSession, findBySession, recordInputIssue, addSource, includePaths,
-    registerAcceptance, submit, brief, view, remove, skillCatalog,
+    registerAcceptance, submit, brief, view, remove, getRunDetail, deleteRun, skillCatalog,
     saveAssetDraft, listAssetLibrary, getAsset, saveAssetHuman,
     archiveAsset, deleteAsset, downloadAsset,
     _validateAnswer: validateAnswer, _readableCheckResults: readableCheckResults,

@@ -328,13 +328,13 @@ export function createTools(ops, intake) {
 }
 
 /**
- * 定制模式的五个会话绑定工具：brief、验收、提交使用本次运行的临时工作区；
+ * 定制模式的五个会话绑定工具：brief、验收、提交使用本次运行目录；
  * include 补收本机路径资料；asset 把可迁移方法覆盖保存到 `.labs/<slug>/` 功能目录，
- * 并把本次 work/ 下的脚本收集到 scripts/<run_id>/。
+ * 把本次 work/ 下的脚本收集到 scripts/<run_id>/，本次运行现场归入 runs/<run_id>/。
  *
  * 和 journal_load 那 11 个分开：定制模式由 Host 按会话预设直接挂进当前
  * agent 的 scope（包括空白会话创建后再切模式的情况），首次模型请求就可见。
- * 模型不传运行 id——Host 根据当前会话找到本次临时运行区，避免同一会话指到别的运行。
+ * 模型不传运行 id——Host 根据当前会话找到本次运行目录，避免同一会话指到别的运行。
  */
 export function createCustomModeTools(lab) {
   if (!lab) return []
@@ -346,7 +346,7 @@ export function createCustomModeTools(lab) {
       return { error: `失败：${error?.message || String(error)}` }
     }
   }
-  const unbound = '失败：当前会话未绑定临时运行区。请如实告诉用户这次会话没有被审计工作台接住，不要向用户索要运行 id 或要求手工复制协议。'
+  const unbound = '失败：当前会话未绑定运行目录。请如实告诉用户这次会话没有被审计工作台接住，不要向用户索要运行 id 或要求手工复制协议。'
   const textOutput = {
     schema: { type: 'string' },
     render: (_args, value) => [{ type: 'text', text: String(value ?? '') }],
@@ -357,7 +357,8 @@ export function createCustomModeTools(lab) {
     name: 'journal_custom_brief',
     description: '读取当前会话绑定的本次运行状态：原始资料绝对路径与哈希、专属 work/ 工作目录、'
       + '机器答案 JSON 的格式、已冻结的验收定义、最近回执、当前生效功能的完整方法（method_assets）、'
-      + '已有功能目录的 slug 与显示名（experiment_functions）、输入问题。原件只在本次运行期间有效；'
+      + '已有功能目录的 slug 与显示名（experiment_functions）、输入问题。原件副本与 work/ 都在本次运行目录中，'
+      + '人可在实验区的运行记录里查看或删除它，不要把它当作不会被清理的永久档案；'
       + '分析、写脚本和答案都由你决定，不要求固定字段模板或算法。正式交付前把机器答案写到 work/ 下，由平台验收并程序渲染 xlsx。',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: textOutput,
@@ -380,7 +381,7 @@ export function createCustomModeTools(lab) {
       + 'method=review 的是不能自动验证、只如实记为局限或待观察的准则；平台不会把它冒充为通过，也不把它当人工审批闸门挡住交付。'
       + 'severity=error 未通过则阻断；warning 未通过只形成提示。验收定义一经登记不可改写，'
       + '后续提交都按它判；不要在验收脚本里硬编码答案，也不要既当考生又放宽考卷。'
-      + '检查脚本环境变量：LAB_ANSWER_PATH 指向本次提交的临时答案副本；LAB_LAB_DIR、LAB_WORK_DIR、'
+      + '检查脚本环境变量：LAB_ANSWER_PATH 指向本次提交的答案副本；LAB_LAB_DIR、LAB_WORK_DIR、'
       + 'LAB_ACCEPTANCE_DIR、LAB_SOURCE_DIR 给本次运行路径；LAB_CHECK_RESULT 指定必须写出的结果 JSON。'
       + '脚本只读原件与答案，向 LAB_CHECK_RESULT 写结果，不要改答案或原件。'
       + '结果格式 {"results":{"准则id":{"ok":true,"detail":"说明","samples":["定位到行的证据"]}}}。',
@@ -429,7 +430,7 @@ export function createCustomModeTools(lab) {
       + '返回 receipt：status=accepted / accepted_with_warnings / needs_review / rejected / render_failed，'
       + '逐条 outcome、detail、samples 定位问题，以及 rendered 和 render.path（交付工作簿绝对路径）。'
       + 'accepted、accepted_with_warnings、needs_review 由程序把本次运行的交付工作簿写到独立交付目录（默认 _storage_jobs/deliverables/<run_id>.xlsx，绝对路径在 render.path）；'
-      + '同一运行重交只覆盖临时答案与本次运行的交付件，不保留提交历史。'
+      + '同一运行重交只覆盖当前答案副本与本次运行的交付件，不保留提交历史。'
       + '被驳回可修正实质答案再交；验收定义和原件不能被答案改写。'
       + 'render_failed 是平台渲染器自身失败，不是让你改用自制或回读 Excel。重点放在把答案做对。',
     parameters: {
@@ -455,8 +456,8 @@ export function createCustomModeTools(lab) {
 
   tools.push({
     name: 'journal_custom_include',
-    description: '把用户在本次定制模式会话里明确提供的本机文件路径收进本次运行的临时原件区：'
-      + '按原始字节复制、记 SHA-256 与入档顺序；同名不覆盖，只在这次运行有效。'
+    description: '把用户在本次定制模式会话里明确提供的本机文件路径收进本次运行的原件副本区：'
+      + '按原始字节复制、记 SHA-256 与入档顺序；同名不覆盖，只归这次运行。'
       + '原生附件已由平台自动留存，不用再调此工具；只有资料只在用户给出的本机路径上时才用。'
       + '可一次给多个文件，path 应是文件不是目录；相对路径按项目根解析。不要用它擅自收集用户没提到的文件。'
       + '原件只读，返回每个文件是否入档、文件名/哈希或失败原因；入档后 AI 可在 brief 里看到绝对路径。',
@@ -491,7 +492,9 @@ export function createCustomModeTools(lab) {
     name: 'journal_custom_asset',
     description: '把这次真实做成的方法保存为一个功能目录 `.labs/<function_slug>/`，保存即生效；'
       + '同一 function_slug 直接覆盖 SKILL.md、references/lessons.md、assets/presentation.json、checks/contracts.json，不保留旧版本。'
-      + '同时把本次 work/ 下 AI 写的业务脚本（.py/.sql/.js/.mjs/.sh/.ps1）收集到该功能的 scripts/<run_id>/，答案和临时数据不收集。'
+      + 'SKILL.md 的 name 是由 function_slug 派生的英文规范名（下划线转连字符，如 bank_match → bank-match），中文 title 只作显示名。'
+      + '同时把本次 work/ 下 AI 写的业务脚本（.py/.sql/.js/.mjs/.sh/.ps1）收集到该功能的 scripts/<run_id>/，答案和临时数据不进 scripts；'
+      + '本次运行现场（原件副本、work、冻结验收、答案与回执）整体归入该功能的 runs/<run_id>/，可在实验区界面查看或删除。'
       + '取得回执后（含只留 review 局限的 needs_review）必须调用它提交：写清功能目标、所需资料、适用边界、'
       + '执行流程与继续门槛、带条件与反例的判断经验、面向用户的呈现表与字段顺序/格式、可跨批次复算的机械校验。'
       + '只提炼可迁移的方法：不要把本次行号、笔数、金额、命中结果或本次答案写死成规则；当次业务实现脚本不写进方法正文，由平台自动归集到 scripts/。'
@@ -502,7 +505,7 @@ export function createCustomModeTools(lab) {
       type: 'object',
       properties: {
         function_slug: { type: 'string', description: '功能目录名（必填）：小写英文字母开头，只含小写字母/数字/下划线，1–48 位，如 bank_match。同类已有功能沿用同一 slug；同会话再次保存也沿用同一 slug。' },
-        title: { type: 'string', description: '功能的中文显示名（最多 120 字）' },
+        title: { type: 'string', description: '功能的中文显示名（最多 120 字）；SKILL.md 的英文规范 name 自动取 function_slug（下划线转连字符，如 bank_match → bank-match）' },
         purpose: { type: 'string', description: '功能目标：它替用户解决什么、交付什么' },
         applicability: { type: 'string', description: '适用条件、不适用情形和不能外推的边界，可选' },
         materials: { type: 'string', description: '需要哪些资料及各自用途、口径或质量前提' },
@@ -574,7 +577,7 @@ export function createCustomModeTools(lab) {
           replaced: saved.replaced,
           scripts: { run_id: saved.scripts.run_id, count: saved.scripts.count },
           note: `${saved.replaced ? '已覆盖' : '已保存'}功能目录 .labs/${saved.asset.slug}/（不保留旧版本）；`
-            + `本次脚本收集 ${saved.scripts.count} 个到 scripts/${saved.scripts.run_id}/；保存即生效，不需要人工审批${scriptWarning}。`,
+            + `本次脚本收集 ${saved.scripts.count} 个到 scripts/${saved.scripts.run_id}/，运行现场归入 runs/${saved.scripts.run_id}/；保存即生效，不需要人工审批${scriptWarning}。`,
         })
       } catch (error) {
         return `失败：${error?.message || String(error)}`

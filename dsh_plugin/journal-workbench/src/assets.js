@@ -14,9 +14,11 @@ import { basename, dirname, extname, join, relative, resolve, sep } from 'node:p
  *     assets/presentation.json
  *     checks/contracts.json
  *     scripts/<run_id>/...       # AI 每次运行写的业务脚本，按运行 id 分开放
+ *     runs/<run_id>/...          # 每次运行的现场：原件副本、work、冻结验收、答案与回执
  *
- * 不同会话做同一个功能时都读同一份功能目录；不再有资产 id、版本号、
- * 实验归属字段或人工审批状态。停用只标记 archived，不删除目录或脚本。
+ * 尚未绑定功能的进行中运行先放在 `.labs/_runs/<run_id>/`，保存功能时自动移入
+ * `<slug>/runs/<run_id>/`。不同会话做同一个功能时都读同一份功能目录；不再有资产 id、
+ * 版本号、人工审批状态。停用只标记 archived，不删除目录、脚本或运行记录。
  */
 
 export const FEATURE_SLUG_RE = /^[a-z][a-z0-9_]{0,47}$/
@@ -24,6 +26,8 @@ export const FEATURE_FILE_WHITELIST = [
   'SKILL.md', 'references/lessons.md', 'assets/presentation.json', 'checks/contracts.json',
 ]
 export const SKILL_DESCRIPTION_MAX = 200
+export const RUNS_DIR = 'runs'
+export const PENDING_RUNS_DIR = '_runs'
 const RUN_ID_RE = /^lab_[a-z0-9]{8,24}$/
 const CHECK_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/
 const COLUMN_TYPES = new Set(['text', 'number', 'integer', 'amount', 'boolean', 'date', 'datetime'])
@@ -33,7 +37,7 @@ const SCRIPT_SKIP_DIRS = new Set(['__pycache__', '.git', 'node_modules', '.venv'
 const SCRIPT_MAX_FILES = 100
 const SCRIPT_MAX_FILE_BYTES = 2 * 1024 * 1024
 const SCRIPT_MAX_TOTAL_BYTES = 8 * 1024 * 1024
-const RESERVED_SLUGS = new Set(['assets', 'lessons', 'scripts', 'sources', 'work', 'submissions', 'acceptance', 'renders'])
+const RESERVED_SLUGS = new Set(['assets', 'lessons', 'scripts', 'runs', 'sources', 'work', 'submissions', 'acceptance', 'renders'])
 const FORMAT = 2
 
 function now() {
@@ -196,12 +200,25 @@ export function normalizeAssetContent(input) {
 }
 
 /**
- * SKILL.md 元数据层只带短信息：name＝功能显示名，description＝目标短摘要。
- * 不再有 version；运行时上下文和模型读的都只是这两项，正文留在 SKILL.md。
+ * SKILL.md 的英文规范 name：由目录 slug 派生，下划线转连字符（bank_match → bank-match），
+ * 只含小写字母、数字、连字符；中文显示名保留在 manifest.title 与 SKILL.md 正文标题。
+ */
+export function skillName(slug) {
+  const name = String(slug ?? '').trim().toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+  if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name) || name.length > 64) {
+    throw new Error('功能 slug 无法生成英文规范的 SKILL name（只能小写字母、数字、连字符）')
+  }
+  return name
+}
+
+/**
+ * SKILL.md 元数据层只带两项：name＝英文规范名（取 slug 派生），description＝目标短摘要。
+ * 不再有 version；正文标题与界面使用 manifest.title 的中文显示名。
  */
 export function skillMetadata(manifest) {
   return {
-    name: oneLine(manifest?.title, 120),
+    name: skillName(manifest?.slug),
     description: oneLine(manifest?.content?.purpose, SKILL_DESCRIPTION_MAX),
   }
 }
@@ -241,7 +258,8 @@ function renderSkill(manifest) {
     '---',
     '',
     '本功能目录沉淀流程、判断经验、呈现规格与可机械验证的约束。具体业务脚本由 AI 针对当次资料现场编写，'
-      + '并在运行时收集到本目录的 scripts/<运行id>/ 下，不写进 SKILL.md。',
+      + '收集在本目录的 scripts/<运行id>/ 下；每次运行的现场文件（原件副本、work、冻结验收、答案与回执）'
+      + '归集在 runs/<运行id>/ 下，都不写进 SKILL.md。',
     '',
   ].join('\n')
 }
@@ -266,6 +284,65 @@ function readManifest(dir) {
 
 export function assetStatus(meta) {
   return meta.archived ? 'archived' : 'active'
+}
+
+function treeStats(dir) {
+  let bytes = 0
+  let files = 0
+  const walk = (from, depth) => {
+    if (depth > 16) return
+    let entries
+    try { entries = readdirSync(from, { withFileTypes: true }) } catch { return }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink()) continue
+      const full = join(from, entry.name)
+      if (entry.isDirectory()) { walk(full, depth + 1); continue }
+      if (!entry.isFile()) continue
+      try { bytes += statSync(full).size; files += 1 } catch { /* 并发删除或不可读的文件不计入 */ }
+    }
+  }
+  walk(dir, 0)
+  return { bytes, files }
+}
+
+/**
+ * 一次运行目录（runs/<run_id>/ 或 _runs/<run_id>/）的只读摘要，供 UI 运行管理。
+ * 只读 lab.json 与磁盘文件树，不执行、不改写任何运行文件。
+ */
+export function listRunSummaries(baseDir) {
+  if (!baseDir || !existsSync(baseDir)) return []
+  let entries = []
+  try { entries = readdirSync(baseDir, { withFileTypes: true }) } catch { return [] }
+  const runs = []
+  for (const entry of entries) {
+    if (!entry.isDirectory() || !RUN_ID_RE.test(entry.name)) continue
+    const dir = join(baseDir, entry.name)
+    const lab = readJson(join(dir, 'lab.json'), null)
+    if (!isObject(lab)) continue
+    const stats = treeStats(dir)
+    runs.push({
+      id: lab.id || entry.name,
+      name: lab.name || '未命名运行',
+      goal: clip(lab.goal || '', 800),
+      status: lab.status || 'in_progress',
+      created_at: lab.created_at || '',
+      updated_at: lab.updated_at || lab.created_at || '',
+      source_count: Array.isArray(lab.sources) ? lab.sources.length : 0,
+      acceptance_frozen: !!lab.acceptance_frozen,
+      input_errors: Array.isArray(lab.input_errors) ? lab.input_errors.length : 0,
+      last_receipt_status: lab.last_receipt?.status || '',
+      rendered: !!lab.last_receipt?.rendered,
+      feature_slug: lab.feature_slug || '',
+      file_count: stats.files,
+      bytes: stats.bytes,
+    })
+  }
+  runs.sort((a, b) => String(b.updated_at).localeCompare(String(a.updated_at)) || a.id.localeCompare(b.id))
+  return runs
+}
+
+export function listPendingRuns(root) {
+  return listRunSummaries(join(root, PENDING_RUNS_DIR))
 }
 
 function scriptRuns(dir) {
@@ -314,7 +391,10 @@ function summaryOf(manifest, manifestDir) {
     created_at: manifest.created_at || '',
     updated_at: manifest.updated_at || '',
     origin: manifest.source || null,
-    ...(manifestDir ? { script_run_count: scriptRuns(manifestDir).length } : {}),
+    ...(manifestDir ? {
+      script_run_count: scriptRuns(manifestDir).length,
+      run_count: listRunSummaries(join(manifestDir, RUNS_DIR)).length,
+    } : {}),
   }
 }
 
@@ -370,7 +450,7 @@ function promptJson(value) {
 }
 
 /**
- * 定制模式运行时上下文的正文：只带生效功能的 slug、name、description。
+ * 定制模式运行时上下文的正文：只带生效功能的 slug、英文规范 name、中文显示 title、description。
  * 不含正文、经验、呈现规格、校验或脚本；完整方法由 journal_custom_brief 按需读取。
  */
 export function renderSkillCatalog(root) {
@@ -378,11 +458,11 @@ export function renderSkillCatalog(root) {
   if (!groups.length) return ''
   const lines = [
     '<experiment_area_functions>',
-    '审计工作台实验区已有功能（一个功能一个目录，目录名是 slug）。这里只列每份 SKILL.md 的元数据 name、description，不含方法正文、业务规则或脚本：',
+    '审计工作台实验区已有功能（一个功能一个目录，目录名是 slug）。这里只列 slug、SKILL.md 的英文规范 name、中文显示标题 title 与 description，不含方法正文、业务规则或脚本：',
   ]
   for (const group of groups) {
     for (const skill of group.skills) {
-      lines.push(`- ${promptJson({ slug: group.slug, name: skill.name, description: skill.description })}`)
+      lines.push(`- ${promptJson({ slug: group.slug, name: skill.name, title: group.title, description: skill.description })}`)
     }
   }
   lines.push(
@@ -402,6 +482,7 @@ export function viewAsset(root, slug) {
     source: manifest.source || null,
     files: [...FEATURE_FILE_WHITELIST],
     scripts: scriptRuns(dir),
+    runs: listRunSummaries(join(dir, RUNS_DIR)),
   }
 }
 export const viewFeature = viewAsset
@@ -415,7 +496,7 @@ function normalizeNote(note) {
 }
 
 /**
- * 保存一个功能目录：同一 slug 直接覆盖方法文件，不保留旧版本；已有 scripts/ 不受影响。
+ * 保存一个功能目录：同一 slug 直接覆盖方法文件，不保留旧版本；已有 scripts/ 与 runs/ 不受影响。
  * AI 或人工保存都不需要审批，立即成为后续任务可参考的生效版本。
  */
 export function saveAsset(root, { slug, title, content, author = 'human', note, source = null } = {}) {

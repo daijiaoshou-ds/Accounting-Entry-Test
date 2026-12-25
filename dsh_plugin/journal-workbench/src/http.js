@@ -182,6 +182,15 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake, lab }, 
         asset: await lab.getAsset(agent, param(url, 'slug') || param(url, 'id')),
       })
     }
+    if (method === 'GET' && route === '/assets/run') {
+      return json({
+        ok: true,
+        run: await lab.getRunDetail(agent, {
+          run_id: param(url, 'run_id'),
+          slug: param(url, 'slug'),
+        }),
+      })
+    }
     if (method === 'GET' && route === '/assets/download') {
       const hit = await lab.downloadAsset(agent, {
         slug: param(url, 'slug') || param(url, 'id'),
@@ -331,6 +340,12 @@ async function handle(ctx, { ops, settings, env, tasks, preview, intake, lab }, 
       if (route === '/assets/archive') {
         return json(await lab.archiveAsset(who, {
           slug: payload.slug || payload.id, archived: payload.archived !== false,
+        }))
+      }
+      if (route === '/assets/run/delete') {
+        return json(await lab.deleteRun(who, {
+          run_id: payload.run_id || payload.id,
+          slug: payload.slug || '',
         }))
       }
       if (route === '/assets/delete') return json(await lab.deleteAsset(who, payload.slug || payload.id))

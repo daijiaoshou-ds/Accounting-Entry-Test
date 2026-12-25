@@ -2445,6 +2445,50 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
   padding:11px 0 3px;background:linear-gradient(transparent,var(--jw-surface) 28%)}
 .jw-asset-provenance{font:11.5px/1.7 var(--ds-font-family-code,ui-monospace,monospace);color:var(--jw-dim);
   padding:8px 10px;background:var(--jw-sunken);border-radius:8px;word-break:break-word}
+/* ── 运行记录：每次运行现场按运行ID展示，可查看详情、删除；未归属运行也在实验区首页管理 ── */
+.jw-run-panel{margin-top:16px}
+.jw-run-head{display:flex;align-items:flex-start;gap:8px 12px;flex-wrap:wrap;margin-bottom:12px}
+.jw-run-titlebar{display:flex;align-items:center;gap:8px}
+.jw-run-head h3{margin:0;font-size:15.5px;font-weight:650}
+.jw-run-count{font-size:11.5px;color:var(--jw-dim);padding:2px 8px;border-radius:999px;background:var(--jw-sunken);font-variant-numeric:tabular-nums}
+.jw-run-hint{flex:1 1 100%;margin:0;color:var(--jw-dim);font-size:12px;line-height:1.7}
+.jw-run-list{display:grid;gap:10px}
+.jw-run-empty{padding:18px;text-align:center;border:1px dashed var(--jw-line-strong);border-radius:12px;color:var(--jw-dim);font-size:12.5px;line-height:1.7}
+.jw-run-card{border:1px solid var(--jw-line);border-radius:13px;padding:12px 14px;background:var(--jw-sunken);min-width:0}
+.jw-run-card.open{border-color:color-mix(in srgb,#6366f1 38%,var(--jw-line));background:var(--jw-surface)}
+.jw-run-card-head{display:flex;gap:8px 12px;align-items:flex-start;flex-wrap:wrap;justify-content:space-between}
+.jw-run-card-title{display:flex;align-items:center;gap:7px;flex-wrap:wrap;min-width:0}
+.jw-run-card-title strong{font-size:13.5px;font-weight:650;overflow-wrap:anywhere}
+.jw-run-delivered{font-size:10.5px;font-weight:600;color:var(--jw-good);background:var(--jw-good-soft);border-radius:999px;padding:2px 8px}
+.jw-run-card-actions{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.jw-run-path{font:11.5px/1.6 var(--ds-font-family-code,ui-monospace,monospace);color:var(--jw-dim);margin-top:4px;overflow-wrap:anywhere}
+.jw-run-goal{margin-top:7px;font-size:12.5px;line-height:1.7;color:var(--jw-ink);white-space:pre-wrap;overflow-wrap:anywhere}
+.jw-run-meta{font-size:11.5px;line-height:1.65;color:var(--jw-dim);overflow-wrap:anywhere}
+.jw-run-card>.jw-run-meta{margin-top:6px}
+.jw-run-confirm{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding:9px 11px;border-radius:10px;background:var(--jw-bad-soft);color:var(--jw-bad);font-size:12px;line-height:1.65}
+.jw-run-confirm>.jw-icon{flex:none}
+.jw-run-confirm-text{flex:1;min-width:220px}
+.jw-run-detail{margin-top:12px;padding-top:12px;border-top:1px solid var(--jw-line);display:grid;gap:4px;min-width:0}
+.jw-run-detail-line{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;font-size:12px;line-height:1.7;min-width:0}
+.jw-run-key{color:var(--jw-dim);font-size:11.5px;flex:none}
+.jw-run-detail-line code{overflow-wrap:anywhere}
+.jw-run-detail-block{margin-top:9px}
+.jw-run-detail-block h4{margin:0 0 6px;font-size:12.5px;font-weight:650}
+.jw-run-source-list,.jw-run-crit-list,.jw-run-receipt-list{display:grid;gap:6px}
+.jw-run-source,.jw-run-crit,.jw-run-receipt-row{padding:8px 10px;border:1px solid var(--jw-line);border-radius:9px;background:var(--jw-surface);min-width:0}
+.jw-run-source-head,.jw-run-receipt-head{display:flex;align-items:center;gap:6px 10px;flex-wrap:wrap;justify-content:space-between}
+.jw-run-source-head strong{font-size:12.5px;overflow-wrap:anywhere}
+.jw-run-hash{display:block;margin:3px 0;overflow-wrap:anywhere}
+.jw-run-crit{display:flex;align-items:flex-start;gap:8px 12px;justify-content:space-between;flex-wrap:wrap}
+.jw-run-crit>div{flex:1;min-width:180px}
+.jw-run-receipt-detail{font-size:11.5px;line-height:1.65;color:var(--jw-dim);margin-top:3px;overflow-wrap:anywhere}
+.jw-run-files{margin-top:10px;border-top:1px dashed var(--jw-line);padding-top:8px}
+.jw-run-files summary{cursor:pointer;font-size:12px;color:var(--jw-dim);line-height:1.7}
+.jw-run-file-list{display:grid;gap:3px;margin-top:7px;max-height:220px;overflow:auto}
+.jw-run-file-row{display:flex;align-items:baseline;gap:8px;justify-content:space-between;min-width:0}
+.jw-run-file-row code{overflow-wrap:anywhere;min-width:0}
+.jw-run-file-row .jw-run-meta{white-space:nowrap;flex:none}
+@media(max-width:780px){.jw-run-card-head{flex-direction:column}.jw-run-card-actions{align-self:flex-start}.jw-run-crit{flex-direction:column}}
 /* ── 实验区：工作台之外的第二块地。功能框沿用 .jw-tile，加号框是唯一的新入口 ── */
 .jw-tile.jw-tile-add{--jw-tone:var(--jw-brand);border-style:dashed;
   background:color-mix(in srgb,var(--jw-brand) 3%,var(--jw-surface));box-shadow:none}
@@ -6166,7 +6210,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
           editing.slug
             ? h('label', { className: 'jw-asset-field' }, h('span', null, '功能目录名（不可改）'), h('span', { className: 'jw-asset-code' }, editing.slug))
             : field('slug', '功能目录名 slug', '小写英文字母开头，只含小写字母、数字、下划线，例如 bank_match。'),
-          field('title', '功能名称', '例如：银行流水匹配。名称要说明能反复解决的那一类问题，不是本次项目名。'),
+          field('title', '功能名称（中文显示名）', '例如：银行流水匹配。名称要说明能反复解决的那一类问题，不是本次项目名。SKILL.md 的英文规范 name 自动取 slug（下划线转连字符），例如 bank_match → bank-match。'),
           field('purpose', '功能目标', '它替用户解决什么、交付什么结果。', { multiline: true, rows: 3 }),
           field('applicability', '适用条件与边界', '什么时候适用、哪些资料下不能外推；可留空但建议写清。', { multiline: true, rows: 3 }),
           field('materials', '所需资料', '需要哪些资料、各自角色和质量/口径前提。', { multiline: true, rows: 3 }),
@@ -6181,7 +6225,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
             h('button', { className: 'jw-btn jw-btn-ghost', disabled: !!busy, onClick: onCancel }, '取消编辑'),
             h('span', { className: 'jw-asset-muted' },
               editing.slug
-                ? '保存后直接覆盖 SKILL.md、经验、呈现规格与校验，立即生效；不保留旧版本，scripts/ 不动。'
+                ? '保存后直接覆盖 SKILL.md、经验、呈现规格与校验，立即生效；不保留旧版本，scripts/ 与 runs/ 不动。'
                 : '保存后立即出现在实验区，不需要审批。'))))
     }
 
@@ -6223,18 +6267,160 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         h('span', { className: 'jw-chip' }, '打开定制会话')))
     }
 
-    /**
-     * 实验区：只摆功能框和「＋」。
-     * 一次定制交付后 AI 自动把可复用方法写进对应功能；点功能框只看/管理这个功能的资产。
-     * 当前不做人工审批：保存直接覆盖当前方法，停用只做标记，不保留版本历史。
-     */
+    // 实验区运行记录：状态来自 lab.json；不提供审批/采用语义，只展示是否由平台渲染交付。
+    const RUN_STATUS = {
+      in_progress: ['进行中', 'brand'],
+      acceptance_set: ['验收已冻结', 'brand'],
+      accepted: ['已验收', 'good'],
+      accepted_with_warnings: ['通过·有提示', 'warn'],
+      needs_review: ['待人工复核', 'brand'],
+      rejected: ['未通过', 'bad'],
+      render_failed: ['渲染失败', 'bad'],
+    }
+    const RUN_OUTCOME = {
+      pass: ['通过', 'good'],
+      fail: ['未通过', 'bad'],
+      warning: ['提示', 'warn'],
+      review: ['局限记录', 'brand'],
+      error: ['检查出错', 'bad'],
+      missing: ['未返回', 'bad'],
+    }
+    const formatRunStamp = (value) => String(value || '').slice(0, 16).replace('T', ' ') || '—'
+
+    function RunDetail({ run }) {
+      const acc = run.acceptance
+      const receipt = run.last_receipt
+      const sources = run.sources || []
+      const files = run.files || []
+      const criteria = receipt?.criteria || []
+      const originText = (origin) => {
+        if (!origin) return ''
+        if (origin.kind === 'local_path') return `来源：用户提供的本机路径 ${origin.local_path || ''}`
+        if (origin.kind === 'image') return '来源：会话图片附件'
+        return origin.attachment_id ? `来源：会话附件 ${origin.attachment_id}` : '来源：会话附件'
+      }
+      return h('div', { className: 'jw-run-detail' },
+        h('div', { className: 'jw-run-detail-line' },
+          h('span', { className: 'jw-run-key' }, '运行目录'),
+          h('code', { className: 'jw-asset-code' }, `.labs/${run.storage}/`)),
+        h('div', { className: 'jw-run-detail-line' },
+          h('span', { className: 'jw-run-key' }, '创建 / 更新'),
+          h('span', null, `${formatRunStamp(run.created_at)} / ${formatRunStamp(run.updated_at)}`)),
+        h('div', { className: 'jw-run-detail-block' },
+          h('h4', null, `原件副本 · ${sources.length} 份`),
+          sources.length
+            ? h('div', { className: 'jw-run-source-list' }, sources.map((source) => h('div', { key: source.id, className: 'jw-run-source' },
+              h('div', { className: 'jw-run-source-head' },
+                h('strong', null, source.name),
+                h('span', { className: 'jw-run-meta' }, `${source.bytes} 字节`)),
+              h('code', { className: 'jw-asset-code jw-run-hash' }, `sha256 ${source.sha256}`),
+              originText(source.origin) && h('div', { className: 'jw-run-meta' }, originText(source.origin)))))
+            : h('div', { className: 'jw-asset-muted' }, '这次运行还没有留存原件。')),
+        h('div', { className: 'jw-run-detail-block' },
+          h('h4', null, run.acceptance_frozen && acc ? `冻结验收 · ${(acc.criteria || []).length} 条` : '冻结验收'),
+          run.acceptance_frozen && acc
+            ? h('div', { className: 'jw-run-crit-list' }, (acc.criteria || []).map((item) => h('div', { key: item.id, className: 'jw-run-crit' },
+              h('div', null,
+                h('span', { className: 'jw-lab-crit-id' }, item.id),
+                h('div', { className: 'jw-lab-crit-statement' }, item.statement)),
+              h('span', { className: 'jw-lab-tag', style: { marginLeft: 0 } }, item.method === 'review' ? 'review 局限记录' : 'check 自动检查'))))
+            : h('div', { className: 'jw-asset-muted' }, '这次运行尚未登记冻结验收定义。')),
+        receipt && h('div', { className: 'jw-run-detail-block' },
+          h('h4', null, '最近回执'),
+          h('div', { className: 'jw-run-meta' },
+            `状态 ${receipt.status} · ${receipt.rendered ? '已由平台程序渲染' : '未渲染'} · ${formatRunStamp(receipt.created_at)}`
+            + (receipt.answer_title ? ` · 答案标题：${receipt.answer_title}` : '')),
+          criteria.length > 0 && h('div', { className: 'jw-run-receipt-list' },
+            criteria.map((item) => {
+              const [label, tone] = RUN_OUTCOME[item.outcome] || [item.outcome || '未知', '']
+              return h('div', { key: item.id, className: 'jw-run-receipt-row' },
+                h('div', { className: 'jw-run-receipt-head' },
+                  h('span', { className: 'jw-lab-crit-id' }, item.id),
+                  h('span', { className: `jw-lab-status ${tone}` }, label)),
+                item.detail && h('div', { className: 'jw-run-receipt-detail' }, item.detail))
+            })),
+          receipt.render?.file && h('div', { className: 'jw-run-detail-line' },
+            h('span', { className: 'jw-run-key' }, '交付工作簿'),
+            h('code', { className: 'jw-asset-code' }, receipt.render.file))),
+        h('details', { className: 'jw-run-files' },
+          h('summary', null, `运行目录里的文件 · ${files.length} 个`),
+          files.length
+            ? h('div', { className: 'jw-run-file-list' }, files.map((file) => h('div', { key: file.path, className: 'jw-run-file-row' },
+              h('code', { className: 'jw-asset-code' }, file.path),
+              h('span', { className: 'jw-run-meta' }, `${file.bytes} 字节`))))
+            : h('div', { className: 'jw-asset-muted' }, '运行目录中没有可列出的文件。')))
+    }
+
+    /** 运行记录面板：未归属运行和功能内 runs/<run_id>/ 共用；展示、查看详情与删除都在这里。 */
+    function RunRecords({
+      runs, scope, slug, heading, hint, empty,
+      runDetail, runConfirm, busy,
+      onInspect, onRequestDelete, onConfirmDelete, onCancelDelete,
+    }) {
+      return h('section', { className: `jw-lab-panel jw-run-panel${scope === 'pending' ? ' jw-run-pending' : ''}` },
+        h('div', { className: 'jw-run-head' },
+          h('div', { className: 'jw-run-titlebar' },
+            h('h3', null, heading),
+            h('span', { className: 'jw-run-count' }, `${runs.length} 次`)),
+          hint && h('p', { className: 'jw-run-hint' }, hint)),
+        runs.length
+          ? h('div', { className: 'jw-run-list' }, runs.map((run) => {
+            const [label, tone] = RUN_STATUS[run.status] || [run.status || '未知', '']
+            const open = runDetail?.id === run.id
+            const path = scope === 'pending' ? `_runs/${run.id}` : `${slug || run.feature_slug || ''}/runs/${run.id}`
+            return h('article', { key: run.id, className: `jw-run-card${open ? ' open' : ''}` },
+              h('div', { className: 'jw-run-card-head' },
+                h('div', { className: 'jw-run-card-title' },
+                  h('strong', null, run.name || '未命名运行'),
+                  h('span', { className: `jw-lab-status ${tone}` }, label),
+                  run.rendered && h('span', { className: 'jw-run-delivered' }, '已渲染交付'),
+                  h('code', { className: 'jw-asset-code' }, run.id)),
+                h('div', { className: 'jw-run-card-actions' },
+                  h('button', {
+                    className: 'jw-btn jw-btn-ghost jw-btn-tiny', type: 'button',
+                    disabled: !!busy,
+                    onClick: () => onInspect(run),
+                  }, busy === `run-view:${run.id}` ? '读取中…' : (open ? '收起详情' : '查看详情')),
+                  h('button', {
+                    className: 'jw-btn jw-btn-quiet jw-btn-tiny', type: 'button',
+                    disabled: !!busy, onClick: () => onRequestDelete(run),
+                  }, h(Icon, { name: 'trash', size: 12 }), '删除此运行'))),
+              h('div', { className: 'jw-run-path' }, `目录 .labs/${path}/`),
+              run.goal && h('div', { className: 'jw-run-goal' }, run.goal),
+              h('div', { className: 'jw-run-meta' },
+                `更新 ${formatRunStamp(run.updated_at)} · 原件 ${run.source_count || 0} 份 · ${run.file_count || 0} 个文件 · ${run.bytes ? fmtBytes(run.bytes) : '0 KB'}`
+                + (run.acceptance_frozen ? ' · 验收已冻结' : '')
+                + (run.last_receipt_status ? ` · 最近回执 ${run.last_receipt_status}` : '')
+                + (run.input_errors ? ` · 输入问题 ${run.input_errors} 条` : '')),
+              runConfirm === run.id && h('div', { className: 'jw-run-confirm' },
+                h(Icon, { name: 'alert', size: 14 }),
+                h('span', { className: 'jw-run-confirm-text' },
+                  `删除这次运行的整个目录 .labs/${path}/？原件副本、work/、冻结验收、当前答案与最近回执都会删除，不可恢复。`
+                  + (scope === 'feature'
+                    ? '已收集到 scripts/ 的业务脚本保留，不受影响。'
+                    : '这次运行尚未归属功能；如果对应会话还在进行，删除后再调用工具会找不到运行。')),
+                h('button', {
+                  className: 'jw-btn jw-btn-danger-solid jw-btn-tiny', type: 'button',
+                  disabled: !!busy, onClick: () => onConfirmDelete(run),
+                }, busy === `run-delete:${run.id}` ? '删除中…' : '确认删除此运行'),
+                h('button', {
+                  className: 'jw-btn jw-btn-tiny', type: 'button',
+                  disabled: busy === `run-delete:${run.id}`, onClick: onCancelDelete,
+                }, '取消')),
+              open && runDetail?.id === run.id && h(RunDetail, { run: runDetail }))
+          }))
+          : h('div', { className: 'jw-run-empty' }, empty))
+    }
+
     /**
      * 实验区：一个功能一个目录，一份目录一份方法（`SKILL.md` + references/assets/checks），
-     * 每次保存直接覆盖，不保留版本。运行脚本按运行 id 收在各功能的 `scripts/` 下。
-     * 点功能卡只看/编辑这份方法；加号框打开 DSH 定制模式会话。
+     * 每次保存直接覆盖，不保留版本。每次运行的现场归在 `<slug>/runs/<run_id>/`，
+     * 业务脚本收在 `<slug>/scripts/<run_id>/`；尚未保存功能的活动运行暂存于 `_runs/<run_id>/`。
+     * 点功能卡可看/改方法，并在功能里查看或删除运行记录；加号框打开 DSH 定制模式会话。
      */
     function ExperimentSpace({ api, onJournal, onStartCustom }) {
       const [features, setFeatures] = useState([])
+      const [pendingRuns, setPendingRuns] = useState([])
       const [loading, setLoading] = useState(true)
       const [selectedSlug, setSelectedSlug] = useState('')
       const [detail, setDetail] = useState(null)
@@ -6243,6 +6429,8 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
       const [error, setError] = useState('')
       const [notice, setNotice] = useState('')
       const [removeConfirm, setRemoveConfirm] = useState(false)
+      const [runDetail, setRunDetail] = useState(null)
+      const [runConfirm, setRunConfirm] = useState('')
       const [opening, setOpening] = useState(false)
 
       const fetchFeature = useCallback(async (slug) => {
@@ -6254,6 +6442,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         try {
           const data = await api.get('/assets/list')
           setFeatures(data.assets || [])
+          setPendingRuns(Array.isArray(data.pending_runs) ? data.pending_runs : [])
           setError('')
         } catch (caught) {
           setError(caught.message)
@@ -6286,7 +6475,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         return () => { alive = false; window.clearInterval(timer) }
       }, [selectedSlug, editing, fetchFeature])
 
-      useEffect(() => { setRemoveConfirm(false) }, [selectedSlug])
+      useEffect(() => { setRemoveConfirm(false); setRunConfirm(''); setRunDetail(null) }, [selectedSlug])
 
       const run = async (label, fn) => {
         setBusy(label); setError(''); setNotice('')
@@ -6295,19 +6484,20 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
 
       const openFeature = (item) => {
         if (editing) { setError('先保存或取消当前修改，再切换功能。'); return }
-        setError(''); setNotice(''); setRemoveConfirm(false); setEditing(null)
+        setError(''); setNotice(''); setRemoveConfirm(false); setRunConfirm(''); setRunDetail(null); setEditing(null)
         setSelectedSlug(item.slug); setDetail(null)
       }
 
       const backToFeatures = () => {
         if (editing) { setError('先保存或取消当前修改，再返回全部功能。'); return }
-        setError(''); setNotice(''); setRemoveConfirm(false); setEditing(null)
+        setError(''); setNotice(''); setRemoveConfirm(false); setRunConfirm(''); setRunDetail(null); setEditing(null)
         setSelectedSlug(''); setDetail(null)
       }
 
       const startEdit = () => {
         if (!detail || detail.archived) return
         setNotice(''); setError('')
+        setRunConfirm(''); setRunDetail(null)
         setEditing(assetFormFromDetail(detail, false))
       }
 
@@ -6349,7 +6539,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         const asset = await fetchFeature(detail.slug)
         setDetail(asset); await loadList()
         setNotice(target
-          ? '已停用：后续定制任务不再参考这个功能；目录、方法和脚本仍保留，可重新启用。'
+          ? '已停用：后续定制任务不再参考这个功能；目录、方法、脚本与运行记录仍保留，可重新启用。'
           : '已重新启用：立即恢复生效，后续任务会参考它。')
       })
 
@@ -6357,9 +6547,55 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         const slug = detail.slug
         await api.post('/assets/delete', { slug })
         setRemoveConfirm(false); setEditing(null); setDetail(null); setSelectedSlug('')
+        setRunConfirm(''); setRunDetail(null)
         await loadList()
-        setNotice(`已删除功能目录 .labs/${slug}/（含方法文件与 scripts/ 脚本），不可恢复。`)
+        setNotice(`已删除功能目录 .labs/${slug}/（含方法文件、scripts/ 脚本与 runs/ 全部运行记录），不可恢复。`)
       })
+
+      const inspectRun = async (item) => {
+        if (busy) return
+        setError('')
+        if (runDetail?.id === item.id) { setRunDetail(null); setRunConfirm(''); return }
+        setRunConfirm('')
+        setBusy(`run-view:${item.id}`)
+        try {
+          const data = await api.get('/assets/run', {
+            run_id: item.id,
+            slug: item.feature_slug || '',
+          })
+          setRunDetail(data.run || null)
+        } catch (caught) {
+          setError(caught.message)
+        } finally {
+          setBusy('')
+        }
+      }
+
+      const requestDeleteRun = (item) => {
+        setError(''); setNotice('')
+        setRunConfirm(item.id)
+      }
+
+      const cancelDeleteRun = () => setRunConfirm('')
+
+      const confirmDeleteRun = (item) => run(`run-delete:${item.id}`, async () => {
+        const data = await api.post('/assets/run/delete', {
+          run_id: item.id,
+          slug: item.feature_slug || '',
+        })
+        if (runDetail?.id === item.id) setRunDetail(null)
+        setRunConfirm('')
+        if (selectedSlug && !editing) setDetail(await fetchFeature(selectedSlug))
+        await loadList()
+        const kept = data.scripts_kept ? '；已收集到 scripts/ 的业务脚本保留' : ''
+        setNotice(`已删除运行 ${item.id}（.labs/${data.storage || item.id}/）的现场文件，不可恢复${kept}。`)
+      })
+
+      const runPanelProps = {
+        runDetail, runConfirm, busy,
+        onInspect: inspectRun, onRequestDelete: requestDeleteRun,
+        onConfirmDelete: confirmDeleteRun, onCancelDelete: cancelDeleteRun,
+      }
 
       const head = h('div', { className: 'jw-head jw-lab-head' },
         h('div', { className: 'jw-head-brand' },
@@ -6387,25 +6623,25 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
             h('div', null,
               h('span', { className: 'jw-lab-badge' }, '实验区 · 一个功能一个目录'),
               h('h1', null, 'AI 做成的方法，', h('br'), '按功能收在这里。'),
-              h('p', null, '在 DSH 新会话里选「定制模式」做一件事，AI 会把这次可复用的做法写成一份功能方法：目标与所需资料、执行流程、判断经验、给用户看的表和可复算的校验。一个功能只占一个目录，同名覆盖更新；本次跑的脚本另外收在 scripts/ 下。')),
+              h('p', null, '在 DSH 新会话里选「定制模式」做一件事，AI 会把这次可复用的做法写成一份功能方法：目标与所需资料、执行流程、判断经验、给用户看的表和可复算的校验。一个功能只占一个目录，同名覆盖更新；每次运行的文件收在本功能的 runs/<运行id>/ 下，业务脚本另收在 scripts/ 下，都能在界面里查看和删除。')),
             h('div', { className: 'jw-lab-route' },
               [['1', 'DSH 新会话 → 选「定制模式」→ 给资料、说目标'],
                 ['2', 'AI 做成后，把可复用的做法覆盖保存到对应功能目录'],
-                ['3', '你可以直接改、停用或删除；保存即覆盖生效，不留版本']]
+                ['3', '你可以改/停用/删除功能，也可以查看或删除每次运行']]
                 .map(([n, text]) => h('div', { key: n, className: 'jw-lab-route-item' },
                   h('span', { className: 'jw-lab-route-num' }, n), h('span', null, text)))),
-            h('div', { className: 'jw-lab-hero-note' },
-              '点下面的「新建功能」会打开 DSH 新会话并切到定制模式。')))
+            h('div', { className: 'jw-lab-hero-note' }, '点「新建功能」会打开 DSH 新会话并切到定制模式。')))
         } else {
           body.push(h('div', { className: 'jw-lab-strip' },
             h('span', { className: 'jw-lab-badge' }, '实验区'),
             h('span', { className: 'jw-lab-strip-text' },
-              '一个功能一个目录：点功能卡看做法、改内容、停用或删除；保存直接覆盖，不留历史版本。'),
+              '一个功能一个目录：点功能卡看做法、改内容、停用或删除，也能在功能里查看或删除它的每次运行；保存直接覆盖，不留历史版本。'),
             h('span', { className: 'jw-spacer' }),
             h('span', { className: 'jw-exp-stats' },
               h('span', null, `功能 ${features.length}`),
               h('span', { className: 'on' }, `生效 ${activeTotal}`),
-              activeTotal < features.length && h('span', null, `停用 ${features.length - activeTotal}`))))
+              activeTotal < features.length && h('span', null, `停用 ${features.length - activeTotal}`),
+              pendingRuns.length > 0 && h('span', null, `未归属运行 ${pendingRuns.length}`))))
         }
         body.push(h('section', { className: 'jw-board jw-exp-board' },
           h('div', { className: 'jw-board-head' },
@@ -6420,7 +6656,13 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
             h(ExperimentAddTile, { key: '__add__', opening, onStart: startNewFunction }))))
         body.push(h('p', { className: 'jw-board-note jw-exp-note', style: { marginTop: 12 } },
           h(Icon, { name: 'plus', size: 13 }),
-          h('span', null, '点「新建功能」会打开 DSH 新会话并切到定制模式。AI 做成后，功能目录会自动出现在这里；同一功能的后续运行覆盖这一份方法，脚本按运行收在它的 scripts/ 下。')))
+          h('span', null, '点「新建功能」会打开 DSH 新会话并切到定制模式。AI 做成后，功能目录会自动出现在这里；每次运行的现场收在本功能 runs/ 下，收集的业务脚本收在 scripts/ 下，都可以在界面里查看或删除。')))
+        body.push(h(RunRecords, {
+          key: 'pending-runs', scope: 'pending', heading: '未归属运行', runs: pendingRuns,
+          hint: '定制会话进行中、还没保存功能的运行先放在 .labs/_runs/ 下，保存功能时自动归入对应功能的 runs/。',
+          empty: '当前没有未归属运行。新建定制会话开始工作后，本次运行会出现在这里，可查看详情或删除。',
+          ...runPanelProps,
+        }))
       } else {
         const current = features.find((item) => item.slug === selectedSlug) || detail
         body.push(h('div', { className: 'jw-exp-crumbs' },
@@ -6442,6 +6684,7 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
           ? h('div', { className: 'jw-lab-panel jw-muted jw-small' }, '正在读取功能目录…')
           : (() => {
             const updated = String(detail.updated_at || '').slice(0, 16).replace('T', ' ')
+            const runs = Array.isArray(detail.runs) ? detail.runs : []
             return h(React.Fragment, null,
               h('div', { className: 'jw-lab-panel jw-asset-head' },
                 h('div', { className: 'jw-asset-head-top' },
@@ -6462,13 +6705,13 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
                     }, h(Icon, { name: 'trash', size: 13 }), '删除功能'))),
                 h('div', { className: 'jw-asset-head-meta' },
                   `.labs/${detail.slug}/`
-                  + (detail.archived ? ' · 已停用：目录、方法和脚本仍保留，可重新启用' : '')
+                  + (detail.archived ? ' · 已停用：目录、方法、脚本与运行记录仍保留，可重新启用' : '')
                   + ` · ${detail.author === 'ai' ? 'AI 保存' : '人工修订'}`
                   + (updated ? ` · 最近覆盖 ${updated}` : '')),
                 removeConfirm && h('div', { className: 'jw-banner err', style: { marginTop: 12, marginBottom: 0, flexWrap: 'wrap' } },
                   h(Icon, { name: 'alert', size: 15 }),
                   h('span', { style: { flex: 1, minWidth: 220 } },
-                    `永久删除整个功能目录 .labs/${detail.slug}/？SKILL.md、经验、呈现/校验规格和 scripts/ 下收集的脚本都会删掉，不能恢复。`),
+                    `永久删除整个功能目录 .labs/${detail.slug}/？SKILL.md、经验、呈现/校验规格、scripts/ 下收集的脚本和 runs/ 下全部运行记录（含原件副本、work、验收与回执）都会删掉，不能恢复。`),
                   h('button', {
                     className: 'jw-btn jw-btn-danger-solid jw-btn-tiny', disabled: !!busy, onClick: removeSelected,
                   }, busy === 'asset-delete' ? '删除中…' : '确认永久删除'),
@@ -6485,7 +6728,8 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
                       }, h(Icon, { name: 'download', size: 12 }), file))),
                     h('div', { className: 'jw-asset-provenance' },
                       `存储：${detail.slug}/manifest.json 为结构化源；SKILL.md、references/lessons.md、assets/presentation.json、checks/contracts.json 随保存直接覆盖，不保留旧版本。\n`
-                      + 'scripts/<运行id>/ 存放每次运行 work/ 下收集到的业务脚本；答案、临时数据、验收记录和提交历史都不长期留存。'),
+                      + 'SKILL.md 元数据只有 name（英文规范名，由 slug 把下划线转成连字符，如 bank_match → bank-match）与 description；中文显示名保存在 manifest.title 与正文标题里。\n'
+                      + 'runs/<运行id>/ 保存每次运行的原件副本、work/、冻结验收、答案与最近回执；scripts/<运行id>/ 保存收集的业务脚本；旧版迁移只保留了 scripts/ 下的脚本，没有伪造已丢失的运行现场。'),
                     h('div', { className: 'jw-asset-provenance' },
                       (detail.scripts || []).length
                         ? `已收集脚本运行 ${detail.scripts.length} 次：`
@@ -6493,7 +6737,13 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
                     (detail.scripts || []).map((run) => h('div', { key: run.run_id, className: 'jw-lab-path' },
                       `scripts/${run.run_id}/（${run.count} 个脚本 · ${run.bytes} 字节）：`
                       + ((run.files || []).map((item) => item.path).join('、') || '（无脚本）'))),
-                    detail.note && h('div', { className: 'jw-asset-provenance' }, `最近保存说明：${detail.note}`)))))
+                    detail.note && h('div', { className: 'jw-asset-provenance' }, `最近保存说明：${detail.note}`)))),
+              h(RunRecords, {
+                scope: 'feature', slug: detail.slug, heading: '运行记录', runs,
+                hint: '每次运行的现场文件在 .labs/' + detail.slug + '/runs/<运行id>/；可查看原件副本、冻结验收、最近回执与文件清单，也可删除单次运行（已收集到 scripts/ 的脚本保留）。',
+                empty: '这个功能还没有运行记录。新运行保存到本功能后，会按运行 ID 自动出现在这里。',
+                ...runPanelProps,
+              }))
           })())
         body.push(h('div', { className: 'jw-assets-layout solo' }, h('div', { className: 'jw-asset-detail' }, detailNode)))
       }
@@ -7495,7 +7745,8 @@ textarea.jw-asset-code-input{font:12px/1.65 var(--ds-font-family-code,ui-monospa
         FeatureTile, Detail, featureState, chipClass, pollDelay, runIsStale, hasActiveRun,
         ConfigEdit, IntakePendingBanner, DICT, translate,
         ExperimentSpace, ExperimentFunctionTile, ExperimentAddTile, experimentIcon, startCustomSession,
-        AssetStatus, ASSET_STATUS, assetFormFromDetail, assetPayloadFromForm, AssetEditor, AssetContentView },
+        AssetStatus, ASSET_STATUS, assetFormFromDetail, assetPayloadFromForm, AssetEditor, AssetContentView,
+        RunRecords, RunDetail, RUN_STATUS, RUN_OUTCOME },
     }
   },
 })

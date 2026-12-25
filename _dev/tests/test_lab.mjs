@@ -1,8 +1,9 @@
 /**
- * 定制模式后端运行时：原件临时副本 → AI 自拟验收冻结 → 机器答案提交 → 平台执行/回执/渲染。
+ * 定制模式后端运行时：原件副本 → AI 自拟验收冻结 → 机器答案提交 → 平台执行/回执/渲染。
  *
- * `.labs` 不再存实验/提交/原件快照；一次运行的原件、work/、验收与当前答案只在
- * 系统临时运行区，提交成功的交付工作簿写到 jobs/deliverables/<run_id>.xlsx。
+ * 尚未保存功能的运行文件落在 `.labs/_runs/<run_id>/`（可见可删）；一次运行的原件、
+ * work/、验收、当前答案与最近回执随运行保留直到被删除；提交成功的交付工作簿写到
+ * jobs/deliverables/<run_id>.xlsx。
  * node _dev/tests/test_lab.mjs
  */
 import { spawnSync } from 'node:child_process'
@@ -18,14 +19,14 @@ const REPO = process.cwd()
 const PYTHON = join(REPO, '.venv', 'Scripts', 'python.exe')
 const work = mkdtempSync(join(tmpdir(), 'lab-'))
 const jobs = join(work, 'jobs')
-const runtimeRoot = join(work, 'runtime')
+const root = join(jobs, '.labs')
+const pendingDirOf = (id) => join(root, '_runs', id)
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
 const settings = {
   repoFor: async () => REPO,
   jobsFor: () => jobs,
   pythonFor: () => PYTHON,
-  labRuntimeRootFor: () => runtimeRoot,
   labCheckTimeoutMs: 30_000,
 }
 const lab = createLab({ settings })
@@ -101,27 +102,33 @@ const writeJSON = (path, value) => {
 }
 
 try {
-  // ── ① 运行时只在临时区；原件字节/哈希留档，不写 .labs ──
+  // ── ① 新建运行先落 .labs/_runs/；原件字节/哈希随本次运行留存 ──
   const aRun = await lab.openForSession(null, { sessionId: 'session-test-a', name: '脏资料通用运行', goal: '把三条记录对应上并说明合计，不能确定的留给人工。' })
   const a = aRun
   check(/^lab_[a-f0-9]{8}$/.test(a.id) && a.status === 'in_progress'
-    && existsSync(join(runtimeRoot, a.id, 'lab.json'))
-    && a.work_dir === undefined && !existsSync(join(jobs, '.labs')),
-  `新建运行应只在临时运行区，不写 .labs：${JSON.stringify(a)}`)
+    && existsSync(join(pendingDirOf(a.id), 'lab.json'))
+    && a.work_dir === undefined && readdirSync(root).join(',') === '_runs'
+    && readdirSync(join(root, '_runs')).join(',') === a.id,
+  `新建运行应落在 .labs/_runs/<run_id>/：${JSON.stringify(a)}`)
+  check(!existsSync(join(work, 'runtime')), '运行时不应再写到外部临时目录')
   const up1 = await lab.addSource(null, { lab: a.id, name: '乱码资料.dat', data: Buffer.from([0, 1, 2, 255, 10, 13]) })
   const up2 = await lab.addSource(null, { lab: a.id, name: '说明 (1).pdf', data: Buffer.from('%PDF-1.4\n不是真的PDF也可以作为原件留存\n') })
   const up3 = await lab.addSource(null, { lab: a.id, name: '明细.csv', data: Buffer.from('\ufeffA,10.25\nB,2.00\nC,0.25\n', 'utf8') })
   check(up1.source.id === 'src_0001' && up1.source.version === 1, '第一份原件编号/入档顺序不对')
   check(up3.source.version === 3 && existsSync(up3.source.path)
-    && up3.source.path.startsWith(runtimeRoot), '第三份原件没落在临时原件区')
+    && up3.source.path.startsWith(pendingDirOf(a.id)), '第三份原件没落在本次运行的原件区')
   check(readFileSync(up3.source.path, 'utf8').startsWith('\ufeffA,10.25'), '原件字节/中文名保存不对')
   await expectThrow(() => lab.addSource(null, { lab: a.id, name: '乱码资料.dat', data: Buffer.from('x') }), '同名', '同名原件不覆盖')
   await expectThrow(() => lab.addSource(null, { lab: a.id, name: '空.txt', data: Buffer.alloc(0) }), '0 字节', '拒绝空文件')
   const aView = await lab.view(null, a.id)
-  const workdir = join(runtimeRoot, a.id, 'work')
+  const workdir = join(pendingDirOf(a.id), 'work')
   check(aView.source_count === 3 && aView.sources.every((s) => s.sha256.length === 64)
-    && aView.work_dir === workdir, '原件清单/哈希或运行时工作目录不对')
-  check(!existsSync(join(jobs, '.labs')), '上传原件即使用后也不应在 .labs 下创建实验目录')
+    && aView.work_dir === workdir && aView.scope === 'pending'
+    && aView.storage === `_runs/${a.id}` && aView.run_dir === pendingDirOf(a.id)
+    && Array.isArray(aView.files) && aView.files.some((file) => file.path === 'lab.json'),
+  '原件清单/哈希、运行工作目录或运行详情结构不对')
+  check(readdirSync(root).join(',') === '_runs' && !existsSync(join(root, a.id)),
+    '上传原件只应写本次运行目录，不能在 .labs 顶层生成实验目录')
 
   // ── ② AI 自拟验收；未传/校验不过不冻结 ──
   const criteria = [
@@ -147,7 +154,7 @@ try {
     && contract.status === 'self_authored' && contract.checker.sha256.length === 64
     && !('version' in contract),
   `验收契约内容不对：${JSON.stringify(contract)}`)
-  check(existsSync(join(runtimeRoot, a.id, 'acceptance', 'checker.py')), '检查脚本未冻结到临时验收区')
+  check(existsSync(join(pendingDirOf(a.id), 'acceptance', 'checker.py')), '检查脚本未冻结到本次运行的验收区')
   await expectThrow(() => lab.addSource(null, { lab: a.id, name: '后补.txt', data: Buffer.from('x') }), '冻结', '验收后本次运行的原件不能再变')
   await expectThrow(() => lab.registerAcceptance(null, {
     lab: a.id, checker_path: 'work/check.py', criteria: [{ id: 'weaker', statement: '随便', method: 'check' }],
@@ -164,14 +171,15 @@ try {
   check(r1.render?.file === `${a.id}.xlsx` && r1.render?.path === deliverable1
     && existsSync(deliverable1) && readdirSync(join(jobs, 'deliverables')).join(',') === `${a.id}.xlsx`,
   `交付件应写到 jobs/deliverables/<run_id>.xlsx：${JSON.stringify(r1.render)}`)
-  check(!existsSync(join(jobs, '.labs')), '.labs 不应出现运行/提交目录')
-  const runtimeEntries = readdirSync(join(runtimeRoot, a.id)).sort()
+  check(readdirSync(root).join(',') === '_runs' && !existsSync(join(root, a.id)),
+    '.labs 顶层只应有 _runs 暂存区，不应再有旧实验/提交目录')
+  const runtimeEntries = readdirSync(pendingDirOf(a.id)).sort()
   check(runtimeEntries.includes('current-answer.json') && runtimeEntries.includes('check-output.json')
     && !runtimeEntries.includes('submissions') && !runtimeEntries.includes('renders')
-    && !existsSync(join(jobs, '.labs', a.id, 'submissions')),
-  `运行时只应有临时当前答案/检查输出，不应保留 submissions/renders 结构：${runtimeEntries}`)
-  check(readFileSync(join(runtimeRoot, a.id, 'current-answer.json'), 'utf8') === JSON.stringify(goodAnswer(), null, 2),
-    '临时答案副本不是提交时的原始 JSON')
+    && !existsSync(join(pendingDirOf(a.id), 'submissions')),
+  `运行目录只保留当前答案/检查输出，不应出现 submissions/renders 结构：${runtimeEntries}`)
+  check(readFileSync(join(pendingDirOf(a.id), 'current-answer.json'), 'utf8') === JSON.stringify(goodAnswer(), null, 2),
+    '当前答案副本不是提交时的原始 JSON')
   const inspect = readPython(`
 import json, openpyxl, sys
 p = sys.argv[1]
@@ -226,8 +234,8 @@ print(json.dumps(out, ensure_ascii=False))
       { id: 'review_conclusion', statement: '最终措辞是否适合交给管理层，由人看。', method: 'review' },
     ],
   })
-  mkdirSync(join(runtimeRoot, b.id, 'work'), { recursive: true })
-  writeJSON(join(runtimeRoot, b.id, 'work', 'a.json'), { title: '待看', summary: '这是候选，不是定论。' })
+  mkdirSync(join(pendingDirOf(b.id), 'work'), { recursive: true })
+  writeJSON(join(pendingDirOf(b.id), 'work', 'a.json'), { title: '待看', summary: '这是候选，不是定论。' })
   const rb = await lab.submit(null, { lab: b.id, answer_path: 'a.json' })
   check(rb.status === 'needs_review' && rb.ok === true && rb.rendered === true
     && rb.criteria[0].outcome === 'review' && rb.pending_review === 1
@@ -240,12 +248,14 @@ print(json.dumps(out, ensure_ascii=False))
   check(typeof lab.promote === 'undefined' && typeof lab.library === 'undefined',
     '旧经验提升/旧实验库接口应已移除')
 
-  // ── ⑦ 删除运行时只删临时区，不影响其他运行或交付件 ──
-  await lab.remove(null, b.id)
-  check(!existsSync(join(runtimeRoot, b.id)) && existsSync(deliverable1)
-    && existsSync(join(runtimeRoot, a.id, 'lab.json')), '删除临时运行区误伤了其他运行或其交付件')
-  check(!existsSync(join(jobs, '.labs')) || readdirSync(join(jobs, '.labs')).length === 0,
-    '整个运行流程不应在 .labs 留下任何实验/提交文件')
+  // ── ⑦ 删除运行只删它自己的运行目录，不影响其他运行或交付件；删除末个未归属运行后 _runs 清空 ──
+  const removedB = await lab.remove(null, b.id)
+  check(removedB.ok && removedB.scope === 'pending' && removedB.storage === `_runs/${b.id}`
+    && !existsSync(pendingDirOf(b.id)) && existsSync(deliverable1)
+    && existsSync(join(pendingDirOf(a.id), 'lab.json')),
+  '删除运行目录误伤了其他运行或其交付件')
+  await lab.remove(null, a.id)
+  check(readdirSync(root).length === 0, `删除全部未归属运行后 .labs 应清空，实际 ${readdirSync(root)}`)
 } catch (error) {
   failures.push(`测试异常：${error?.stack || error}`)
 } finally {
@@ -257,4 +267,4 @@ if (failures.length) {
   for (const failure of failures) console.error(`   - ${failure}`)
   process.exit(1)
 }
-console.log('✅ 定制模式运行时：临时原件副本 / 验收冻结 / 回执定位 / 独立交付目录渲染 / review不冒充通过 / .labs无实验提交残留')
+console.log('✅ 定制模式运行时：运行目录落 .labs/_runs/ / 原件副本 / 验收冻结 / 回执定位 / 独立交付目录渲染 / review不冒充通过 / 删除运行只删本次现场')
