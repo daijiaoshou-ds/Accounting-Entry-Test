@@ -344,7 +344,7 @@ export function createTools(ops, intake, lab) {
       name: 'journal_lab_acceptance',
       description: '由你定义这次“什么叫合格”，平台冻结后执行：提交验收标题、范围、若干准则。'
         + 'method=check 的自动检查必须有 checker_path 指向 work/ 下的 Python 脚本；'
-        + 'method=review 的是不能自动验证、只如实记为局限或待观察的准则，平台不会假装通过，也不会拿它当人工审批闸门挡住交付。'
+        + 'method=review 的是不能自动验证、只如实记为局限或待观察的准则；平台不会把它冒充为通过，也不把它当人工审批闸门挡住交付。'
         + 'severity=error 未通过则阻断；warning 未通过只形成提示。验收定义一旦登记不可改写，'
         + '后续提交都按它判；不要在验收脚本里硬编码答案，也不要既当考生又放宽考卷。'
         + '检查脚本环境变量：LAB_ANSWER_PATH 指向本次答案快照；LAB_LAB_DIR、LAB_WORK_DIR、'
@@ -386,10 +386,10 @@ export function createTools(ops, intake, lab) {
         + '不是 Excel。答案包含 title、summary、可选 findings/assumptions/limitations 和 tables '
         + '（每表有 columns:[{key,label,type}] 与 rows:[对象]，每行显式含所有列 key）。'
         + '平台先快照答案、校验结构、对原件算哈希，再运行冻结的验收脚本；'
-        + '返回 receipt：status=accepted / accepted_with_warnings / needs_review / rejected，'
+        + '返回 receipt：status=accepted / accepted_with_warnings / needs_review / rejected / render_failed，'
         + '逐条 outcome、detail、samples 定位问题。被驳回可修正答案再交，形成新版本；'
-        + '验收定义和原件快照不能被答案改写。非驳回（含只留 review 局限的 needs_review）平台都会自动渲染落盘 xlsx，'
-        + '不需要你自己造/回读 Excel；重点放在把答案做对。',
+        + '验收定义和原件快照不能被答案改写。accepted、accepted_with_warnings、needs_review 由平台自动渲染落盘 xlsx；'
+        + 'render_failed 是平台渲染器自身失败，不是让你改用自制或回读 Excel。重点放在把答案做对。',
       parameters: {
         type: 'object',
         properties: {
@@ -407,7 +407,8 @@ export function createTools(ops, intake, lab) {
 }
 
 /**
- * 定制模式的四个会话绑定工具：brief、验收、提交复用实验账本；include 补收本机路径资料。
+ * 定制模式的五个会话绑定工具：brief、验收、提交复用实验账本；include 补收本机路径资料；
+ * asset 在回执后把可迁移方法保存为实验区功能资产。
  *
  * 和 journal_load 那 14 个分开：定制模式由 Host 按会话预设直接挂进当前
  * agent 的 scope（包括空白会话创建后再切模式的情况），首次模型请求就可见。模型不传 lab id——Host 根据当前
@@ -491,7 +492,7 @@ export function createCustomModeTools(lab) {
   tools.push({
     name: 'journal_custom_asset',
     description: '把这次真实做成的方法提炼成可复用的「功能资产」，保存后自动生效并归入审计工作台实验区的一个功能框。'
-      + '交付并取得非驳回回执后，必须调用它提交：功能目标、所需资料、适用边界、'
+      + '交付并取得成功回执（accepted / accepted_with_warnings / needs_review）后，必须调用它提交：功能目标、所需资料、适用边界、'
       + '执行流程与继续门槛、判断经验及条件/反例、面向用户的表与字段呈现规格、可机械验证的约束。'
       + '只写可迁移的方法：不要把本次行号、笔数、金额、命中结果或本次答案写死成规则，不要把当次业务实现'
       + '脚本当资产；具体脚本由后续执行针对当次资料现场编写。先看上下文自动注入的实验区功能元数据（name/version/description）'
@@ -554,7 +555,7 @@ export function createCustomModeTools(lab) {
             required: ['id', 'statement'], additionalProperties: false,
           },
         },
-        note: { type: 'string', description: '这次草稿的来源/改动说明，可选' },
+        note: { type: 'string', description: '这次保存版本的来源/改动说明，可选' },
       },
       required: ['title', 'purpose', 'materials', 'workflow', 'presentation'],
       additionalProperties: false,

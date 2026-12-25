@@ -709,7 +709,7 @@ export function createLab({ settings }) {
     }
     const criteria = contract.criteria.map((criterion) => {
       if (criterion.method === 'review') {
-        return { ...criterion, outcome: 'review', detail: '等待人工复核：这条是 AI 定义的判断项，未伪装成自动检查。', samples: [] }
+        return { ...criterion, outcome: 'review', detail: '局限记录：这条是 AI 定义的判断项，无法由检查脚本机械验证，也没有冒充自动通过。', samples: [] }
       }
       if (checkerError) return { ...criterion, outcome: 'error', detail: checkerError, samples: [] }
       const hit = results[criterion.id]
@@ -905,7 +905,7 @@ export function createLab({ settings }) {
         id: item.id, title: item.title, purpose: item.purpose, asset_count: item.asset_count,
       })),
       asset_draft_format: {
-        why: '取得非驳回回执后必须把这次真实做成的做法提交为可复用方法。只写能迁移的目标、流程、经验、呈现和校验，'
+        why: '取得成功回执（accepted / accepted_with_warnings / needs_review）后必须把这次真实做成的方法提交为可复用资产。只写能迁移的目标、流程、经验、呈现和校验，'
           + '不把本次行号、笔数、金额或命中结果写成规则，不固化当次业务脚本。平台保存后立即生效，'
           + '自动归入实验区的对应功能框，不需要人工审批。',
         function_id: '可选：若实验区已有同一类功能框，优先从 experiment_functions 选它的 id，和它已有的相关资产放在一起。',

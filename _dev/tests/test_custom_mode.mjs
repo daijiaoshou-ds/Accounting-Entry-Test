@@ -157,16 +157,35 @@ try {
     && bundlePatch.includes('id: custom') && bundlePatch.includes('name: 定制模式') && bundlePatch.includes('order: 6')
     && !/^\s*- id: preset-(standard|chat|ptc|minimal|cordis)\b/m.test(bundlePatch),
   'bundle patch 没有独立声明第六个 preset，或误覆盖内置模式')
-  for (const plugin of ['@deepseek-ai/dsh-persona', '@deepseek-ai/dsh-tool-fs', '@deepseek-ai/dsh-tool-fs-search',
-    '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-ask-user']) {
+  for (const plugin of ['@deepseek-ai/dsh-persona', '@deepseek-ai/dsh-time-context',
+    '@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-fs', '@deepseek-ai/dsh-tool-fs-search',
+    '@deepseek-ai/dsh-tool-ask-user', '@deepseek-ai/dsh-tool-todo', '@deepseek-ai/dsh-compaction-basic',
+    '@deepseek-ai/dsh-command-compact', '@deepseek-ai/dsh-compaction-tool-result-pruner']) {
     check(bundlePatch.includes(`name: '${plugin}'`), `定制模式 preset 缺常规能力 ${plugin}`)
+  }
+  // 工具采用“通用实干白名单 + 5 个专属”，不是照抄标准模式的全部能力。
+  for (const plugin of ['@deepseek-ai/dsh-progress-updates', '@deepseek-ai/dsh-agent-instructions',
+    '@deepseek-ai/dsh-tool-jobs', '@deepseek-ai/dsh-tool-schedule', '@deepseek-ai/dsh-skill-filesystem',
+    '@deepseek-ai/dsh-tool-skill', '@deepseek-ai/dsh-command-goal', '@deepseek-ai/dsh-tool-goal',
+    '@deepseek-ai/dsh-plan-mode', '@deepseek-ai/dsh-tool-subagent-control', '@deepseek-ai/dsh-tool-subagent',
+    '@deepseek-ai/dsh-tool-web', '@deepseek-ai/dsh-tool-cordis', '@deepseek-ai/dsh-tool-present',
+    '@deepseek-ai/dsh-tool-document', '@deepseek-ai/dsh-plugin-manager/tools', '@deepseek-ai/dsh-plugin-market/tools']) {
+    check(!bundlePatch.includes(`name: '${plugin}'`), `定制模式白名单不应带入标准模式的 ${plugin}`)
   }
   const personaText = bundlePatch.slice(bundlePatch.indexOf('prefix: |-'), bundlePatch.indexOf('- id: time-context'))
   check(personaText.includes('定制模式') && personaText.includes('journal_custom_brief')
     && personaText.includes('journal_custom_acceptance') && personaText.includes('journal_custom_submit')
     && personaText.includes('journal_custom_include') && personaText.includes('不能事后放宽标准')
-    && personaText.includes('不要把自制的最终 Excel 当交付物'),
+    && personaText.includes('不要自制最终 Excel'),
   'preset 系统提示词没写清自动绑定、自定验收或交付边界')
+  check(personaText.includes('工作原则：') && personaText.includes('资料与验收：')
+    && personaText.includes('回执之后：') && personaText.includes('收尾：')
+    && /^\s+1\. /m.test(personaText) && /^\s+9\. /m.test(personaText)
+    && personaText.includes('始终使用用户使用的语言沟通；工具名、字段名和状态码保持英文原样')
+    && personaText.includes('accepted、accepted_with_warnings 或 needs_review')
+    && personaText.includes('render_failed 表示平台渲染器自身失败')
+    && personaText.includes('不做人工审批'),
+  '定制模式中文系统提示词未按编号短句组织，或缺输出语言、回执状态一致性约束')
   check(!/(用 Python|先清洗|先按金额|左右连接|固定映射|bucket_)/.test(personaText), 'preset 系统提示词偷偷规定了固定方法')
   check(customTitleFromGoal('  帮我\n匹配   银行流水  ') === '帮我 匹配 银行流水', '自动短名没有收敛空白')
   check([...customTitleFromGoal('一'.repeat(50))].length === 37 && customTitleFromGoal('') === '定制实验', '自动短名截断/空目标兜底不对')
@@ -239,6 +258,15 @@ try {
     '专属工具不应暴露 lab 参数或沿用旧名字')
   check(a.restrictions.length === 1 && a.restrictions[0].deny?.join(',') === 'journal_load',
     '定制模式没有在自身作用域遮掉旧的 journal_load')
+  const acceptanceDesc = a.tools.get('journal_custom_acceptance').description
+  const submitDesc = a.tools.get('journal_custom_submit').description
+  const assetDesc = a.tools.get('journal_custom_asset').description
+  check(acceptanceDesc.includes('不会把它冒充为通过') && acceptanceDesc.includes('不把它当人工审批闸门挡住交付')
+    && ['accepted', 'accepted_with_warnings', 'needs_review', 'rejected', 'render_failed'].every((status) => submitDesc.includes(status))
+    && submitDesc.includes('平台渲染器自身失败')
+    && assetDesc.includes('accepted / accepted_with_warnings / needs_review')
+    && assetDesc.includes('当前不做人工审批') && !assetDesc.includes('草稿'),
+  '定制模式 persona 与五个工具的验收、渲染失败和回执后保存口径不一致')
   check(a.promptContexts.has(SKILL_CATALOG_CONTEXT) && a.promptContexts.get(SKILL_CATALOG_CONTEXT).text() === '',
     '初始没有方法资产时定制模式上下文不该有伪造目录')
   const firstMessage = {
@@ -374,6 +402,7 @@ try {
   const briefAfterSave = JSON.parse(await a.tools.get('journal_custom_brief').execute({}, { agent: a }))
   check(briefAfterSave.asset_draft_format?.function_id && briefAfterSave.experiment_functions.some((item) =>
     item.id === assetReply.asset.function_id && item.title === '银行流水匹配')
+    && briefAfterSave.asset_draft_format.why.includes('accepted / accepted_with_warnings / needs_review')
     && briefAfterSave.method_assets.some((item) => item.id === assetReply.asset.id
       && item.version === 1 && item.function_title === '银行流水匹配'
       && item.presentation.tables[0].name === 'detail_table'),

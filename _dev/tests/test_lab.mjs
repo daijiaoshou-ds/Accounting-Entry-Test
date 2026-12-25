@@ -214,7 +214,8 @@ print(json.dumps(out, ensure_ascii=False))
   writeJSON(join(jobs, '.labs', b.id, 'work', 'a.json'), { title: '待看', summary: '这是候选，不是定论。' })
   const rb = await lab.submit(null, { lab: b.id, answer_path: 'a.json' })
   check(rb.status === 'needs_review' && rb.ok === true && rb.rendered === true
-    && rb.criteria[0].outcome === 'review' && rb.pending_review === 1,
+    && rb.criteria[0].outcome === 'review' && rb.pending_review === 1
+    && rb.criteria[0].detail.includes('局限记录') && !rb.criteria[0].detail.includes('等待人工复核'),
   `review 验收状态不对：${JSON.stringify(rb)}`)
   const listedReview = (await lab.list(null)).labs.find((item) => item.id === b.id)
   check(listedReview?.last_receipt?.status === 'needs_review'
