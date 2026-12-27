@@ -101,12 +101,17 @@ export function createCustomMode({ ctx, lab }) {
   function isCustomAgent(agent) {
     if (!agent) return false
     const registry = ctx.get?.('agentPresets')
-    try {
-      if (registry?.composedPreset?.(agent.ctx) === CUSTOM_PRESET_ID) return true
-    } catch { /* 尚未绑定或注册表未加载时看会话头 */ }
-    try {
-      if (registry?.presetForSession?.(agent.session) === CUSTOM_PRESET_ID) return true
-    } catch { /* 无 session 的测试替身 */ }
+    // composedPreset 才是 Agent 当前真正挂载的预设。session.header.agentPreset 只是
+    // 会话创建时的初始值，空白会话切换到标准模式后不会回写，必须优先相信实时注册表。
+    if (typeof registry?.composedPreset === 'function') {
+      try { return registry.composedPreset(agent.ctx) === CUSTOM_PRESET_ID } catch { /* 尚未绑定或注册表未就绪时看已记录预设 */ }
+    }
+    if (typeof registry?.presetForSession === 'function') {
+      try {
+        const recorded = registry.presetForSession(agent.session)
+        if (recorded !== null && recorded !== undefined) return recorded === CUSTOM_PRESET_ID
+      } catch { /* 无 session 的测试替身 */ }
+    }
     return agent.session?.header?.agentPreset === CUSTOM_PRESET_ID
   }
 
@@ -167,6 +172,11 @@ export function createCustomMode({ ctx, lab }) {
   }
 
   async function preStep(agent, payload, next) {
+    // 预设切换事件之外的最后一道闸：即使挂载事件丢失，也绝不替已经切走的会话建运行。
+    if (!isCustomAgent(agent)) {
+      unmount(agent)
+      return next()
+    }
     try {
       await ingest(agent, payload?.messages || [])
     } catch (error) {
@@ -249,7 +259,8 @@ export function createCustomMode({ ctx, lab }) {
   /**
    * 新会话先用默认预设创建空白 Agent，用户在输入框切到「定制模式」时 DSH 调
    * `agentPresets.recompose()`，不会再次发出 agent/created。因此除了创建时，
-   * 还要在工具表变化、预设选择事件和插件重载时对账；从定制切回标准则卸下。
+   * 还要在工具表变化、预设选择事件和插件重载时按实时组合对账；从定制切回标准
+   * 就卸下，不能把会话创建时的 header.agentPreset 当成当前模式。
    */
   function syncAgent(agent) {
     if (!agent || disposed) return
@@ -263,8 +274,12 @@ export function createCustomMode({ ctx, lab }) {
 
   const offCreated = ctx.on('agent/created', ({ agent }) => { syncAgent(agent) })
   const offToolsChange = ctx.on('tools/change', () => { syncLiveAgents() })
-  const offPresetSelected = ctx.on('agent-preset/selected', (sessionId) => {
-    syncAgent(liveAgents().find((agent) => String(agent.id) === String(sessionId)))
+  const offPresetSelected = ctx.on('agent-preset/selected', (sessionId, agentPreset) => {
+    const agent = liveAgents().find((item) => String(item.id) === String(sessionId))
+    if (!agent) return
+    // DSH 在重挂组合后才追加该事件；显式切到其他预设时直接卸下，不依赖会话头。
+    if (agentPreset !== undefined && agentPreset !== CUSTOM_PRESET_ID) unmount(agent)
+    else syncAgent(agent)
   })
   const offDisposed = ctx.on('agent/disposed', ({ agent }) => { unmount(agent) })
   syncLiveAgents()

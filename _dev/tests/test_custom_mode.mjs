@@ -10,6 +10,7 @@
  *   ⑥ 冻结后追加附件只留问题记录，不改原件；会话/工具按 agent 隔离，销毁可回收；
  *   ⑦ 已有功能的 SKILL.md 元数据自动注入定制模式上下文，仅 custom 注册且随切换/销毁回收；
  *   ⑧ preset 用完整人设只保留中文定制提示，原生注册表 allow 精确限定为本模式自带工具与五个专属工具。
+ *   ⑨ 创建时是 custom、首轮前切回其他预设：按实时组合卸下全部注册且不建运行（会话头保持初始值）。
  *
  *     node _dev/tests/test_custom_mode.mjs
  */
@@ -76,7 +77,7 @@ function on(event, fn) {
 const services = {
   agentPresets: {
     composedPreset: (ctx) => ctx?._preset || null,
-    presetForSession: (session) => session?.header?.agentPreset || null,
+    presetForSession: (session) => session?._recordedPreset ?? null,
   },
   agents: { list: () => liveAgents },
   attachments: attachmentService,
@@ -124,12 +125,20 @@ function makeAgent(id, preset) {
   }
   return {
     id, ctx, tools, listeners, restrictions, promptContexts,
-    session: { header: { id, agentPreset: preset } },
+    session: { _recordedPreset: null, header: { id, agentPreset: preset } },
   }
 }
 
-async function fire(event, payload) {
-  for (const fn of [...(handlers.get(event) || [])]) await fn(payload)
+async function fire(event, ...args) {
+  for (const fn of [...(handlers.get(event) || [])]) await fn(...args)
+}
+
+/** 按真实 DSH 的顺序模拟预设切换：先重挂组合并触发 tools/change，再记录偏好并广播选择事件。 */
+async function switchPreset(agent, preset) {
+  agent.ctx._preset = preset
+  emitToolsChange()
+  agent.session._recordedPreset = preset
+  await fire('agent-preset/selected', agent.id, preset)
 }
 
 async function step(agent, messages) {
@@ -237,15 +246,45 @@ try {
   '非定制模式被注入了实验区功能元数据上下文或定制工具')
   check(!existsSync(labsRoot), '非定制模式不该建立运行目录')
 
+  // ── 真实故障回归：会话创建时记的是 custom，用户在第一轮前改选 standard ──
+  // DSH 的 session.header.agentPreset 是创建时的快照，切换预设只改 Agent 的实时组合并追加选择事件。
+  const switchedAway = makeAgent('session-39f42c0d-repro', 'custom')
+  liveAgents.push(switchedAway)
+  await fire('agent/created', { agent: switchedAway })
+  check(switchedAway.tools.size === 5 && switchedAway.restrictions.length === 1
+    && switchedAway.listeners.get('agent/pre-step')?.size === 1 && switchedAway.promptContexts.has(SKILL_CATALOG_CONTEXT),
+  '创建时标为 custom 的空白会话未按预期挂载，无法验证切走场景')
+  await switchPreset(switchedAway, 'standard')
+  check(switchedAway.session.header.agentPreset === 'custom', '回归替身应保留创建时的 header，不能被回写')
+  check(custom.isCustomAgent(switchedAway) === false, '切到 standard 后仍被会话头初始值误判为 custom')
+  check(switchedAway.tools.size === 0 && switchedAway.restrictions.length === 0
+    && !(switchedAway.listeners.get('agent/pre-step')?.size) && switchedAway.promptContexts.size === 0,
+  '从创建时的 custom 切回 standard 后仍残留专属工具、限制、监听或功能目录上下文')
+  await step(switchedAway, [{ role: 'user', id: 'msg-standard-after-custom', source: { kind: 'user' }, content: [textBlock('这是一个标准模式发布任务')] }])
+  check(!existsSync(labsRoot), '切回 standard 后的首条消息被残留 pre-step 误建为定制运行')
+  await fire('agent/disposed', { agent: switchedAway })
+  liveAgents.splice(liveAgents.indexOf(switchedAway), 1)
+
+  // 切换事件万一丢失，进入模型步前仍须按实时组合拦住建运行。
+  const missedEvent = makeAgent('session-missed-preset-event', 'custom')
+  liveAgents.push(missedEvent)
+  await fire('agent/created', { agent: missedEvent })
+  missedEvent.ctx._preset = 'standard'
+  missedEvent.session._recordedPreset = 'standard'
+  await step(missedEvent, [{ role: 'user', id: 'msg-missed-event', source: { kind: 'user' }, content: [textBlock('也不应建运行')] }])
+  check(!existsSync(labsRoot) && missedEvent.tools.size === 0 && missedEvent.restrictions.length === 0
+    && missedEvent.promptContexts.size === 0 && !(missedEvent.listeners.get('agent/pre-step')?.size),
+  '漏收预设切换事件时，pre-step 仍替标准会话建运行或残留定制注册')
+  await fire('agent/disposed', { agent: missedEvent })
+  liveAgents.splice(liveAgents.indexOf(missedEvent), 1)
+
   // ── 真实 DSH 的新会话流程：空白 Agent 先按默认标准模式创建，用户在输入框选「定制模式」后 recompose ──
   // DSH 不会为此再发 agent/created；只监听 created 会导致工具全缺、实验不建账。
   const recomposed = makeAgent('session-recomposed', 'standard')
   liveAgents.push(recomposed)
   await fire('agent/created', { agent: recomposed })
   check(recomposed.tools.size === 0, '默认标准模式的空白 Agent 创建时被误挂工具')
-  recomposed.ctx._preset = 'custom'
-  recomposed.session.header.agentPreset = 'custom'
-  await fire('tools/change')
+  await switchPreset(recomposed, 'custom')
   check([...recomposed.tools.keys()].sort().join(',') === 'journal_custom_acceptance,journal_custom_asset,journal_custom_brief,journal_custom_include,journal_custom_submit'
     && recomposed.restrictions.length === 1 && recomposed.listeners.get('agent/pre-step')?.size === 1,
   '空白会话切到定制模式后没有补挂专属工具、限制或 pre-step')
@@ -255,15 +294,11 @@ try {
     && recomposedCatalog.text() === '',
   '切到定制模式后没有注册必需、字面量的 SKILL 元数据上下文 provider')
   // 未发首条消息前用户改回标准模式：这些注册必须卸下，不能污染标准会话；再选定制能恢复。
-  recomposed.ctx._preset = 'standard'
-  recomposed.session.header.agentPreset = 'standard'
-  await fire('agent-preset/selected', recomposed.id)
+  await switchPreset(recomposed, 'standard')
   check(recomposed.tools.size === 0 && recomposed.restrictions.length === 0 && !(recomposed.listeners.get('agent/pre-step')?.size),
     '从定制模式切回标准模式后仍残留定制工具/限制/监听')
   check(recomposed.promptContexts.size === 0, '从定制模式切回标准模式后仍残留已注入的功能元数据上下文')
-  recomposed.ctx._preset = 'custom'
-  recomposed.session.header.agentPreset = 'custom'
-  await fire('agent-preset/selected', recomposed.id)
+  await switchPreset(recomposed, 'custom')
   check(recomposed.tools.size === 5 && recomposed.restrictions.length === 1, '再次切到定制模式后没有重新挂载')
   check(recomposed.promptContexts.has(SKILL_CATALOG_CONTEXT), '再次切到定制模式后没有恢复功能元数据上下文')
   await fire('agent/disposed', { agent: recomposed })

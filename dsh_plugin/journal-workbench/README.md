@@ -95,7 +95,7 @@ agent 销毁或插件卸载时回收。**重启、新建会话或后续调用报
 
 交互与落盘规则：
 
-1. Host 监听 `agent/created`、`tools/change` 与 `agent-preset/selected`：DSH 新会话先用默认预设创建空白 Agent，用户在输入框选「定制模式」时只重组 composition、不重发 `agent/created`，所以要按实时 composition 补挂；切回标准模式、Agent 销毁或插件卸载时对应卸下。preset 为 `custom` 的 Agent 得到五个专属工具，在自己的 `agent/pre-step` 上接管输入，并在自己的 `agent.ctx.systemPrompt.context` 注册元数据目录。其他 preset 不执行这些注册。首个真实用户回合进入模型前，平台从用户正文取目标原文与自动短名，在 `.labs/_runs/<run_id>/` 建立本次运行并写入 `session_id`；不会提前生成功能目录。即使 AI 之后忘了调用工具，这次运行也已经有工作目录。
+1. Host 监听 `agent/created`、`tools/change` 与 `agent-preset/selected`，并以 `agentPresets.composedPreset(agent.ctx)` 的**实时组合**判断是否 `custom`：DSH 新会话先用默认预设创建空白 Agent，用户在输入框切换预设时只重组 composition、不重发 `agent/created`，所以既要在重组后补挂，也要在切走时卸下。`session.header.agentPreset` 只是会话创建时的初始值，不会随后续切换回写，不能拿它当当前模式。`tools/change` 在重挂组合后触发，`agent-preset/selected` 带会话 id 与目标预设名；切回标准、其他预设或 Agent 销毁、插件卸载时，五个专属工具、`journal_load` 限制、`pre-step` 监听与该 Agent 的元数据上下文一起释放。`pre-step` 进入模型步前还会再核对实时组合，若不是 `custom` 就直接放行并卸下残留，不读取该会话消息、不建立运行。只有 preset 为 `custom` 的 Agent 才注册这些能力和元数据目录。首个真实用户回合进入模型前，平台从用户正文取目标原文与自动短名，在 `.labs/_runs/<run_id>/` 建立本次运行并写入 `session_id`；不会提前生成功能目录。即使 AI 之后忘了调用工具，这次运行也已经有工作目录。
 2. DSH 的原生文件附件与图片附件由 Host 从附件服务读原始字节存入本次运行的 `sources/files/`，记录 DSH `attachment_id`、消息 id 与原件哈希；同一附件重放幂等，同名不同文件自动加序号不覆盖。后续回合补传的资料仍归同一运行。用户只给了本机路径时，AI 用 `journal_custom_include` 交由 Host 逐个复制进本次运行的原件副本区，逐条返回入档或失败原因；重复的同路径同字节幂等。原件副本随运行目录保留到有人删除这次运行，它是可管理的运行文件，不是不可删的永久证据档案。
 3. 附件读取失败、空文件、超限等在运行状态留 `input_errors`，不吞掉运行也不让 AI 以为资料已留存；`brief` 可见。
 4. 验收定义登记前可补资料；登记后 `acceptance_frozen` 与本次运行的原件副本锁定，再传附件不会改输入，只在 `input_errors` 留拒收原因。一次会话只有一份运行，不同会话的运行互不可见，拿别会话的 Agent 调绑定工具会被拒绝。
