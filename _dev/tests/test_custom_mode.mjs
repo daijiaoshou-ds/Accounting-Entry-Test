@@ -8,7 +8,8 @@
  *   ④ 坏附件不吞掉运行，也不让 AI 误以为资料齐全；
  *   ⑤ 五个专属工具零参数绑定；验收冻结、提交、回执、程序渲染、保存覆盖功能目录与收集脚本全通；
  *   ⑥ 冻结后追加附件只留问题记录，不改原件；会话/工具按 agent 隔离，销毁可回收；
- *   ⑦ 已有功能的 SKILL.md 元数据自动注入定制模式上下文，仅 custom 注册且随切换/销毁回收。
+ *   ⑦ 已有功能的 SKILL.md 元数据自动注入定制模式上下文，仅 custom 注册且随切换/销毁回收；
+ *   ⑧ preset 用完整人设只保留中文定制提示，原生注册表 allow 精确限定为本模式自带工具与五个专属工具。
  *
  *     node _dev/tests/test_custom_mode.mjs
  */
@@ -159,13 +160,29 @@ try {
     && bundlePatch.includes('id: custom') && bundlePatch.includes('name: 定制模式') && bundlePatch.includes('order: 6')
     && !/^\s*- id: preset-(standard|chat|ptc|minimal|cordis)\b/m.test(bundlePatch),
   'bundle patch 没有独立声明第六个 preset，或误覆盖内置模式')
-  for (const plugin of ['@deepseek-ai/dsh-persona', '@deepseek-ai/dsh-time-context',
+  for (const plugin of ['@deepseek-ai/dsh-persona', '@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-time-context',
     '@deepseek-ai/dsh-tool-bash', '@deepseek-ai/dsh-tool-pwsh', '@deepseek-ai/dsh-tool-fs', '@deepseek-ai/dsh-tool-fs-search',
     '@deepseek-ai/dsh-tool-ask-user', '@deepseek-ai/dsh-tool-todo', '@deepseek-ai/dsh-compaction-basic',
     '@deepseek-ai/dsh-command-compact', '@deepseek-ai/dsh-compaction-tool-result-pruner']) {
     check(bundlePatch.includes(`name: '${plugin}'`), `定制模式 preset 缺常规能力 ${plugin}`)
   }
-  // 工具采用“通用实干白名单 + 5 个专属”，不是照抄标准模式的全部能力。
+  // 完整人设让 DSH 只保留我们的中文提示；原生注册表 allow 同时隐藏并拒绝未列出的工具。
+  const customPreset = bundlePatch.slice(bundlePatch.indexOf('- id: preset-custom'))
+  const personaBlock = customPreset.slice(customPreset.indexOf('- id: persona'), customPreset.indexOf('- id: tool-registry-native'))
+  check(/^\s+complete: true$/m.test(personaBlock), '定制模式没启用完整人设，DSH 固定提示或全局插件提示段会继续混入')
+  const registryBlock = customPreset.slice(customPreset.indexOf('- id: tool-registry-native'), customPreset.indexOf('- id: time-context'))
+  const allowedTools = [...registryBlock.matchAll(/^\s+- ([a-z][a-z0-9_]*)$/gm)].map((match) => match[1]).sort()
+  const expectedAllowedTools = [
+    'apply_patch', 'ask_user_question', 'bash', 'edit', 'glob', 'grep',
+    'journal_custom_acceptance', 'journal_custom_asset', 'journal_custom_brief',
+    'journal_custom_include', 'journal_custom_submit', 'pwsh', 'read', 'read_image', 'todo_write', 'write',
+  ].sort()
+  check(JSON.stringify(allowedTools) === JSON.stringify(expectedAllowedTools),
+    `定制模式原生 allow 白名单不是预设自带工具+五个专属工具：${JSON.stringify(allowedTools)}`)
+  for (const tool of ['cua_run_code', 'xl_load', 'xl_query', 'remote_list_hosts', 'load_workspace_dependencies',
+    'present', 'journal_load', 'run_code', 'web_search']) {
+    check(!allowedTools.includes(tool), `定制模式 allow 不应放入宿主全局或可选插件工具 ${tool}`)
+  }
   for (const plugin of ['@deepseek-ai/dsh-progress-updates', '@deepseek-ai/dsh-agent-instructions',
     '@deepseek-ai/dsh-tool-jobs', '@deepseek-ai/dsh-tool-schedule', '@deepseek-ai/dsh-skill-filesystem',
     '@deepseek-ai/dsh-tool-skill', '@deepseek-ai/dsh-command-goal', '@deepseek-ai/dsh-tool-goal',
@@ -190,8 +207,8 @@ try {
     && personaText.includes('始终使用用户使用的语言沟通；工具名、字段名和状态码保持英文原样')
     && personaText.includes('accepted、accepted_with_warnings 或 needs_review')
     && personaText.includes('render_failed 表示平台渲染器自身失败')
-    && personaText.includes('不做人工审批'),
-  '定制模式中文系统提示词未按编号短句组织，或缺输出语言、回执状态一致性约束')
+    && personaText.includes('不做人工审批') && !/xl_(?:load|query|[a-z])/.test(personaText),
+  '定制模式完整中文系统提示词未按编号短句组织，或缺输出语言、回执状态一致性约束')
   check(!/(用 Python|先清洗|先按金额|左右连接|固定映射|bucket_)/.test(personaText), 'preset 系统提示词偷偷规定了固定方法')
   check(customTitleFromGoal('  帮我\n匹配   银行流水  ') === '帮我 匹配 银行流水', '自动短名没有收敛空白')
   check([...customTitleFromGoal('一'.repeat(50))].length === 37 && customTitleFromGoal('') === '定制实验', '自动短名截断/空目标兜底不对')
@@ -277,6 +294,8 @@ try {
   '定制模式五个工具的验收、渲染失败、英文 name 和覆盖保存/脚本/runs 归集口径不一致')
   check(a.promptContexts.has(SKILL_CATALOG_CONTEXT) && a.promptContexts.get(SKILL_CATALOG_CONTEXT).text() === '',
     '初始没有方法资产时定制模式上下文不该有伪造目录')
+  check([...a.tools.values()].every((tool) => !/xl_(?:load|[a-z])/.test(`${tool.description}\n${JSON.stringify(tool.parameters)}`)),
+    '定制模式专属工具说明混入了可选插件的 xl_*，未安装 Excel Use 的用户会被误导')
   const firstMessage = {
     role: 'user', id: 'msg-a-1', source: { kind: 'user' },
     content: [

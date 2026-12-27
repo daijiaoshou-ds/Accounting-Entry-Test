@@ -190,8 +190,8 @@ export function createCustomMode({ ctx, lab }) {
     const disposers = []
     const entry = { disposers, catalogText: '', catalogQueue: Promise.resolve() }
     try {
-      // 旧实验区的 journal_load 是面向标准会话的加载器，不适用于已经自动绑定
-      // 专属工具的定制模式；在当前 agent 层遮掉，避免模型再走“先加载”。
+      // preset 的原生注册表 allow 已闭合工具边界；旧实验区 journal_load 不在白名单里，
+      // 这里再在当前 agent 层显式遮掉，兼容没有原生白名单过滤的裁剪环境。
       if (typeof agent.ctx.tools.restrict === 'function') {
         try {
           const lift = agent.ctx.tools.restrict({ deny: ['journal_load'] })

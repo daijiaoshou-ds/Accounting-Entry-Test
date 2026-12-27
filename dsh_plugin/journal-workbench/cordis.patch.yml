@@ -20,8 +20,9 @@
     - id: dsh-journal-workbench
       name: dsh-journal-workbench
     # 第六个内置风格的模式：不是 DSH 本体，随审计工作台安装。
-    # 模式带中文定制工作纪律和“通用实干工具”白名单（文件/终端/搜索/提问/待办/压缩），
-    # 不照搬标准模式的额外工具；五个 journal_custom_* 由 Host 按 custom 预设注入，
+    # 模式只用一份中文定制工作纪律作完整人设（complete: true），不拼 DSH 通用身份、工具指导或界面说明；
+    # 原生注册表用 allow 闭合工具边界：只放 preset 自带的实干工具与 Host 注入的五个 journal_custom_*，
+    # Host 全局工具和用户可选安装的插件工具（cua_run_code、xl_*、remote_list_hosts 等）不声明也不可调用。
     # 本次运行目录由 Host 从会话首条真实用户消息在 .labs/_runs/ 建立；保存功能后自动归入该功能的 runs/<run_id>/，运行文件可在实验区界面查看和删除。
     - id: preset-custom
       name: '@deepseek-ai/dsh-agent-preset'
@@ -53,6 +54,27 @@
 
                 收尾：
                 9. 用用户听得懂的话说明你查了什么、结论和依据、哪些还不能确认。交付件由平台程序写到独立交付目录（只有回执 rendered=true 才给路径），可复用方法自动覆盖保存到实验区对应功能目录，本次脚本收集在该功能目录的 scripts/<run_id>/ 下，运行文件归入该功能的 runs/<run_id>/ 并可在实验区查看或删除。如果工具不可用或返回当前会话未绑定运行目录，如实说明平台没有接住这次会话，不要编造已提交、已验收或已归入功能目录。
+              complete: true
+          - id: tool-registry-native
+            name: '@deepseek-ai/dsh-tool-registry-native'
+            config:
+              allow:
+                - pwsh
+                - bash
+                - read
+                - read_image
+                - write
+                - edit
+                - apply_patch
+                - glob
+                - grep
+                - ask_user_question
+                - todo_write
+                - journal_custom_brief
+                - journal_custom_acceptance
+                - journal_custom_submit
+                - journal_custom_include
+                - journal_custom_asset
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'
           - id: tool-bash
